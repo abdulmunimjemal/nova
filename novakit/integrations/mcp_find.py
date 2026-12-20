@@ -247,7 +247,7 @@ def find(home: Path | None = None, force: bool = False) -> list[Entry]:
         kept = _kept.get(str(h))
         if kept and not force and time.monotonic() - kept[0] < TTL:
             return list(kept[1])
-    until, out = time.monotonic() + MAX_S, []
+    until, out, whole = time.monotonic() + MAX_S, [], True
     for program, top, largest in _programs(h):
         seen = set()
         for f in _files(top, largest, until):
@@ -256,11 +256,19 @@ def find(home: Path | None = None, force: bool = False) -> list[Entry]:
                     seen.add(e.name)
                     out.append(e)
         if time.monotonic() > until:
+            whole = False
             break
     out.sort(key=lambda e: (e.program.lower(), e.name.lower()))
     with _lock:
-        _kept[str(h)] = (time.monotonic(), out)
+        _kept[str(h)] = (time.monotonic(), out, whole)
     return list(out)
+
+
+def saw_all(home: Path | None = None) -> bool:
+    """Did the last look get to every program? When its time ran out, what it did not find may still be there."""
+    with _lock:
+        kept = _kept.get(str(Path(home or HOME or Path.home())))
+    return kept is None or kept[2]
 
 
 def clear_cache() -> None:

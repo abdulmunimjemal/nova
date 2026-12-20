@@ -103,7 +103,7 @@ def signed_in() -> list[str]:
     try:
         return [n for n, cfg in _account_table().items()
                 if cfg.get("config_dir") and any(Path(os.path.expanduser(cfg["config_dir"])).glob("credentials*"))]
-    except OSError:
+    except Exception:                                      # a damaged table of accounts never stops Nova
         return []
 
 

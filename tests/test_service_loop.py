@@ -88,6 +88,11 @@ def test_an_answer_in_a_shape():
     assert loop(m, []).run("How many?", shape).data == {"n": 4} and "Call answer" in m.seen[-1]["messages"][-1]["content"][0]["text"]
 
 
+def test_an_answer_nobody_asked_for_is_no_tool():
+    m = Model(say(use("answer", n=3)), say("Three."))
+    assert loop(m, []).run("How many?").text == "Three." and "no such tool" in m.told()[0]
+
+
 def test_half_an_answer_is_never_taken_for_an_empty_one():
     shape = {"type": "object", "properties": {"items": {"type": "array"}, "error": {"type": "string"}}, "required": ["items", "error"]}
     ran = []
@@ -96,7 +101,7 @@ def test_half_an_answer_is_never_taken_for_an_empty_one():
     assert loop(m, ran, changes=True).run("x", shape).data == {"items": [1], "error": ""} and len(m.seen) == 5 and not ran
 
 
-def test_stop_and_time(monkeypatch):
+def test_stop_and_time():
     stop, hang = threading.Event(), threading.Event()
     threading.Timer(0.3, stop.set).start()
     t0 = time.monotonic()
@@ -108,7 +113,7 @@ def test_stop_and_time(monkeypatch):
     assert e.value.stopped == "timeout"
     hang.set()
     turns = Model(say(use("call", tool="send", inputs="{}")))
-    with pytest.raises(Exception):
-        lp = loop(turns, [], changes=True)
+    lp = loop(turns, [], changes=True)
+    with pytest.raises(IndexError):                    # the fake model has no more to say
         lp.run("x")
     assert lp.changed                                  # so that no other way does it a second time

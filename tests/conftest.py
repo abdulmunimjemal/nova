@@ -4,14 +4,17 @@ no test may depend on what is on this Mac's screen right now.
 A test that needs those paths fakes them itself (monkeypatch after these fixtures wins). Anything that slips
 through raises instead of really opening System Settings or a web page on this Mac.
 """
+import atexit
 import os
+import shutil
 import subprocess
 import tempfile
 
 import pytest
 
 # Before anything of Nova is imported: whatever a test forgets to place elsewhere lands here, never in the user's own data.
-os.environ["NOVA_DATA_DIR"] = tempfile.mkdtemp(prefix="nova-tests-")
+os.environ["NOVA_DATA_DIR"] = _data = tempfile.mkdtemp(prefix="nova-tests-")
+atexit.register(shutil.rmtree, _data, ignore_errors=True)
 
 _REFUSED = {"open", "osascript"}
 

@@ -206,6 +206,8 @@ class ServicesMixin:
 
     def _not_connected(self, missing: list[str], rows: list[dict], only: dict | None) -> str:
         here = [x for x in rows if only is None or only["id"] in (x["account"]["id"], x["account"].get("of"))]
+        if len(missing) > 1 and all(any(accounts_mod.pick([m], [x])[0] for x in here) for m in missing):
+            return f"Not started: {' and '.join(missing)} are connected, but not in one place. Call again for one of them at a time."
         wants = [f"{s['label']} is set up in {accounts_mod.via(s['account'])} but needs a sign-in there" for s in accounts_mod.rows(self.services.home)
                  if s.get("state") == "sign-in" and any(accounts_mod.pick([m], [s])[0] for m in missing)]
         return (f"Not started: nothing they connected has {', '.join(missing) or 'the service (none was named)'}. Connected: "
@@ -223,7 +225,7 @@ class ServicesMixin:
     def _take_way(self, job: Job, picked: list[dict]) -> None:
         """Set the job to this way. A run of Claude Code is limited to the picked services, one that only looks to their tools that read."""
         a = picked[0]["account"]
-        job.direct, job.label = accounts_mod.direct(picked[0]), accounts_mod.via(a)
+        job.direct, job.label, job.who = accounts_mod.direct(picked[0]), accounts_mod.via(a), picked[0]["who"]
         job.servers, job.services = tuple(s["name"] for s in picked), tuple(dict.fromkeys(s["label"] for s in picked))
         job.account, job.allow, job.deny = a if a["agent"] == "claude" and a["dir"] else None, None, ()
         if not job.direct and not job.changes and all(s["read"] for s in picked):
@@ -251,6 +253,9 @@ class ServicesMixin:
                 job.status, job.error = "failed", f"{', '.join(job.services)} in {job.label}: {why}"
             if job.status == "done" and n:
                 accounts_mod.mark_missed([r for p in job.ways[:n] for r in p])
+            elif job.status == "failed" and job.changes and not job.direct and not why:
+                job.changed = True                 # an agent that broke off cannot say what it already did
+                job.error += ". Part of it may be done already"
             if job.status != "failed" or job.changed:
                 return
 
@@ -280,9 +285,10 @@ class ServicesMixin:
         what = " and ".join(job.services)
         if job.status != "done":
             tried = "; ".join(dict.fromkeys([*(why for _, why in job.tried), job.error]))
-            return f"It could not be done in {what}, in any way there is: {tried}. Say so in a few words, or do it another way."
-        here = job.ways[0][0]["who"]
-        more = list(dict.fromkeys(f"{p[0]['account']['name']} ({p[0]['who']})" for p in job.ways[1:] if p[0]["who"] != here))
+            return (f"It could not be done in {what}, in any way there is. Say so in a few words, or do it another way.\n"
+                    + redact.fence("WHY", tried, 2_000))
+        here = job.who
+        more = list(dict.fromkeys(f"{p[0]['account']['name']} ({p[0]['who']})" for p in job.ways if p[0]["who"] != here))
         return (f"Done already, in {what}. Tell the user what they wanted to know or what was done, in your own words."
                 + (f" Only the account {here} was asked; when that is not enough, call again with account: {' or '.join(more)}." if more else "") + "\n"
                 + redact.fence("ANSWER", f"{job.card}\n{job.spoken}", 12_000))

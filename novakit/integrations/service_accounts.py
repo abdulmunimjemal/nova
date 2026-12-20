@@ -18,7 +18,9 @@ import tempfile
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Callable
 
+from novakit.core.log import log
 from novakit.integrations import mcp_find
 
 HOME_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}        # how each program is told its folder
@@ -106,11 +108,12 @@ def find_account(which: str, agent: str = "", home: Path | None = None) -> dict 
 
 def env_for(account: dict | None, env: dict) -> dict:
     """The environment of a run in this account."""
-    if not account:
+    var = HOME_ENV.get(account["agent"]) if account else None
+    if not var:
         return env
-    out = {k: v for k, v in env.items() if k != HOME_ENV[account["agent"]]}
+    out = {k: v for k, v in env.items() if k != var}
     if account["dir"]:
-        out[HOME_ENV[account["agent"]]] = account["dir"]
+        out[var] = account["dir"]
     return out
 
 
@@ -157,9 +160,13 @@ def save(record: dict) -> None:
         p = store_path()
         p.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".services-")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:            # mkstemp makes it 0600
-            json.dump(record, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, p)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:        # mkstemp makes it 0600
+                json.dump(record, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, p)
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
 
 def keep(place: dict, record: dict | None) -> None:
@@ -235,15 +242,23 @@ def missed(row: dict) -> bool:
         return False
 
 
+def note(some: list[dict], change: Callable[[dict], object]) -> None:
+    """change() the kept record of each of these services. The job it is about is over: a note that cannot be kept never makes it fail."""
+    try:
+        with _lock:
+            kept = load()
+            for r in some:
+                s = kept.get(r["account"]["id"], {}).get("services", {}).get(r["name"])
+                if s is not None:
+                    change(s)
+            save(kept)
+    except (OSError, TypeError, ValueError) as e:
+        log(f"  (a note about {', '.join(r['name'] for r in some)} could not be kept: {str(e)[:120]})")
+
+
 def mark_missed(some: list[dict]) -> None:
     """These ways failed and another one did the same job."""
-    with _lock:
-        kept = load()
-        for r in some:
-            s = kept.get(r["account"]["id"], {}).get("services", {}).get(r["name"])
-            if s is not None:
-                s["missed"] = datetime.now().isoformat(timespec="seconds")
-        save(kept)
+    note(some, lambda s: s.update(missed=datetime.now().isoformat(timespec="seconds")))
 
 
 def left_alone(s: dict, skip: list[str]) -> bool:
@@ -253,9 +268,9 @@ def left_alone(s: dict, skip: list[str]) -> bool:
 
 def _by_tools(word: str, some: list[dict]) -> list[dict]:
     """The one service whose tools are about this: people say "Jira" where the connection bears its maker's name."""
-    count = [(sum(word in mcp_find.key(t) for t in r.get("tools") or []), i) for i, r in enumerate(some)]
-    n, i = max(count, default=(0, 0))
-    return [some[i]] if n > 1 and len(word) > 2 else []
+    count = [sum(word in mcp_find.key(t) for t in r.get("tools") or []) for r in some]
+    most = max(count, default=0)
+    return [some[count.index(most)]] if most > 1 and count.count(most) == 1 and len(word) > 2 else []
 
 
 def pick(services, some: list[dict]) -> tuple[list[dict], list[str]]:
@@ -299,8 +314,8 @@ def ways(some: list[dict], act: bool = False) -> list[list[dict]]:
     if not chains:
         return [unnamed] if unnamed else []
     good = [c for c in chains if not missed(c[0])] or chains
-    if act:
-        return good
+    if act:                                                  # every account stays in sight: whose it is matters more than what failed
+        return good + [c for c in chains if c not in good]
     first = [c for c in good if direct(c[0])] or ([unnamed] if unnamed and not missed(unnamed[0]) else good)
     rest = [r for r in unnamed if r not in first[0]] + [r for c in chains if c not in first for r in c]
     first[0] = first[0] + sorted(rest, key=missed)

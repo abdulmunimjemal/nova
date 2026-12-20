@@ -181,15 +181,15 @@ class Links:
         with self._lock:
             starting = self._starting.setdefault(pid, threading.Lock())
         with starting:
-            link = self._links.get(pid)
+            with self._lock:                              # in use from here on: what closes the idle ones looks under the same lock
+                link, self._used[pid] = self._links.get(pid), self.clock()
             if link is None or not link.alive:
                 link = self._new(place)
                 with self._lock:
-                    self._links[pid] = link
+                    self._links[pid], self._used[pid] = link, self.clock()
                     if self._reaper is None or not self._reaper.is_alive():
                         self._reaper = threading.Thread(target=self._reap, name="nova-service-links", daemon=True)
                         self._reaper.start()
-            self._used[pid] = self.clock()
             return link
 
     def _new(self, place: dict):

@@ -64,7 +64,7 @@ def test_the_scan_finds_the_connections_of_every_program(tmp_path):
     kept = A.store_path().read_text()
     assert "hunter2" not in kept and "nonexistent" not in kept
     shown = {g["via"]: {s["name"]: s["state"] for s in g["services"]} for g in A.found(home)}
-    assert shown["Codex"] == {"Post": "ok", "Days": "ok", "Board": "sign-in"} or shown["Codex"]["Post"] == "ok"
+    assert shown["Codex"] == {"Post": "ok", "Days": "ok", "Board": "sign-in"}
     program = next(v for k, v in shown.items() if k != "Codex")
     assert program["Diary"] == "ok" and program["Broken"] == "down"
     started = seen(home, "thread/start")[0]
@@ -144,6 +144,39 @@ def test_when_one_way_fails_the_next_is_taken_unless_something_was_changed(tmp_p
     d.services.ask = Model(say(use("call", tool="post.send", inputs="{}")))            # it sends, then the model is gone
     out = d.do("Send it", ["post"], changes=True, wait=True)
     assert "part of it may be done already" in out and "from the other one" not in out
+    claude.write_text("#!/bin/sh\ncat > /dev/null\necho broken >&2\nexit 1\n")             # an agent that broke off may have sent it too
+    A.mark_missed([r for r in d.services.usable() if r["name"] == "post" and A.direct(r)])
+    d.services.ask = Model(say("Spoken summary: sent a second time."))
+    out = d.do("Send it", ["post"], changes=True, wait=True)
+    assert "may be done already" in out and not d.last.tried and len(d.services.ask.turns) == 1
+    d.shutdown()
+
+
+def test_connected_but_not_in_one_place_is_not_called_missing(tmp_path):
+    d, _ = world(tmp_path)
+    rows = [{"name": n, "label": n, "who": a, "account": {"id": a, "name": a, "agent": "claude"}} for n, a in (("post", "a"), ("days", "b"))]
+    assert "not in one place" in d._not_connected(["post", "days"], rows, None) and "nothing they connected has board" in d._not_connected(["board"], rows, None)
+    d.shutdown()
+
+
+def test_what_a_service_says_it_does_not_hold_is_kept(tmp_path):
+    d, _ = world(tmp_path)
+    d.services.scan()
+    post = d.services.holding("mail")[0]
+    d.services.holds_none(post, "mail")
+    assert not d.services.holding("mail")
+    d.shutdown()
+
+
+def test_a_look_that_ran_out_of_time_forgets_nothing(tmp_path, monkeypatch):
+    d, home = world(tmp_path)
+    d.services.scan()
+    assert any(r["name"] == "diary" for r in A.known(home))
+    monkeypatch.setattr(mcp_find, "MAX_S", -1.0)
+    monkeypatch.setattr(mcp_find, "_programs", lambda h: [("Early", h / "nothing", 1), ("Late", h / "nothing", 1)])
+    mcp_find.clear_cache()
+    d.services.scan()
+    assert not mcp_find.saw_all(home) and any(r["name"] == "diary" for r in A.known(home))
     d.shutdown()
 
 
@@ -185,6 +218,14 @@ def test_a_service_is_known_by_its_tools_too():
     maker, notes = r("Maker", "getTicketsIssue", "searchTicketsIssues", "getPage"), r("Notes", "get_page", "tickets_link")
     assert A.pick(["tickets"], [notes, maker]) == ([maker], []) and A.pick("maker", [notes, maker]) == ([maker], [])
     assert A.pick(["tickets"], [notes]) == ([], ["tickets"])                # one tool that happens to name it is not enough
+    assert A.pick(["tickets"], [maker, {**maker, "name": "other", "label": "Other"}]) == ([], ["tickets"])      # two that fit alike: not a guess
+
+
+def test_a_note_that_cannot_be_kept_never_makes_a_done_job_look_failed(monkeypatch):
+    def full(_):
+        raise OSError("disk full")
+    monkeypatch.setattr(A, "save", full)
+    A.mark_missed([{"account": {"id": "x"}, "name": "y"}])
 
 
 def test_ways():
@@ -198,5 +239,5 @@ def test_ways():
     old = {**cx, "missed": datetime.now().isoformat()}                      # failed lately while another one worked: only when the rest fails
     other = {**old, "who": "c@x"}
     assert A.ways([cc, old]) == [[cc, old]] and A.ways([cc, team, other]) == [[cc, other], [team]]
-    assert A.ways([cc, other], act=True) == [[cc]] and A.ways([old]) == [[old]]
+    assert A.ways([cc, other], act=True) == [[cc], [other]] and A.ways([old]) == [[old]]       # to act, no account is ever left out
     assert A.ways([cc, {**old, "missed": (datetime.now() - timedelta(days=2)).isoformat()}])[0][0]["account"]["agent"] == "codex"

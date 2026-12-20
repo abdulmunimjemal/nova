@@ -79,3 +79,13 @@ def test_headers_follow_to_no_other_address(tmp_path):
     finally:
         server.close()
         other.close()
+
+
+def test_a_message_that_makes_no_sense_ends_nothing(tmp_path):
+    fake = tmp_path / "server.py"
+    fake.write_text("print('{\"id\": [1], \"result\": {}}', flush=True)\n" + HERE.read_text())
+    s = C.connect(entry(tmp_path, command=PYTHON, args=[str(fake)], env={"FAKE_KEY": "x"}))
+    try:
+        assert len(s.tools()) == 2
+    finally:
+        s.close()

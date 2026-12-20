@@ -123,7 +123,7 @@ class Loop:
             r = self._ask(system=system, tools=tools, messages=messages, quiet=schema is not None)
             uses = [b for b in r.content if getattr(b, "type", "") == "tool_use"]
             text = "\n".join(b.text for b in r.content if getattr(b, "type", "") == "text").strip()
-            done = next((b for b in uses if b.name == "answer" and isinstance(b.input, dict)), None)
+            done = next((b for b in uses if schema and b.name == "answer" and isinstance(b.input, dict)), None)
             cut = getattr(r, "stop_reason", "") == "max_tokens"
             if cut or done is not None and not whole(done.input, schema):     # half an answer is none: it would look like an empty one
                 said = [{"type": "tool_result", "tool_use_id": b.id, "is_error": True, "content": [{"type": "text", "text": TOO_LONG}]} for b in uses
