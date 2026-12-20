@@ -5,6 +5,8 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
+PYTHON = os.path.realpath(sys.executable)       # not the one in Nova's own .venv: what starts from Nova's folder counts as Nova itself
+
 TOOLS = [{"name": "list_events", "description": "The events of a day", "annotations": {"readOnlyHint": True},
           "inputSchema": {"type": "object", "properties": {"day": {"type": "string"}}}},
          {"name": "delete_event", "description": "Delete one", "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}}}]

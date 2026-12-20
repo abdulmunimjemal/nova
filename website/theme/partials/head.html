@@ -1,8 +1,8 @@
 {#- What every page says about itself to search engines and to places where a link is shared. -#}
-{% set name = "Nova: say it, and your Mac does it" if page and page.is_homepage else ((page.meta.title if page and page.meta and page.meta.title else page.title) ~ " - Nova" if page and page.title else "Page not found - Nova") %}
+{% set name = (page.meta.title if page and page.meta and page.meta.title else page.title) ~ " - Nova" if page and page.title else "Page not found - Nova" %}
 {% set about = page.meta.description if page and page.meta and page.meta.description else config.site_description %}
-{% set card = config.site_url ~ "pictures/card.png" %}
-<meta property="og:type" content="{{ 'website' if page and page.is_homepage else 'article' }}">
+{% set card = (config.site_url or "") ~ "pictures/card.png" %}
+<meta property="og:type" content="article">
 <meta property="og:site_name" content="Nova">
 <meta property="og:title" content="{{ name | e }}">
 <meta property="og:description" content="{{ about | e }}">
@@ -10,7 +10,7 @@
 <meta property="og:image" content="{{ card }}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Nova's mascot beside the words: Say it, and your Mac does it.">
+<meta property="og:image:alt" content="Nova, a round purple figure, beside the words: Say it. It's done.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{{ 'pictures/mascot.svg' | url }}" type="image/svg+xml">
 <link rel="icon" href="{{ 'pictures/favicon.png' | url }}" sizes="48x48" type="image/png">

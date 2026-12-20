@@ -25,7 +25,7 @@ from novakit.core.log import log as nova_log
 from novakit.core import user as user_profile
 from novakit.integrations import mcp_find
 from novakit.integrations.mcp_client import McpError
-from novakit.integrations.service_accounts import direct, keep, known, left_alone, load, mark_missed, via, ways
+from novakit.integrations.service_accounts import direct, known, left_alone, mark_missed, note, via, ways
 from novakit.integrations.service_loop import Done, Failed, Loop
 from novakit.integrations.service_scan import OFF, ScanMixin, read_stream
 
@@ -105,11 +105,7 @@ class Services(ScanMixin):
 
     def holds_none(self, row: dict, kind: str) -> None:
         """A service that could hold it says that nothing is connected there: not asked again until the next scan."""
-        kept = load().get(row["account"]["id"]) or {}
-        s = kept.get("services", {}).get(row["name"])
-        if s is not None:
-            s["none"] = sorted({*s.get("none", []), kind})
-            keep(row["account"], kept)
+        note([row], lambda s: s.update(none=sorted({*s.get("none", []), kind})))
 
     def watched(self, asked: bool = False) -> list[dict]:
         """The services worth a regular look: the scan's judgement, less what the user said to leave alone.
@@ -141,8 +137,8 @@ class Services(ScanMixin):
         t0 = time.monotonic()
         try:
             tools = self.offer(rows)
-        except McpError as e:
-            raise Failed(str(e)) from None
+        except Exception as e:
+            raise Failed(str(e) if isinstance(e, McpError) else f"it could not be asked ({type(e).__name__})") from None
         loop = Loop(self.ask, lambda t, args: self.links.call(t["place"], t["server"], t["tool"], args), tools, changes=changes, stop=stop,
                     deadline=t0 + timeout, person=user_profile.name(), now=self.now)
         try:

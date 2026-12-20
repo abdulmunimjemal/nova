@@ -155,6 +155,7 @@ def test_a_draft_stays_here_until_the_yes_and_is_sent_once(tmp_path):
     assert "it says no" in mail_tools.run(b, "send_draft", {"draft_id": did})
     assert [a[3] for a in s.asked] == [False, True]                                        # no second way after a try to send
     mail_tools.run(b, "draft_email", {"reply_to_id": "m1", "body": "Yes."})
+    assert len(b.pending_drafts) == 1                                                      # the one that failed is gone
     did, s.said["Post"] = next(iter(b.pending_drafts)), {"sent": True, "error": ""}
     b.user_turns += 1
     assert mail_tools.run(b, "send_draft", {"draft_id": did}) == "Sent." and "Subject: Re: Hi" in s.asked[-1][2] and "id m1 in the mailbox me@x.org" in s.asked[-1][2]
@@ -171,7 +172,7 @@ def test_the_text_of_a_mail_comes_from_the_service_not_from_the_model(tmp_path):
 
 def test_times_as_services_give_them():
     t = MS.moment("2026-12-17T09:00:00Z")
-    assert t == MS.moment("Thu, 17 Dec 2026 09:00:00 +0000") == MS.moment(str(t.timestamp() * 1000)) and MS.moment("soon") is None
+    assert t == MS.moment("Thu, 17 Dec 2026 09:00:00 +0000") == MS.moment(str(int(t.timestamp() * 1000))) and MS.moment("soon") is None
 
 
 def test_two_services_with_one_name_are_told_apart(tmp_path):

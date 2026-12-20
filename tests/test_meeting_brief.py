@@ -2,11 +2,11 @@
 import json
 import threading
 
-from novakit.integrations.mailcal import Reading  # noqa: E402
 from novakit.app import meeting_parts
 from novakit.assistant.meeting import brief as brief_mod
 from novakit.assistant.meeting import session
 from novakit.integrations.connectors import Lookup
+from novakit.integrations.mailcal import Reading
 from novakit.ui import meetings_api
 from tests.meeting_fakes import Client, event, held, make, prompt, until
 

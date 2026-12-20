@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{#- The documentation pages. The home page is home.html. -#}
+{#- The documentation pages. The home page is website/home. -#}
 {% block extrahead %}
 {% include "partials/head.html" %}
-<meta name="theme-color" content="#e3ddfb" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#14121f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f8f7fc" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1b1a24" media="(prefers-color-scheme: dark)">
 {% if page and page.canonical_url %}
 <script type="application/ld+json">
 {{ {"@context": "https://schema.org", "@graph": [

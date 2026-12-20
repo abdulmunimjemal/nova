@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from novakit.integrations import mcp_client as C  # noqa: E402
 from novakit.integrations import mcp_find as F  # noqa: E402
-from tests.fake_mcp import HttpServer  # noqa: E402
+from tests.fake_mcp import PYTHON, HttpServer  # noqa: E402
 
 HERE = Path(__file__).with_name("fake_mcp.py")
 
@@ -30,7 +30,7 @@ def test_a_program_is_started_asked_and_ended(tmp_path, monkeypatch):
     monkeypatch.setenv("OTHER", "filled")
     fake = tmp_path / "server.py"                                # outside Nova's folder: what is in it counts as Nova itself
     fake.write_text(HERE.read_text())
-    s = C.connect(entry(tmp_path, command=sys.executable, args=[str(fake)], env={"FAKE_KEY": "${env:OTHER}-hunter2"}))
+    s = C.connect(entry(tmp_path, command=PYTHON, args=[str(fake)], env={"FAKE_KEY": "${env:OTHER}-hunter2"}))
     try:
         assert [t["name"] for t in s.tools()] == ["list_events", "delete_event"]        # both pages
         assert text(s.call("list_events", {"day": "now"})) == "list_events {'day': 'now'}"
@@ -47,12 +47,12 @@ def test_a_program_is_started_asked_and_ended(tmp_path, monkeypatch):
 
 
 def test_what_cannot_be_started_is_said_without_its_settings(tmp_path):
-    for how in ({"command": "/nowhere/hunter2", "args": []}, {"command": sys.executable, "args": ["-c", "pass  # hunter2"]}):
+    for how in ({"command": "/nowhere/hunter2", "args": []}, {"command": PYTHON, "args": ["-c", "pass  # hunter2"]}):
         with pytest.raises(C.McpError) as e:
             C.connect(entry(tmp_path, **how), timeout=10)
         assert "hunter2" not in str(e.value)
     with pytest.raises(C.SignIn):
-        C.connect(entry(tmp_path, command=sys.executable, args=["${input:key}"]))
+        C.connect(entry(tmp_path, command=PYTHON, args=["${input:key}"]))
 
 
 @pytest.mark.parametrize("stream", (False, True))
@@ -79,3 +79,13 @@ def test_headers_follow_to_no_other_address(tmp_path):
     finally:
         server.close()
         other.close()
+
+
+def test_a_message_that_makes_no_sense_ends_nothing(tmp_path):
+    fake = tmp_path / "server.py"
+    fake.write_text("print('{\"id\": [1], \"result\": {}}', flush=True)\n" + HERE.read_text())
+    s = C.connect(entry(tmp_path, command=PYTHON, args=[str(fake)], env={"FAKE_KEY": "x"}))
+    try:
+        assert len(s.tools()) == 2
+    finally:
+        s.close()

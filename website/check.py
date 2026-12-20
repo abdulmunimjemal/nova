@@ -37,7 +37,7 @@ class Page(HTMLParser):
         if tag == "meta" and a.get("name") == "description":
             self.about = a.get("content") or ""
         if tag == "meta" and a.get("property") in ("og:image", "og:url"):
-            self.links.append(a["content"])
+            self.links.append(a.get("content") or "")
         if tag == "img" and "alt" not in a:
             self.problems.append(f"a picture without alt: {a.get('src')}")
         self._in = "title" if tag == "title" else "data" if a.get("type") == "application/ld+json" else ""
@@ -55,6 +55,7 @@ class Page(HTMLParser):
 
 
 def file_of(site: Path, url: str) -> Path:
+    url = url.split("?", 1)[0]
     path = site / unquote(url[len(BASE):])
     return path / "index.html" if url.endswith("/") or path.is_dir() else path
 
@@ -72,7 +73,10 @@ def check(site: Path) -> list[str]:
             elif rel != "404.html" and titles.setdefault((what, text), rel) != rel:
                 found.append(f"{rel}: the same {what} as {titles[(what, text)]}")
         for block in page.data:
-            json.loads(block)
+            try:
+                json.loads(block)
+            except ValueError as e:
+                found.append(f"{rel}: the structured data is not JSON: {e}")
         for url in page.loads + page.links:
             full, anchor = urldefrag(urljoin(here, url))
             if full.startswith(BASE):
@@ -88,9 +92,10 @@ def check(site: Path) -> list[str]:
                     found.append(f"{rel}: not in the repository: {url}")
         if "\N{EM DASH}" in path.read_text(encoding="utf-8"):
             found.append(f"{rel}: an em dash")
-    for css in (site / "stylesheets").glob("*.css"):
+    for css in [*(site / "stylesheets").glob("*.css"), *(site / "home").glob("*.css")]:
         for url in re.findall(r"url\(\s*[\"']?([^\"')]+)", css.read_text(encoding="utf-8")):
-            if urlparse(url).scheme not in ("", "data") or not (urlparse(url).scheme or (css.parent / url).is_file()):
+            scheme, path = urlparse(url).scheme, unquote(re.split(r"[?#]", url)[0])
+            if scheme not in ("", "data") or (not scheme and path and not (css.parent / path).is_file()):
                 found.append(f"{css.name}: leads nowhere or to another host: {url}")
     return found
 

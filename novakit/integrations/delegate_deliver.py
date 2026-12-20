@@ -117,7 +117,7 @@ def deliver(brain, job: Job) -> None:
                     nova_log(f"  (could not open what the agent made: {type(e).__name__})")
         title, body = who if job.direct else f"{who} {'made it' if job.mode == 'build' else 'answered'}", body[:1500]
     else:
-        spoken = f"I could not finish that in {' and '.join(job.services)}: {job.error}." if job.direct else f"{who} could not finish: {job.error}."
+        spoken = f"I could not finish that in {' and '.join(job.services) or job.label}: {job.error}." if job.direct else f"{who} could not finish: {job.error}."
         title, body = f"{who} could not finish", job.error
         if job.mode == "build" and job.files:
             spoken += f" What it made so far is in the folder {Path(job.folder).name}."

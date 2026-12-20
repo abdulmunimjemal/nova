@@ -228,9 +228,8 @@ def find_cli(binary: str, env=None, home: Path | None = None) -> str | None:
 
 
 def child_env(exe: str, env: dict, home: Path) -> dict:
-    """A trimmed environment: no keys, tokens or secrets reach the status command."""
-    keep = {k: env[k] for k in ("USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "CLAUDE_CONFIG_DIR",
-                                "CODEX_HOME") if k in env}
+    """A trimmed environment: no keys, tokens or secrets reach the status command, nor the folder of another account."""
+    keep = {k: env[k] for k in ("USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM") if k in env}
     keep["HOME"] = str(home)
     keep["PATH"] = os.pathsep.join([os.path.dirname(exe), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
     return keep

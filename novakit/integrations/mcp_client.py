@@ -124,7 +124,7 @@ class Stdio(_Server):
                     if "id" in msg:            # it asks Nova something: only whether it is there is answered
                         self._send({"id": msg["id"], **({"result": {}} if msg["method"] == "ping" else
                                                         {"error": {"code": -32601, "message": "not supported"}})})
-                elif (q := self._waiting.pop(msg.get("id"), None)) is not None:
+                elif isinstance(n := msg.get("id"), int) and (q := self._waiting.pop(n, None)) is not None:
                     q.put(msg)
         except (OSError, ValueError, McpError):
             pass

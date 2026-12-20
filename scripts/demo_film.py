@@ -1,6 +1,6 @@
 """Nova at work, for the website and the README: the real model and Nova's real steps on web pages, in real time.
 
-    .venv/bin/python scripts/demo_film.py docs/media              # demo.mp4, demo.vtt (captions), demo.jpg (the first picture), walk.webp
+    .venv/bin/python scripts/demo_film.py docs/media              # walk.webp, the README's picture, and the whole film (not in the repository)
     .venv/bin/python scripts/demo_film.py docs/media --keep DIR   # keep the recorded scenes in DIR, and use those that are there
 
 Each scene is recorded in a hidden Chrome (scripts/demo/record.py) with a home of its own: nothing of this Mac's Nova is

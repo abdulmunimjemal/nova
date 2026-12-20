@@ -12,7 +12,7 @@ What changed for the people who use Nova. The release page shows the part of its
 - When a mailbox or calendar could not be read, Nova says so instead of calling it empty.
 - "Write her back" in a longer request is a clear enough yes: in the app on your screen, Nova sends the reply without asking again.
 - When you ask for something and a question with it, you get the answer, not only "Done".
-- A film of Nova at work, and a new website.
+- A new website, and shorter help pages.
 
 ## 0.1.0 - 2026-12-20
 

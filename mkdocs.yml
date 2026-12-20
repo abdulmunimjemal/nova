@@ -1,6 +1,6 @@
 # The website: https://abdulmunimjemal.github.io/nova/ , made by .github/workflows/docs.yml.
 #   uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.0 mkdocs serve
-# The pages are docs/*.md. The home page is website/theme/home.html. Then: python3 website/check.py site
+# The pages are docs/*.md. The home page is website/home. Then: python3 website/check.py site
 site_name: Nova
 site_url: https://abdulmunimjemal.github.io/nova/
 site_description: A voice assistant that works your Mac for you. It hears, speaks and decides on your own computer. Free for noncommercial use.
@@ -41,6 +41,7 @@ extra:
 extra_css: [stylesheets/nova.css]
 plugins: [search]
 hooks: [website/hooks.py]
+watch: [website]
 validation:
   links: {not_found: warn, anchors: warn, unrecognized_links: warn}
 markdown_extensions:
@@ -55,7 +56,6 @@ markdown_extensions:
   - pymdownx.snippets: {check_paths: true}
 nav:
   - Home: index.md
-  - Documentation: overview.md
   - Start:
       - Getting started: getting-started.md
       - Choosing a model: models.md

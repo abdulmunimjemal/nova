@@ -126,7 +126,7 @@ class ScanMixin:
             some = self.places() if force else self.due_scans()
             there = {p["id"] for p in self.places() + sa.accounts("claude", self.home) + sa.accounts("codex", self.home)}
             for pid in set(sa.load()) - there:           # the account is gone, or the program's settings list no server any more
-                if self.links or not pid.startswith("mcp:"):
+                if self.links and mcp_find.saw_all(self.home) or not pid.startswith("mcp:"):
                     sa.keep({"id": pid}, None)
             runs = [a for a in some if a["agent"] == "claude"]
             with ThreadPoolExecutor(max_workers=3) as pool:

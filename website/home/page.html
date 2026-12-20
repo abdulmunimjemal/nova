@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova, a voice assistant for your Mac</title>
+<meta name="description" content="Nova is a voice assistant for the Mac. It clicks, types and answers while you are still talking.">
+<meta name="color-scheme" content="light dark">
+<link rel="canonical" href="https://abdulmunimjemal.github.io/nova/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Nova">
+<meta property="og:title" content="Nova, a voice assistant for your Mac">
+<meta property="og:description" content="It clicks, types and answers while you are still talking.">
+<meta property="og:url" content="https://abdulmunimjemal.github.io/nova/">
+<meta property="og:image" content="https://abdulmunimjemal.github.io/nova/pictures/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Nova, a round purple figure, beside the words: Say it. It's done.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="pictures/mascot.svg" type="image/svg+xml">
+<link rel="icon" href="pictures/favicon.png" sizes="48x48" type="image/png">
+<link rel="apple-touch-icon" href="pictures/touch-icon.png">
+<link rel="preload" href="fonts/google-sans-flex-round.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+/* Before the first paint: the colours chosen here or in the help pages. They share one choice. */
+const PALETTE = new URL('.', location).pathname + '.__palette';
+try { document.documentElement.dataset.theme = JSON.parse(localStorage.getItem(PALETTE)).color.scheme === 'slate' ? 'dark' : 'light'; } catch (e) {}
+</script>
+<link rel="stylesheet" href="home/page.css">
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Nova", "description": "A voice assistant for the Mac. It clicks, types and answers while you are still talking.", "url": "https://abdulmunimjemal.github.io/nova/", "image": "https://abdulmunimjemal.github.io/nova/pictures/card.png", "applicationCategory": "UtilitiesApplication", "operatingSystem": "macOS 14 or newer, Apple silicon", "downloadUrl": "https://github.com/abdulmunimjemal/nova/releases", "license": "https://polyformproject.org/licenses/noncommercial/1.0.0", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="name" href="#main">Nova</a>
+  <nav><a href="getting-started/">Docs</a><a href="https://github.com/abdulmunimjemal/nova">GitHub</a><a class="btn small" href="#install">Install</a></nav>
+</header>
+
+<div id="nova" aria-hidden="true"><div class="glow"></div><!-- nova --></div>
+<div id="say" aria-hidden="true"><span></span></div>
+<div id="caption" hidden></div>
+
+<main id="main">
+  <section class="hero" data-scene="hero">
+    <h1>Say it. It's done.</h1>
+    <p class="lead">Nova is a voice assistant for your Mac. It clicks, types and answers while you're still talking.</p>
+    <p class="go"><a class="btn" href="#install">Install Nova</a><a class="btn quiet" href="https://github.com/abdulmunimjemal/nova">View on GitHub</a></p>
+    <div class="stage" aria-hidden="true">
+      <canvas id="voice"></canvas>
+      <p class="heard" id="heard"></p>
+      <div class="slot"></div>
+      <div class="desk" id="desk">
+        <div class="win cal" data-win="call">
+          <header><b>Calendar</b><span>This week</span></header>
+          <div class="days"><i>Wed</i><i>Thu</i><i>Fri</i></div>
+          <div class="grid">
+            <div class="ev" style="--d:0;--h:0;--l:1.5">Design review</div>
+            <div class="ev" style="--d:1;--h:.5;--l:1.2">Planning</div>
+            <div class="ev" style="--d:2;--h:1;--l:1">Dentist</div>
+            <div class="ev me" id="ev" style="--d:0;--h:1.75;--l:1.2">Call with Maya<small>12:00</small></div>
+          </div>
+        </div>
+        <div class="win mail" data-win="call">
+          <header><b>Maya</b><span id="sent">Draft</span></header>
+          <p id="reply"></p>
+          <button tabindex="-1" id="send">Send</button>
+        </div>
+        <div class="win sheet" data-win="budget">
+          <header><b>Budget</b><span>December</span></header>
+          <dl><div><dt>Rent</dt><dd>900</dd></div><div><dt>Food</dt><dd>240</dd></div><div><dt>Phone</dt><dd>40</dd></div><div class="new" id="row"><dt id="rowname"></dt><dd id="rowsum"></dd></div></dl>
+          <footer><span>Total</span><b id="total">1,180</b></footer>
+        </div>
+        <div class="win music" data-win="calm">
+          <div class="disc" id="disc"><i></i></div>
+          <div><b>Quiet evening</b><span>Piano</span><div class="eq" id="eq"></div></div>
+        </div>
+        <div class="win timer" data-win="calm">
+          <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="42"/><circle id="ring" cx="50" cy="50" r="42" pathLength="1"/></svg>
+          <b id="left">10:00</b><span>Tea</span>
+        </div>
+        <svg id="hand" viewBox="0 0 20 24"><path d="M2 1.5v17.2l4.5-4.1 3 6.9 3.3-1.4-3-6.8h6.1z"/></svg>
+      </div>
+    </div>
+    <div class="ask" role="group" aria-label="Things to ask Nova">
+      <button data-ask="call">Move my call with Maya</button>
+      <button data-ask="budget">Add internet to my budget</button>
+      <button data-ask="calm">Play something calm</button>
+      <button data-ask="dark">Make this page dark</button>
+      <button id="pause" class="pause" aria-label="Pause the animation"><svg viewBox="0 0 20 20"><path class="p1" d="M6 4v12M14 4v12"/><path class="p2" d="M6 3.5v13l11-6.5z"/></svg></button>
+    </div>
+  </section>
+
+  <section class="early" data-scene="early">
+    <div class="words"><h2>It starts before you finish.</h2>
+    <p>Nova acts on each part the moment it's clear. Anything it can't undo waits until you stop talking.</p></div>
+    <div class="track" aria-hidden="true"><div class="strip" id="strip">
+      <div class="slot" id="rider"></div>
+      <div class="lane you" id="you"><svg id="wave" preserveAspectRatio="none"></svg></div>
+      <div class="lane does" id="does"></div>
+      <div class="head" id="head"></div>
+    </div></div>
+  </section>
+
+  <section class="tools" data-scene="tools">
+    <div class="words"><h2>It already knows your tools.</h2>
+    <p>Nova finds the services you connected in Claude Code, Codex and other apps, on every account, and uses them. Nothing to connect twice.</p></div>
+    <div class="orbit" id="orbit" aria-hidden="true"><svg class="paths" viewBox="0 0 1000 420" preserveAspectRatio="none"><ellipse cx="500" cy="210" rx="450" ry="164"/></svg><div class="slot"></div></div>
+  </section>
+
+  <section class="calls" data-scene="calls">
+    <div class="words"><h2>It has your back in meetings.</h2>
+    <p>A brief before you join, an answer when someone asks you something, and notes when it ends. Nova asks first and never speaks in the call.</p></div>
+    <div class="room" aria-hidden="true">
+      <div class="slot"></div>
+      <div class="call">
+        <div class="tile" data-who="Maya"><span>M</span><em>Maya</em></div><div class="tile" data-who="Alex"><span>A</span><em>Alex</em></div>
+        <div class="tile" data-who="Priya"><span>P</span><em>Priya</em></div><div class="tile" data-who="You"><span>S</span><em>You</em></div>
+        <p class="sub" id="sub"></p>
+      </div>
+      <div class="hint" id="hint"><small>Maya asked you</small><b id="hinta">About three days.</b><span>You're waiting for the bank's test account. If it comes today, Thursday works.</span></div>
+    </div>
+  </section>
+
+  <section class="home" data-scene="sleep">
+    <div class="slot" aria-hidden="true"></div>
+    <div class="words"><h2>Asleep until you call it.</h2>
+    <p>Hearing, speaking and quick decisions run on your Mac. Your words, and the screen when a task needs it, go to the model you choose. <a href="privacy/">What leaves your Mac</a></p>
+    <button class="btn wake" id="wake">Hey Nova</button></div>
+  </section>
+
+  <section class="install" id="install" data-scene="install">
+    <div class="slot" aria-hidden="true"></div>
+    <div class="words"><h2>Bring Nova home.</h2>
+    <div class="cmd"><pre><code>git clone https://github.com/abdulmunimjemal/nova
+cd nova && ./install.sh</code></pre><button id="copy">Copy</button></div>
+    <p>For Apple silicon and macOS 14 or newer. You need 5 GB of space and <a href="models/">a model key</a>. This is an early version.</p></div>
+  </section>
+</main>
+<footer class="end"><span>Free for personal and other noncommercial use.</span><nav><a href="getting-started/">Docs</a><a href="privacy/">Privacy</a><a href="license/">Licence</a></nav></footer>
+<script src="home/nova.js"></script>
+<script src="home/page.js"></script>
+</body>
+</html>

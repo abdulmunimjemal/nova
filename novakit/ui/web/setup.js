@@ -346,13 +346,14 @@
       if (c.looking) startPoll();
       const of = (g, state) => g.services.filter((s) => s.state === state).map((s) => s.name);
       const some = (names) => names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
-      const groups = c.groups.filter((g) => of(g, 'ok').length || of(g, 'sign-in').length);
+      const groups = c.groups.filter((g) => g.services.some((s) => ['ok', 'sign-in', 'down'].includes(s.state)));
       const ready = groups.reduce((n, g) => n + of(g, 'ok').length, 0);
       const rows = groups.length ? h('div', { class: 'su-items' }, groups.map((g) => {
-        const ok = of(g, 'ok'), ask = of(g, 'sign-in');
+        const ok = of(g, 'ok'), ask = of(g, 'sign-in'), down = of(g, 'down');
         return h('div', { class: 'su-item' }, h('span', { class: 'su-mark glyph' }, svg(ICON.link)),
           h('div', { class: 'grow' }, h('b', { text: g.via }), ok.length ? h('small', { text: some(ok) }) : null,
-            ask.length ? h('small', { text: `Needs a sign-in there: ${some(ask)}` }) : null),
+            ask.length ? h('small', { text: `Needs a sign-in there: ${some(ask)}` }) : null,
+            down.length ? h('small', { text: `Does not answer now: ${some(down)}` }) : null),
           ok.length ? h('span', { class: 'su-tag', text: 'Ready' }) : null);
       })) : h('div', { class: 'su-items' }, h('div', { class: 'su-item' }, h('span', { class: 'su-mark glyph' }, svg(ICON.link)),
         h('div', { class: 'grow' }, h('b', { text: c.looking ? 'Looking' : 'Nothing found' }), h('small', { text: c.looking ? 'This goes on by itself. You can continue.'

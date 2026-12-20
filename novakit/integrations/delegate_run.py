@@ -61,6 +61,7 @@ class Job:
         self.ways: list[list[dict]] = []           # the ways to them, the best first (service_accounts.ways)
         self.direct = False              # the way it takes now is Nova's own calls, with no agent
         self.changes = self.changed = False        # it may change something; it did
+        self.who = ""                              # whose account of the services it is in
         self.mode = "action" if servers else (mode if mode in MODES else "answer")
         self.num = num                   # a small number the user can say ("stop job 2")
         self.scratch = scratch           # its folder is its own scratch folder
