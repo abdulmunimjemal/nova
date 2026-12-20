@@ -125,6 +125,20 @@ def test_every_account_is_looked_at_once_and_kept(tmp_path):
     assert "--tools" in run.of("sort")[0][1] and "--strict-mcp-config" in run.of("sort")[0][1]     # sorting can call nothing
 
 
+def test_an_older_scan_is_done_again_and_an_account_that_is_gone_is_dropped(tmp_path):
+    run = FakeRun()
+    s, _, home = world(tmp_path, run)
+    s.scan()
+    kept = A.load()
+    for r in kept["claude"]["services"].values():
+        r.pop("holds")                                                   # as a version before wrote it
+    kept["claude"].pop("form")
+    A.save({**kept, "claude:old": kept["claude:team"]})
+    s.scan()
+    assert [c[0] for c in run.calls[4:]] == ["claude", "claude"] and set(A.load()) == {"claude", "claude:team"}
+    assert all("holds" in r for r in A.load()["claude"]["services"].values())
+
+
 def test_a_week_later_or_after_a_bad_run(tmp_path):
     clock = Clock(MON)
     run = FakeRun()

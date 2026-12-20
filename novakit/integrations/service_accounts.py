@@ -141,7 +141,7 @@ def store_path() -> Path:
 
 
 def load() -> dict:
-    """{place id: {"name", "agent", "of", "email", "org", "at", "sig", "services": {name: {"label", "read", "watch", "look_for",
+    """{place id: {"name", "agent", "of", "email", "org", "at", "sig", "form", "services": {name: {"label", "read", "watch", "look_for",
     "holds", "tools", "server", "ok", "state", "why", "sorted"}}}}. state: ok | sign-in | down."""
     try:
         got = json.loads(store_path().read_text(encoding="utf-8"))

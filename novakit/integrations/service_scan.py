@@ -23,6 +23,7 @@ from novakit.integrations.mcp_client import SignIn
 
 SCAN_TIMEOUT = 120.0
 SCAN_DAYS = 7
+FORM = 2                                 # what a scan keeps; one kept in an older form is done again
 SORT_AT_ONCE = 15                        # services in one question
 OFF = ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Read", "Glob", "Grep", "Task", "Agent")
 
@@ -107,7 +108,7 @@ class ScanMixin:
             except (KeyError, TypeError, ValueError):
                 old = True
             unsorted = self.advise is not None and any(s.get("ok") and not s.get("sorted", True) for s in (r or {}).get("services", {}).values())
-            if old or unsorted or r.get("sig") != signature(a, self.home):
+            if old or unsorted or r.get("form") != FORM or r.get("sig") != signature(a, self.home):
                 out.append(a)
         return out
 
@@ -122,10 +123,11 @@ class ScanMixin:
         with self._scan_lock:
             if force:
                 mcp_find.find(self.home, force=True)
-            some, here = self.places() if force else self.due_scans(), {p["id"] for p in self.places()}
-            for a in [p for p in sa.places(self.home) if p["agent"] == "mcp" and p["id"] not in here]:
-                if self.links:                           # its settings list no server any more
-                    sa.keep(a, None)
+            some = self.places() if force else self.due_scans()
+            there = {p["id"] for p in self.places() + sa.accounts("claude", self.home) + sa.accounts("codex", self.home)}
+            for pid in set(sa.load()) - there:           # the account is gone, or the program's settings list no server any more
+                if self.links or not pid.startswith("mcp:"):
+                    sa.keep({"id": pid}, None)
             runs = [a for a in some if a["agent"] == "claude"]
             with ThreadPoolExecutor(max_workers=3) as pool:
                 jobs = [pool.submit(lambda: [self._try(self._scan_one, a) for a in runs])]     # one agent at a time
@@ -143,7 +145,7 @@ class ScanMixin:
     def _keep(self, a: dict, services: dict, who: dict) -> None:
         sa.keep(a, {"name": a["name"], "agent": a["agent"], "of": a.get("of") or "", "email": str(who.get("email") or ""),
                     "org": str(who.get("orgName") or ""), "at": self.now().isoformat(timespec="seconds"), "sig": signature(a, self.home),
-                    "services": services})
+                    "form": FORM, "services": services})
         self.log(f"  (services in {sa.via(a)}: " + (", ".join(r["label"] for r in services.values() if r["ok"]) or "none") + ")")
 
     # ---- Codex and the other programs
