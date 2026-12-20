@@ -252,7 +252,7 @@ def note(some: list[dict], change: Callable[[dict], object]) -> None:
                 if s is not None:
                     change(s)
             save(kept)
-    except (OSError, TypeError, ValueError) as e:
+    except Exception as e:
         log(f"  (a note about {', '.join(r['name'] for r in some)} could not be kept: {str(e)[:120]})")
 
 
