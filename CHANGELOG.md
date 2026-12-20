@@ -6,6 +6,8 @@ What changed for the people who use Nova. The release page shows the part of its
 
 - What you connected in Codex, Claude Code, OpenCode or any other program with MCP servers works in Nova as it is. Setup shows
   what was found, and Settings has a switch for each service. Nothing is looked for before you agree in setup.
+- When a service wants a new sign-in in one program, Nova uses another one that has it, and starts with that one next time.
+- A correction right after an answer ("no, the other account") is taken as meant for Nova.
 - Mail and calendar work through those services too. The `gws` command line tool is optional.
 - When a mailbox or calendar could not be read, Nova says so instead of calling it empty.
 - "Write her back" in a longer request is a clear enough yes: in the app on your screen, Nova sends the reply without asking again.

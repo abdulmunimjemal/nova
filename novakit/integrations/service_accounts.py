@@ -16,6 +16,7 @@ import re
 import shlex
 import tempfile
 import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from novakit.integrations import mcp_find
@@ -225,9 +226,35 @@ def found(home: Path | None = None, skip: list[str] = ()) -> list[dict]:
             for g in by.values() if g["services"]]
 
 
+def missed(row: dict) -> bool:
+    """Did this way fail lately while another one worked? It is then the last to be tried, until a day or a new scan is over."""
+    try:
+        return datetime.now() - datetime.fromisoformat(row["missed"]) < timedelta(days=1)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def mark_missed(some: list[dict]) -> None:
+    """These ways failed and another one did the same job."""
+    with _lock:
+        kept = load()
+        for r in some:
+            s = kept.get(r["account"]["id"], {}).get("services", {}).get(r["name"])
+            if s is not None:
+                s["missed"] = datetime.now().isoformat(timespec="seconds")
+        save(kept)
+
+
 def left_alone(s: dict, skip: list[str]) -> bool:
     """Did the user say to leave this service alone (checks.services_skip)?"""
     return any(k in mcp_find.key(x) for k in map(mcp_find.key, skip) if k for x in (s["label"], s["name"]))
+
+
+def _by_tools(word: str, some: list[dict]) -> list[dict]:
+    """The one service whose tools are about this: people say "Jira" where the connection bears its maker's name."""
+    count = [(sum(word in mcp_find.key(t) for t in r.get("tools") or []), i) for i, r in enumerate(some)]
+    n, i = max(count, default=(0, 0))
+    return [some[i]] if n > 1 and len(word) > 2 else []
 
 
 def pick(services, some: list[dict]) -> tuple[list[dict], list[str]]:
@@ -242,7 +269,7 @@ def pick(services, some: list[dict]) -> tuple[list[dict], list[str]]:
             continue
         keys = [(r, (key(r["label"]), key(r["name"]))) for r in some]
         near = ([r for r, ks in keys if k in ks] or [r for r, ks in keys if any(k in x for x in ks)]
-                or [r for r, ks in keys if any(x and x in k for x in ks)])
+                or [r for r, ks in keys if any(x and x in k for x in ks)] or _by_tools(k, some))
         if len(near) == 1:
             picked += [r for r in near if r not in picked]
         else:
@@ -262,18 +289,18 @@ def ways(some: list[dict], act: bool = False) -> list[list[dict]]:
     """The ways to one service (or to one set of them, by its first row), by whose account it is: [[the best way, the next one
     when that fails...]]. The same address in two programs is one account, and a place Nova reaches by itself goes before
     Claude Code. To look something up, the accounts that only Claude Code has are then asked only when the others fail. To act,
-    a way never leads to an account that may be somebody else's."""
+    a way never leads to an account that may be somebody else's. One that failed lately (missed) is only there for when the rest fails."""
     by: dict[str, list] = {}
-    for r in sorted(some, key=lambda r: not direct(r)):
+    for r in sorted(some, key=lambda r: (missed(r), not direct(r))):
         by.setdefault(owner(r), []).append(r)
     unnamed = by.pop("", [])
     chains = list(by.values())
     if not chains:
         return [unnamed] if unnamed else []
+    good = [c for c in chains if not missed(c[0])] or chains
     if act:
-        return chains
-    quick = [c for c in chains if direct(c[0])] or ([unnamed] if unnamed else [])
-    if not quick:
-        return chains
-    quick[0] = quick[0] + [r for r in unnamed if r not in quick[0]] + [r for c in chains if not direct(c[0]) for r in c]
-    return quick
+        return good
+    first = [c for c in good if direct(c[0])] or ([unnamed] if unnamed and not missed(unnamed[0]) else good)
+    rest = [r for r in unnamed if r not in first[0]] + [r for c in chains if c not in first for r in c]
+    first[0] = first[0] + sorted(rest, key=missed)
+    return first

@@ -25,7 +25,7 @@ from novakit.core.log import log as nova_log
 from novakit.core import user as user_profile
 from novakit.integrations import mcp_find
 from novakit.integrations.mcp_client import McpError
-from novakit.integrations.service_accounts import direct, keep, known, left_alone, load, via, ways
+from novakit.integrations.service_accounts import direct, keep, known, left_alone, load, mark_missed, via, ways
 from novakit.integrations.service_loop import Done, Failed, Loop
 from novakit.integrations.service_scan import OFF, ScanMixin, read_stream
 
@@ -181,7 +181,10 @@ class Services(ScanMixin):
         """do() with the first way that works. A way that already changed something is the last."""
         for n, row in enumerate(chain):
             try:
-                return do(row)
+                got = do(row)
+                if n:
+                    mark_missed(chain[:n])
+                return got
             except Exception as e:
                 self.log(f"  ({row['label']} over {via(row['account'])} failed: {str(e)[:120]})")
                 if n == len(chain) - 1 or getattr(e, "changed", False) or getattr(e, "stopped", ""):

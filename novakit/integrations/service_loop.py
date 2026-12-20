@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Callable, NamedTuple
 
 from novakit.brain.providers import wire
+from novakit.integrations.delegate_prompts import NOT_REACHED
 from novakit.integrations.mcp_client import McpError
 from novakit.safety import redact
 
@@ -42,7 +43,7 @@ MAY_READ = "Only look things up: nothing can be changed."
 MAY_CHANGE = ("Change exactly what was asked and nothing more. When it would take something that cannot be undone and was not asked for "
               "(sending, deleting, paying, inviting people), leave that out and say so at the end.")
 END_TEXT = ("Keep the answer short. End with one last line that starts with \"Spoken summary:\" and says in one or two plain sentences what "
-            "you found or did, or why not: no code, no symbols, no links, no ids.")
+            "you found or did, or why not: no code, no symbols, no links, no ids. " + NOT_REACHED)
 END_DATA = "When you have it, call answer once, with everything that was asked for."
 TOO_LONG = "That was cut off or not complete, and nothing of it was used. Do it again, shorter: every field, with less text in each."
 LOOK_UP = {"name": "look_up", "description": "The exact inputs of these tools.", "strict": False, "input_schema": {

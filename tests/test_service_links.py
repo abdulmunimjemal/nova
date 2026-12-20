@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -133,6 +134,12 @@ def test_when_one_way_fails_the_next_is_taken_unless_something_was_changed(tmp_p
         raise RuntimeError("no model")
     d.services.ask = broken
     assert d.do("What is new?", ["post"], changes=False, wait=True) == "from the other one."
+    d.services.ask = Model(say("The sign-in is over.\nNot reached: it wants a new sign-in."))      # it says so itself: no answer either
+    A.save({k: {**v, "services": {n: {x: y for x, y in s.items() if x != "missed"} for n, s in v["services"].items()}} for k, v in A.load().items()})
+    assert d.do("What is new?", ["post"], changes=False, wait=True) == "from the other one."
+    d.services.ask = broken                                                           # what worked is remembered: it is first now
+    assert d.do("What is new?", ["post"], changes=False, wait=True) == "from the other one." and not d.last.tried
+    A.save({k: {**v, "services": {n: {x: y for x, y in s.items() if x != "missed"} for n, s in v["services"].items()}} for k, v in A.load().items()})
     d.services.ask = Model(say(use("call", tool="post.send", inputs="{}")))            # it sends, then the model is gone
     out = d.do("Send it", ["post"], changes=True, wait=True)
     assert "part of it may be done already" in out and "from the other one" not in out
@@ -171,6 +178,14 @@ def test_text_of_an_answer():
     assert list(L.split("s", one)) == ["s"] and list(L.split("s", one + [{"name": "put.a"}])) == ["get", "put"]
 
 
+def test_a_service_is_known_by_its_tools_too():
+    def r(label, *tools):
+        return {"label": label, "name": label, "tools": list(tools)}
+    maker, notes = r("Maker", "getTicketsIssue", "searchTicketsIssues", "getPage"), r("Notes", "get_page", "tickets_link")
+    assert A.pick(["tickets"], [notes, maker]) == ([maker], []) and A.pick("maker", [notes, maker]) == ([maker], [])
+    assert A.pick(["tickets"], [notes]) == ([], ["tickets"])                # one tool that happens to name it is not enough
+
+
 def test_ways():
     def r(agent, who, aid=""):
         return {"account": {"agent": agent, "id": aid or agent, "name": aid or agent}, "who": who, "name": "x", "label": "x"}
@@ -179,3 +194,8 @@ def test_ways():
     assert A.ways([cc, team]) == [[cc], [team]] and A.ways([cc, team], act=True) == [[cc], [team]]
     assert A.ways([cc, cx, team, some]) == [[cx, cc, some, team]]           # looking: the slow ones only when the quick ones fail
     assert A.ways([some, cc], act=True) == [[cc]] and A.ways([some], act=True) == [[some]]
+    old = {**cx, "missed": datetime.now().isoformat()}                      # failed lately while another one worked: only when the rest fails
+    other = {**old, "who": "c@x"}
+    assert A.ways([cc, old]) == [[cc, old]] and A.ways([cc, team, other]) == [[cc, other], [team]]
+    assert A.ways([cc, other], act=True) == [[cc]] and A.ways([old]) == [[old]]
+    assert A.ways([cc, {**old, "missed": (datetime.now() - timedelta(days=2)).isoformat()}])[0][0]["account"]["agent"] == "codex"

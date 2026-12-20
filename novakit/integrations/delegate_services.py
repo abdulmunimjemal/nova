@@ -246,6 +246,11 @@ class ServicesMixin:
                 here = picked[0]["account"]["id"]
                 others = tuple(x["name"] for x in self.service_rows() if x["account"]["id"] == here and x["name"] not in job.servers)
                 self._attempt(job, agents[0], left, on_progress, should_stop, others)
+            why = delegate_prompts.not_reached(job.answer) if job.status == "done" else ""
+            if why:
+                job.status, job.error = "failed", f"{', '.join(job.services)} in {job.label}: {why}"
+            if job.status == "done" and n:
+                accounts_mod.mark_missed([r for p in job.ways[:n] for r in p])
             if job.status != "failed" or job.changed:
                 return
 
@@ -274,7 +279,8 @@ class ServicesMixin:
     def _over_words(job: Job) -> str:
         what = " and ".join(job.services)
         if job.status != "done":
-            return f"It could not be done in {what}: {job.error}. Say so in a few words, or do it another way."
+            tried = "; ".join(dict.fromkeys([*(why for _, why in job.tried), job.error]))
+            return f"It could not be done in {what}, in any way there is: {tried}. Say so in a few words, or do it another way."
         here = job.ways[0][0]["who"]
         more = list(dict.fromkeys(f"{p[0]['account']['name']} ({p[0]['who']})" for p in job.ways[1:] if p[0]["who"] != here))
         return (f"Done already, in {what}. Tell the user what they wanted to know or what was done, in your own words."
