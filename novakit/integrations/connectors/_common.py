@@ -29,6 +29,10 @@ _SECRET_RE = re.compile(
     r"(ya29\.[\w\-.]+|1//[\w\-]+|xox[abpre]-[\w\-]+|secret_[\w]+|ntn_[\w]+|Bearer\s+\S+)"
 )
 
+# For the model, when nothing is connected for what it wants.
+ON_SCREEN = ("That says nothing about what they have. Do it in the app or page where they have it instead: if it is on the screen now, "
+             "go on there with what you see, else open it.")
+
 
 class Lookup(NamedTuple):
     """A place of the user's that can be searched, read only. Several may share a name: two mail accounts."""

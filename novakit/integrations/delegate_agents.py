@@ -36,7 +36,8 @@ import threading
 from pathlib import Path
 from novakit.safety import redact
 from novakit.setup import doctor
-from novakit.integrations import agent_mcp
+from novakit.integrations import mcp_find
+from novakit.integrations.service_accounts import HOME_ENV
 try:
     from novakit.integrations import agents_bridge             # Hermes and OpenClaw: found and asked through it
 except Exception:                                              # Nova runs without it
@@ -58,11 +59,13 @@ _ENV_FAMILY = {"claude": ("ANTHROPIC_", "CLAUDE_"), "codex": ("OPENAI_", "CODEX_
 
 def child_env(agent_id: str, exe: str, env: dict, home: Path) -> dict:
     """The environment of another agent's run: the doctor's trimmed one, the user's PATH after it (their tools), and only this
-    agent's own variables (ANTHROPIC_*/CLAUDE_* for Claude Code, OPENAI_*/CODEX_* for Codex). Nothing else leaks."""
+    agent's own variables (ANTHROPIC_*/CLAUDE_* for Claude Code, OPENAI_*/CODEX_* for Codex), less the one that names an account's
+    folder: a Nova started in a terminal of another account would ask that one (service_accounts.env_for sets it). Nothing else
+    leaks."""
     out = doctor.child_env(exe, env, home)
     extra = [d for d in env.get("PATH", "").split(os.pathsep) if d and os.path.isabs(d)]
     out["PATH"] = os.pathsep.join(dict.fromkeys(out["PATH"].split(os.pathsep) + extra))
-    out.update({k: v for k, v in env.items() if k.startswith(_ENV_FAMILY.get(agent_id, ()))})
+    out.update({k: v for k, v in env.items() if k.startswith(_ENV_FAMILY.get(agent_id, ())) and k not in HOME_ENV.values()})
     out.update(NO_COLOR="1", TERM="dumb")
     return out
 
@@ -86,11 +89,11 @@ def _action_command(agent: dict, servers: tuple[str, ...], others: tuple[str, ..
                     deny: tuple[str, ...]) -> list[str]:
     """Claude Code with the tools of these MCP servers (with allow: only the tools in it) and every other one denied."""
     allowed = list(READ_TOOLS) + (list(allow) if allow is not None
-                                  else [agent_mcp.tool_prefix(s) + "*" for s in servers])
+                                  else [mcp_find.tool_prefix(s) + "*" for s in servers])
     denied = list(DENY_READ_ONLY) + list(deny)
     for o in others:
         if o not in servers:
-            denied += [agent_mcp.tool_prefix(o)[:-2], agent_mcp.tool_prefix(o) + "*"]
+            denied += [mcp_find.tool_prefix(o)[:-2], mcp_find.tool_prefix(o) + "*"]
     cmd = [agent["exe"], "-p", "--output-format", "json", "--allowedTools", ",".join(allowed),
            "--disallowedTools", ",".join(denied)]
     if "--permission-prompts" in _flags(agent):

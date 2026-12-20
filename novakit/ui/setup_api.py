@@ -20,6 +20,7 @@ Routes (all need the window token, see server.py):
   POST setup/model-check {model, vendor?, save?}  one small real request with that model (novakit/brain/providers/modelcheck.py);
                                       save "settings" also makes it Nova's model when it works
   POST setup/voice {do}               start | status | stop | forget: learning the user's voice, on the running Nova
+  POST setup/connections {do}         status | look: what they connected in other programs (novakit/ui/connections.py)
   POST setup/download {do}            start | stop; GET setup/download: progress
   POST setup/ready {ask?}             the last page: does Nova hear, speak, decide and think? ask: try the model again
   POST setup/permission {name}        open that pane in System Settings
@@ -42,6 +43,7 @@ from novakit.brain.providers import keydoctor
 from novakit.brain.providers import keys
 from novakit.brain.providers import modelcheck
 from novakit.setup import doctor
+from novakit.ui import connections
 from novakit.ui import control
 from novakit.ui import window_edits
 from novakit.voice.listen import downloads as md
@@ -240,6 +242,8 @@ class Setup:
             out["check"] = (s.get("model_check") or {}).get(f"{p}:{mid}") or {}
         if step == "download":
             out["download"] = self.download_progress()
+        if step == "connections":
+            out["connections"] = connections.view(self.b, self.nova)
         if step == "permissions":
             out["permissions"] = self.permission_cards()
         if step == "voice":
@@ -288,6 +292,8 @@ class Setup:
                 c = self.choices()
                 if c.get("provider") and not c.get("demo"):
                     self._apply(models_mod.settings_patch(c, self._provider()))
+                if not self.fake:           # what they connected elsewhere gets its names now, behind the rest of setup
+                    threading.Thread(target=self.nova, args=({"cmd": "connections", "do": "due"},), daemon=True).start()
                 action = "next"
             flow = self.flow()
             f, step = self.facts(), flow.step
@@ -620,6 +626,8 @@ class Setup:
                 return self.check_model(str(body.get("model") or ""), str(body.get("vendor") or ""), str(body.get("save") or ""))
             case ("POST", ["voice"]):
                 return self.voice(str(body.get("do") or "status"))
+            case ("POST", ["connections"]):
+                return connections.view(self.b, self.nova, str(body.get("do") or "status"))
             case ("GET", ["download"]):
                 return self.download_progress()
             case ("POST", ["download"]):

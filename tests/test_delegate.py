@@ -91,6 +91,8 @@ def test_detection_status_commands_get_a_trimmed_environment(tmp_path):
     assert run_env["ANTHROPIC_API_KEY"] == "sk-secret"       # its own account's variables only
     assert "SLACK_TOKEN" not in run_env and run_env["HOME"] == str(d.home)
     assert "ANTHROPIC_API_KEY" not in d.child_env({"id": "codex", "exe": "/fake/bin/codex"})
+    d.env = {**d.env, "CLAUDE_CONFIG_DIR": "/other", "CODEX_HOME": "/other"}         # started in a terminal of another account
+    assert not any("/other" in d.child_env({"id": i, "exe": f"/fake/bin/{i}"}).values() for i in ("claude", "codex"))
 
 
 def test_signed_out_and_missing_agents(tmp_path):

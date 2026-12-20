@@ -106,6 +106,7 @@ class SafetyGlueMixin:
         before = [text for _, text, _t, yes in self.said if not yes and text != task][-3:]
         p = decide_mod.probability(self.decider, decide_mod.asked_for(), timeout_s=safety.gate.RISK_TIMEOUT_S, log=log,
                                    text="\n".join([*(f"They said before: {t}" for t in before), f"They asked: {task}", f"The step: {step}"]))
+        log(f"  (did they ask for it? {'no answer' if p is None else f'{p:.2f}'})")
         return p is not None and p >= 0.5
 
     def ask_instant(self, inst, reason):

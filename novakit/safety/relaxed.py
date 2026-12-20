@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from novakit.safety import rules
+
 LEVELS = ("relaxed", "careful", "off")
 DEFAULT_LEVEL = "relaxed"
 
@@ -79,9 +81,23 @@ def asked_for(verdict: dict, name: str, inp: dict, ctx: dict, asked) -> bool:
     what = [str(verdict.get("reason") or ""), _target_names(ctx.get("target")), str(inp.get("key") or ""), name]
     if not task or asked is None or any(_ALWAYS_ASK.search(w) for w in what):
         return False
-    app = str(ctx.get("front_app") or "")
-    typed = str(inp.get("text") or "")[:200]
-    return bool(asked(task, "; ".join(w for w in (*what, typed and f"the words: {typed}") if w) + (f" (in {app})" if app else "")))
+    return bool(asked(task, step_words(verdict, name, inp, ctx)))
+
+
+def step_words(verdict: dict, name: str, inp: dict, ctx: dict) -> str:
+    """The step as a person would say it: what is done to which control, in which app and window, with which words. The verdict's
+    reason only where no named control is: "can send, delete, pay or sign in" would say more than the step does."""
+    target, app = ctx.get("target"), str(ctx.get("front_app") or "")
+    title = (rules.own_name(target) or str(target.get("name") or "")) if isinstance(target, dict) else ""
+    if title:
+        role = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(target.get("role") or "element").removeprefix("AX")).lower()
+        dialog = rules.element_dialog(target)
+        step = f'{name.removeprefix("left_").replace("_", " ")} the {role} "{title[:80]}"' + (f' in the dialog "{dialog[:200]}"' if dialog else "")
+    else:
+        step = "; ".join(w for w in (str(verdict.get("reason") or ""), str(inp.get("key") or ""), name.replace("_", " ")) if w)
+    typed = str(inp.get("text") or ctx.get("last_typed") or "")[:200]
+    window = str(ctx.get("window_title") or "")[:80]           # "Send" in a browser says nothing; on which page does
+    return step + (f" in {app}" if app else "") + (f', window "{window}"' if window else "") + (f", with the words: {typed}" if typed else "")
 
 
 def _target_names(t) -> str:

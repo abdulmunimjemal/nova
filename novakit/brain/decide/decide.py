@@ -114,9 +114,12 @@ def asked_for() -> Question:
 
 def one_action() -> Question:
     return Question("one_action", "predicate",
-                    "Is the task in the text a single thing to do, finished as soon as its result shows on the screen? No "
-                    "when the user wants to be told something, when it has several parts, or when it goes on for a while "
-                    "(repeated, or continued until something happens).")
+                    "Judge the person's words in the task, not the screen. Would the single word \"Done\", said after the "
+                    "first thing is carried out, be a full answer to them? No when any part asks to be told, shown or "
+                    "compared something (what, how much, who, is there, let me know), also when that comes after something "
+                    "to do. No when more than one thing is to be done. No when it is repeated or goes on until something is "
+                    "found or happens. Yes for one thing to do, also when it is politely put as a question, like could you "
+                    "open it.")
 
 
 def needs_replan() -> Question:

@@ -148,8 +148,8 @@ LABELS = {
     "checks.busy_end": ("Busy hours end", ""),
     "checks.busy_every_min": ("Check every (busy hours)", "Minutes."),
     "checks.other_every_min": ("Check every (other times)", "Minutes."),
-    "checks.services": ("Look in your connected services", "Reads what is new in the services you connected to Claude Code, "
-                        "in all its accounts. Read-only, and it uses your Claude plan."),
+    "checks.services": ("Look in your connected services", "Reads what is new in the services you connected in other "
+                        "programs. Read only. Those that only Claude Code has use your Claude plan."),
     "speech.decide": ("Without \"Hey Nova\", while asleep", "wake: ignored, and it stays on this Mac. model: what is said near the Mac "
                       "goes to your model provider as text, to tell whether it was for Nova."),
     "checks.services_every_min": ("Look in them every", "Minutes."),

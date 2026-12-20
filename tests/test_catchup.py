@@ -301,7 +301,7 @@ def test_timers_that_end_in_a_sleep_are_told_and_survive_a_restart(tmp_path):
 def test_brief_missed_in_a_sleep_is_offered_not_given(tmp_path):
     c = Clock(datetime(2026, 12, 16, 7, 50))
     store = Store(tmp_path / "nova.db")
-    google = SimpleNamespace(configured=lambda: True)
+    google = SimpleNamespace(configured=lambda: True, signed_in=lambda: ["home"])
     settings = SimpleNamespace(get=lambda: {"brief": {"enabled": True, "time": "08:30"},
                                             "quiet_hours": ["22:00", "07:00"], "catch_up": {"enabled": True}})
     briefs = []

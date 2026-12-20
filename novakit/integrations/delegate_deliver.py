@@ -24,13 +24,14 @@ _REVIEW_WORDS = {
 
 
 def _who(brain, job: Job) -> str:
-    """The agent's name, with the job number while other jobs are still running."""
+    """The agent's name (the services, when Nova did it itself), with the job number while other jobs are still running."""
+    label = " and ".join(job.services) or job.label if job.direct else job.label
     d = getattr(brain, "delegator", None)
     try:
         many = d is not None and any(j is not job for j in d.running_jobs())
     except Exception:
         many = False
-    return f"{job.label} (job {job.num})" if many and job.num else job.label
+    return f"{label} (job {job.num})" if many and job.num else label
 
 
 def _build_card(job: Job) -> str:
@@ -69,6 +70,15 @@ def show_files(job: Job, kinds=_kinds, run=subprocess.run) -> str:
     return ""
 
 
+def record(brain, job: Job) -> None:
+    """Into Nova's history: what was done, and where the whole answer is."""
+    try:
+        brain.archive("event", f"[{job.label} job {job.id}, {job.status}] {job.answer[:4000] or job.error}",
+                      {"agent_job": job.id, "path": job.path})
+    except Exception:
+        pass
+
+
 def deliver(brain, job: Job) -> None:
     """The answer: the long version in the answer card, the short one spoken (or a notification while busy)."""
     nova = getattr(brain, "nova", None)
@@ -91,8 +101,11 @@ def deliver(brain, job: Job) -> None:
                     w.drawer.answer(card, "", turn=getattr(brain, "user_turns", None))
             except Exception:
                 pass
-        before = "".join(f"{lab} could not answer, so I asked {job.label}. " for lab, _ in job.tried[:1])
-        spoken = (before + f"{who} is done. {job.spoken}").strip()
+        if job.direct:                             # Nova did it itself: there is nobody to name
+            spoken = job.spoken
+        else:
+            before = "".join(f"{lab} could not answer, so I asked {job.label}. " for lab, _ in job.tried[:1] if not job.ways)
+            spoken = (before + f"{who} is done. {job.spoken}").strip()
         if job.mode == "build":
             spoken += (f" It is in the folder {Path(job.folder).name}"
                        + (f" in {Path(job.folder).parent.name}." if Path(job.folder).parent.name else ".")
@@ -102,18 +115,14 @@ def deliver(brain, job: Job) -> None:
                     spoken += " I have opened it for you." if show_files(job) else ""
                 except Exception as e:
                     nova_log(f"  (could not open what the agent made: {type(e).__name__})")
-        title, body = f"{who} {'made it' if job.mode == 'build' else 'answered'}", body[:1500]
+        title, body = who if job.direct else f"{who} {'made it' if job.mode == 'build' else 'answered'}", body[:1500]
     else:
-        spoken = f"{who} could not finish: {job.error}."
+        spoken = f"I could not finish that in {' and '.join(job.services) or job.label}: {job.error}." if job.direct else f"{who} could not finish: {job.error}."
         title, body = f"{who} could not finish", job.error
         if job.mode == "build" and job.files:
             spoken += f" What it made so far is in the folder {Path(job.folder).name}."
             body += f"\nFolder: {job.folder}"
-    try:
-        brain.archive("event", f"[{job.label} job {job.id}, {job.status}] {job.answer[:4000] or job.error}",
-                      {"agent_job": job.id, "path": job.path})
-    except Exception:
-        pass
+    record(brain, job)
     if nova is not None and hasattr(nova, "deliver"):
         with _DELIVER_LOCK:
             nova.deliver({"id": f"delegate-{job.id}", "title": title, "body": body + (
@@ -125,9 +134,10 @@ def progress(brain, job: Job, seconds: float) -> None:
     if nova is None or not hasattr(nova, "deliver"):
         return
     who = _who(brain, job)
+    doing = f"I am still working on it in {who}" if job.direct else f"{who} is still working on it"
     first = seconds < PROGRESS_FIRST + PROGRESS_EVERY / 2
     with _DELIVER_LOCK:
-        nova.deliver({"id": f"delegate-{job.id}-{int(seconds)}", "title": f"{who} is still working",
-                      "body": f"{who} is still working on it ({int(seconds // 60)} min so far).",
-                      "spoken": f"{who} is still working on it." if first else "",
+        nova.deliver({"id": f"delegate-{job.id}-{int(seconds)}", "title": f"{who} is still working" if not job.direct else f"Still working in {who}",
+                      "body": f"{doing} ({int(seconds // 60)} min so far).",
+                      "spoken": f"{doing}." if first else "",
                       "suggested_channel": "speak" if first else "notify"})

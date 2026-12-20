@@ -4,9 +4,17 @@ no test may depend on what is on this Mac's screen right now.
 A test that needs those paths fakes them itself (monkeypatch after these fixtures wins). Anything that slips
 through raises instead of really opening System Settings or a web page on this Mac.
 """
+import atexit
+import os
+import shutil
 import subprocess
+import tempfile
 
 import pytest
+
+# Before anything of Nova is imported: whatever a test forgets to place elsewhere lands here, never in the user's own data.
+os.environ["NOVA_DATA_DIR"] = _data = tempfile.mkdtemp(prefix="nova-tests-")
+atexit.register(shutil.rmtree, _data, ignore_errors=True)
 
 _REFUSED = {"open", "osascript"}
 
@@ -79,14 +87,14 @@ def _no_live_mac_state(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_real_agent_configs(monkeypatch, tmp_path):
-    """No test reads the real ~/.claude.json or ~/.codex: the MCP server list looks in an empty tmp home."""
-    try:
-        from novakit.integrations import agent_mcp
-        monkeypatch.setattr(agent_mcp, "HOME", tmp_path / "no-agent-home")    # never created: nothing there
-        monkeypatch.setattr(agent_mcp, "KNOWN", tmp_path / "claude-mcp.json")
-        agent_mcp.clear_cache()
-    except Exception:
-        pass
+    """No test reads the real ~/.claude.json or ~/.codex: the MCP server list looks in an empty tmp home. A name that is not
+    there any more must fail here: passed over, it would let tests reach the real ones."""
+    from novakit.integrations import mcp_find
+    from novakit.integrations.connectors import google
+    monkeypatch.setattr(mcp_find, "HOME", tmp_path / "no-agent-home")    # never created: nothing there
+    monkeypatch.setattr(mcp_find, "KNOWN", tmp_path / "claude-mcp.json")
+    mcp_find.clear_cache()
+    monkeypatch.setattr(google, "CONFIG_ROOT", tmp_path / "no-gws-accounts")
     yield
 
 
