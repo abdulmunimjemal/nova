@@ -253,7 +253,7 @@ def note(some: list[dict], change: Callable[[dict], object]) -> None:
                     change(s)
             save(kept)
     except Exception as e:
-        log(f"  (a note about {', '.join(r['name'] for r in some)} could not be kept: {str(e)[:120]})")
+        log(f"  (a note about {', '.join(r['name'] for r in some)} could not be kept: {type(e).__name__}: {str(e)[:120]})")
 
 
 def mark_missed(some: list[dict]) -> None:

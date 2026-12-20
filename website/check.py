@@ -37,7 +37,10 @@ class Page(HTMLParser):
         if tag == "meta" and a.get("name") == "description":
             self.about = a.get("content") or ""
         if tag == "meta" and a.get("property") in ("og:image", "og:url"):
-            self.links.append(a.get("content") or "")
+            if a.get("content"):
+                self.links.append(a["content"])
+            else:
+                self.problems.append(f"{a['property']} is empty")
         if tag == "img" and "alt" not in a:
             self.problems.append(f"a picture without alt: {a.get('src')}")
         self._in = "title" if tag == "title" else "data" if a.get("type") == "application/ld+json" else ""

@@ -48,7 +48,7 @@ class Camera(threading.Thread):
         super().__init__(daemon=True)
         self.folder, self.frames, self.clicks, self.n, self.rolling = folder, [], [], 0, True
         tabs = json.loads(bench.urllib.request.urlopen(f"http://127.0.0.1:{bench.PORT}/json").read())
-        self.ws = websocket.create_connection(next(t for t in tabs if t["type"] == "page")["webSocketDebuggerUrl"], timeout=60)
+        self.ws = websocket.create_connection(next(t for t in tabs if t["type"] == "page")["webSocketDebuggerUrl"])      # no time limit: a still page sends nothing
         for m, p in (("Runtime.enable", {}), ("Page.enable", {}), ("Runtime.addBinding", {"name": "filmed"}),
                      ("Page.addScriptToEvaluateOnNewDocument", {"source": WATCH}),
                      ("Runtime.evaluate", {"expression": WATCH}),
@@ -187,11 +187,12 @@ def main():
                                                        "clicks": at(camera.clicks), "said": at(said), "tools": at(calls)}))
         print(json.dumps({"done": done, "took": round(end - t0, 2), "said": at(said), "tools": at(calls), "pictures": len(camera.frames),
                           "clicks": len(camera.clicks)}), flush=True)
+        code = 0
     except Exception:
         traceback.print_exc()
-    finally:
-        chrome.kill()
-        os._exit(0)
+        code = 1
+    chrome.kill()
+    os._exit(code)
 
 
 main()

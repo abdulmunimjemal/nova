@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -148,6 +149,7 @@ def stage(pictures: list[dict], out: Path, tmp: Path, quality: str = "23") -> No
                              "-vf", "format=yuv420p", "-c:v", "libx264", "-crf", quality, "-preset", "slow", out], stdin=subprocess.PIPE)
     try:
         port = next(m[1] for line in chrome.stderr if (m := re.search(r"127\.0\.0\.1:(\d+)/", line)))
+        threading.Thread(target=chrome.stderr.read, daemon=True).start()       # nobody reads it: a full pipe would stop Chrome
         page = next(t for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json")) if t["type"] == "page")
         ws, n = websocket.create_connection(page["webSocketDebuggerUrl"], suppress_origin=True, timeout=60), 0
 
@@ -171,6 +173,7 @@ def stage(pictures: list[dict], out: Path, tmp: Path, quality: str = "23") -> No
             sys.exit("ffmpeg could not write the film.")
     finally:
         chrome.kill()
+        film.kill()
 
 
 def edit(voice, names, takes: Path) -> tuple[list[dict], float]:

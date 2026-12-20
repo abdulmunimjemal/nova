@@ -20,7 +20,7 @@ It checks everything and says what to do.
 | It only writes | Ask "why are you quiet?" |
 | It answers other people | "Learn my voice", then set `speech.voice_id` to `gate`. |
 | "No credit or billing" | The account behind your key is empty. |
-| It is slow | Choose a faster model. `nova log` shows the times. |
+| It is slow | Choose a faster model. `nova log` shows the times. It also holds what you said: read it before you share it. |
 
 Still stuck? [Open an issue](https://github.com/abdulmunimjemal/nova/issues/new/choose) with what `nova doctor` says. Security
 problems go [here, privately](https://github.com/abdulmunimjemal/nova/security/policy).

@@ -1,7 +1,7 @@
 {#- What every page says about itself to search engines and to places where a link is shared. -#}
 {% set name = (page.meta.title if page and page.meta and page.meta.title else page.title) ~ " - Nova" if page and page.title else "Page not found - Nova" %}
 {% set about = page.meta.description if page and page.meta and page.meta.description else config.site_description %}
-{% set card = (config.site_url or "") ~ "pictures/card.png" %}
+{% set card = config.site_url ~ "pictures/card.png" if config.site_url else ("pictures/card.png" | url) %}
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="Nova">
 <meta property="og:title" content="{{ name | e }}">

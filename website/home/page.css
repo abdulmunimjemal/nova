@@ -63,7 +63,7 @@ section { position: relative; padding: 0 clamp(1.2rem, 4vw, 4rem); } section > *
 .track { margin-top: 2rem; overflow: clip; overflow-clip-margin: 4rem; } .strip { position: relative; width: max(100%, 60rem); height: 27rem; }
 #rider { position: absolute; left: 0; top: 2.5rem; width: 8.5rem; margin-left: -4.25rem; }
 .lane { position: absolute; left: 0; right: 0; } .you { top: 12.6rem; height: 6.6rem; } #wave { position: absolute; left: 0; top: 2.2rem; width: 100%; height: 4rem; overflow: visible; } #wave rect { fill: var(--soft); transition: fill .3s; } #wave rect.on { fill: var(--accent); }
-.you b { position: absolute; top: -.2rem; font-weight: 600; font-size: 1.25rem; letter-spacing: -.015em; white-space: nowrap; color: light-dark(#8984a0, #8983a3); transition: color .3s; } .you b.on { color: var(--ink); }
+.you b { position: absolute; top: -.2rem; font-weight: 600; font-size: 1.25rem; letter-spacing: -.015em; white-space: nowrap; color: light-dark(#6f6a88, #9a94b5); transition: color .3s; } .you b.on { color: var(--ink); }
 .does { top: 20.4rem; height: 6rem; } .does div { position: absolute; height: 3.4rem; border-radius: 1.7rem; background: var(--accent); opacity: 0; transition: opacity .2s; } .does div.on { opacity: 1; } .does div span { position: relative; display: flex; align-items: center; height: 100%; padding: 0 1.3rem; font-weight: 600; white-space: nowrap; color: var(--on); opacity: 0; transition: opacity .3s .1s; } .does div.on span { opacity: 1; }
 .head { position: absolute; left: 0; top: 12rem; height: 13rem; width: .16rem; margin-left: -.08rem; border-radius: 1rem; background: linear-gradient(var(--accent), transparent); }
 

@@ -84,5 +84,5 @@ scripts/make_venv.sh
 
 [PolyForm Noncommercial 1.0.0](LICENSE). The source is available to read, use, change and share for anything that is not commercial.
 
-Nova's memory format comes from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT). The speech and decision models are by Kyutai, FluidVoice, NVIDIA
+Nova's memory format, skill store, injection scan and context compaction come from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT). The speech and decision models are by Kyutai, FluidVoice, NVIDIA
 and Liquid AI. All credits and licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

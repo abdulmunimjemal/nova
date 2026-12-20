@@ -28,7 +28,7 @@ metadata:
 ```
 ````
 
-Put the most useful lines first: 3,500 characters are read. Never put a secret in it.
+Put the most useful lines first: 3,500 characters of an app or site skill are read. Never put a secret in it.
 
 ??? note "Every field"
     | Field | Meaning |
@@ -47,3 +47,7 @@ Put the most useful lines first: 3,500 characters are read. Never put a secret i
 
 "Hey Nova, install the skills from https://github.com/you/your-skills." Nova checks every file, refuses the pack if one looks unsafe,
 and runs nothing in it. "Remove the your-skills skill pack" takes it off.
+
+??? note "When a pack or skill is refused or not used"
+    A pack is a folder or an https git repository. It is refused when a file in it is a link or larger than 60 KB. Your own skill wins
+    over one of a pack with the same name. The version before a change is kept as `SKILL.prev.md`, a deleted skill in `skills/.archive/`.

@@ -47,7 +47,7 @@ def on_post_build(config):
         (out / old / "index.html").write_text(
             f'<!doctype html><html lang="en"><meta charset="utf-8"><title>Nova: this page has moved</title>'
             f'<meta name="description" content="This page is now {new}."><meta name="robots" content="noindex">'
-            f'<link rel="canonical" href="{config.site_url}{new}/"><meta http-equiv="refresh" content="0; url=../{new}/">'
+            f'<link rel="canonical" href="{config.site_url or '../'}{new}/"><meta http-equiv="refresh" content="0; url=../{new}/">'
             f'<p><a href="../{new}/">This page has moved.</a></p></html>\n', encoding="utf-8")
     for md in sorted(Path(config.docs_dir).glob("*.md")):
         head = re.match(r"---\n(.*?)\n---\n", md.read_text(encoding="utf-8"), re.S)

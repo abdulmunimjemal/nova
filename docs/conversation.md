@@ -19,7 +19,7 @@ Nova listens, works and talks at the same time. Several small parts share the wo
 
 Medians on one M4 Pro, December 2026.
 
-- Work starts before your sentence ends. What cannot be undone waits until you have finished.
+- Work starts before your sentence ends. What cannot be undone waits until you have finished, and is dropped when you say stop, whatever your settings.
 - Change your mind, and Nova puts back what it began.
 - Lookups run side by side. The screen is one thing at a time.
 - Long jobs go to a coding agent, up to four at once.

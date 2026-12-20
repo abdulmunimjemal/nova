@@ -161,7 +161,7 @@ function wave(t) {
 let cur = null;
 function place() {
   // Nova leaves halfway between two places; near the end of the page the line it looks from sinks, so the last place is reached
-  const spot = (s) => { const r = s.slot.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2 + scrollY, r.width]; };
+  const spot = (s) => { const r = s.slot.getBoundingClientRect(); return [r.left + r.width / 2 + scrollX, r.top + r.height / 2 + scrollY, r.width]; };
   const spots = scenes.map(spot), left = document.documentElement.scrollHeight - innerHeight - scrollY, m = scrollY + innerHeight * (.5 + .3 * clamp(1 - left / (innerHeight * .4)));
   const gone = (i) => (spots[i][1] + spots[i + 1][1]) / 2 + innerHeight * .1;
   let i = 0; while (i < scenes.length - 1 && m > gone(i)) i++;
@@ -186,7 +186,9 @@ all('[data-ask]').forEach((b) => b.addEventListener('click', () => { paused = fa
 $('pause').addEventListener('click', () => { paused = !paused; document.body.classList.toggle('stopped', paused); $('pause').setAttribute('aria-label', paused ? 'Play the animation' : 'Pause the animation'); });
 $('wake').addEventListener('click', () => still ? mood('listening') : start(wake));
 let copied = 0;
-$('copy').addEventListener('click', async () => { await navigator.clipboard.writeText(document.querySelector('.cmd code').textContent); $('copy').textContent = 'Copied'; if (!still) start(async () => { mood('waking'); burst(at, 14, 230); await tell('See you in a minute!', 2600); quiet(); mood('listening'); }); clearTimeout(copied); copied = setTimeout(() => { $('copy').textContent = 'Copy'; }, 2500); });
+$('copy').addEventListener('click', async () => { const code = document.querySelector('.cmd code');
+  try { await navigator.clipboard.writeText(code.textContent); } catch { getSelection().selectAllChildren(code); return; }      // copying is not allowed here: it is marked, ready for Command C
+  $('copy').textContent = 'Copied'; if (!still) start(async () => { mood('waking'); burst(at, 14, 230); await tell('See you in a minute!', 2600); quiet(); mood('listening'); }); clearTimeout(copied); copied = setTimeout(() => { $('copy').textContent = 'Copy'; }, 2500); });
 box.addEventListener('click', () => { if (!still) { burst(at, 12, 200); mood('waking'); } });
 addEventListener('pointermove', (e) => { if (['listening', 'speaking'].includes(window.nova.state)) window.nova.apply({ look: [clamp((e.clientX - at[0] + scrollX) / 420, -1, 1), clamp((e.clientY - at[1] + scrollY) / 320, -1, 1)] }); }, { passive: true });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', paint);

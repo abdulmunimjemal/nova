@@ -74,7 +74,7 @@ Or open Settings in Nova's window. Everything else is below.
     |---|---|
     | `location.*` | `source` (device, timezone, manual), `manual`, `recheck_min`, `share_city_with_search`, `geocoder` (apple or offline). |
     | `setup.*` | `show_on_first_run`, `key_probe`, `speak_problems`, `sounds`. |
-    | `updates.*` | `check_daily` (off): tells you about a newer version. `source`: a signed feed of your own. |
+    | `updates.*` | `check_daily` (off): tells you about a newer version. `source`: a signed feed of your own, see `novakit/setup/update.py`. |
 
 Reminders and routines need no setting: [just say them](using-nova.md).
 
