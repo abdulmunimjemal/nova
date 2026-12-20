@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 220px; height: 140px;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; cursor: default;
+  }
+  svg { position: absolute; left: 0; top: 0; width: 220px; height: 140px; overflow: visible; }
+  #caption {
+    position: absolute; left: 50%; top: 110px;
+    transform: translate(-50%, -4px) scale(0.92);
+    max-width: 206px; box-sizing: border-box;
+    padding: 4px 11px 5px;
+    border-radius: 999px;
+    background: rgba(26, 21, 56, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 2px 10px rgba(20, 10, 60, 0.25);
+    color: #f6f3ff;
+    font: 600 11.5px/1.25 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    letter-spacing: 0.1px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    opacity: 0;
+    transition: opacity 260ms ease, transform 360ms cubic-bezier(.2, 1.4, .4, 1);
+    pointer-events: none;
+  }
+  #caption.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  body.alarm svg { filter: hue-rotate(115deg) saturate(1.7); animation: alarmPulse 1.4s ease-in-out infinite; }
+  @keyframes alarmPulse { 0%, 100% { filter: hue-rotate(115deg) saturate(1.7) drop-shadow(0 0 2px #ff3b3b); }
+                          50% { filter: hue-rotate(115deg) saturate(2) drop-shadow(0 0 14px #ff3b3b); } }
+</style>
+</head>
+<body>
+<svg id="stage" viewBox="-40 0 220 140" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bodyGrad" cx="36%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#fbf8ff"/>
+      <stop offset="28%" stop-color="#d4c8ff"/>
+      <stop offset="62%" stop-color="#9d8cfb"/>
+      <stop offset="100%" stop-color="#6a57e6"/>
+    </radialGradient>
+    <radialGradient id="errGrad" cx="36%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#fff6f6"/>
+      <stop offset="30%" stop-color="#ffc9d2"/>
+      <stop offset="65%" stop-color="#ff8fa6"/>
+      <stop offset="100%" stop-color="#e2557a"/>
+    </radialGradient>
+    <linearGradient id="eyeGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b1540"/>
+      <stop offset="100%" stop-color="#4a3ab4"/>
+    </linearGradient>
+    <linearGradient id="shimmerGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#ffffff" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="tipGlow">
+      <stop offset="0%" stop-color="#fff3b0" stop-opacity="1"/>
+      <stop offset="45%" stop-color="#ffd76a" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="haloBlur" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <filter id="softBlur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="1.2"/>
+    </filter>
+    <path id="bodyShape" d="M70 36 C95 36 106 55 106 74 C106 94 91 104 70 104 C49 104 34 94 34 74 C34 55 45 36 70 36 Z"/>
+    <clipPath id="bodyClip"><use href="#bodyShape"/></clipPath>
+    <clipPath id="mouthClip"><path id="mouthClipPath" d=""/></clipPath>
+  </defs>
+
+  <g id="root">
+    <!-- glow behind the body -->
+    <ellipse id="halo" cx="70" cy="72" rx="40" ry="36" fill="#9f86ff" filter="url(#haloBlur)" opacity="0.35"/>
+
+    <!-- listening to everything (active mode): a steady ring, no pulse -->
+    <ellipse id="modeRing" cx="70" cy="71" rx="43" ry="39" fill="none" stroke="#7fe3d0" stroke-width="2.2"
+             filter="url(#softBlur)" opacity="0"/>
+
+    <!-- listening waves -->
+    <g id="waves" fill="none" stroke="#c9bbff" stroke-linecap="round">
+      <path id="waveL1" d="M27 64 Q20 74 27 84" stroke-width="2.6"/>
+      <path id="waveL2" d="M19 58 Q9 74 19 90" stroke-width="2.2"/>
+      <path id="waveR1" d="M113 64 Q120 74 113 84" stroke-width="2.6"/>
+      <path id="waveR2" d="M121 58 Q131 74 121 90" stroke-width="2.2"/>
+    </g>
+
+    <!-- antenna -->
+    <g id="antenna">
+      <path d="M70 38 C70 30 72 24 75 19" fill="none" stroke="#8a77f2" stroke-width="2.4" stroke-linecap="round"/>
+      <g id="tip" transform="translate(75 17)">
+        <circle id="tipHalo" r="11" fill="url(#tipGlow)"/>
+        <path id="tipStar" d="M0 -5.6 C0.9 -1.6 1.6 -0.9 5.6 0 C1.6 0.9 0.9 1.6 0 5.6 C-0.9 1.6 -1.6 0.9 -5.6 0 C-1.6 -0.9 -0.9 -1.6 0 -5.6 Z" fill="#ffe27a" stroke="#fff6cf" stroke-width="0.6"/>
+      </g>
+    </g>
+
+    <!-- arms (nubs) -->
+    <ellipse id="armL" cx="36" cy="84" rx="5" ry="7.5" fill="#8f7df5" transform="rotate(25 36 84)"/>
+    <g id="armR">
+      <ellipse cx="104" cy="84" rx="5" ry="7.5" fill="#8f7df5" transform="rotate(-25 104 84)"/>
+      <g id="cursor" opacity="0">
+        <path d="M0 0 L0 13 L3.3 9.9 L5.6 15 L7.6 14.1 L5.4 9.1 L9.8 9.1 Z"
+              fill="#ffffff" stroke="#1b1540" stroke-width="1.2" stroke-linejoin="round"/>
+      </g>
+    </g>
+
+    <!-- body -->
+    <use href="#bodyShape" fill="url(#bodyGrad)"/>
+    <use id="errBody" href="#bodyShape" fill="url(#errGrad)" opacity="0"/>
+    <g clip-path="url(#bodyClip)">
+      <rect id="shimmer" x="-30" y="20" width="22" height="100" fill="url(#shimmerGrad)" opacity="0" transform="skewX(-18)"/>
+      <ellipse cx="70" cy="112" rx="40" ry="14" fill="#5a46d6" opacity="0.22"/>
+    </g>
+    <use href="#bodyShape" fill="none" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1"/>
+    <ellipse cx="55" cy="49" rx="9" ry="5" fill="#ffffff" opacity="0.55" transform="rotate(-24 55 49)" filter="url(#softBlur)"/>
+
+    <!-- face -->
+    <g id="face">
+      <ellipse id="cheekL" cx="48.5" cy="83" rx="5.2" ry="3.1" fill="#ff8cb6" opacity="0.55"/>
+      <ellipse id="cheekR" cx="91.5" cy="83" rx="5.2" ry="3.1" fill="#ff8cb6" opacity="0.55"/>
+
+      <g id="brows" fill="none" stroke="#3a2c86" stroke-width="2" stroke-linecap="round" opacity="0">
+        <path id="browL" d=""/>
+        <path id="browR" d=""/>
+      </g>
+
+      <g id="eyeL">
+        <g class="eyeOpen">
+          <ellipse rx="6.4" ry="8.4" fill="url(#eyeGrad)"/>
+          <g class="hl">
+            <circle cx="-2.2" cy="-3.4" r="2.7" fill="#ffffff"/>
+            <circle cx="2.4" cy="3.0" r="1.2" fill="#ffffff" opacity="0.9"/>
+          </g>
+        </g>
+        <path class="eyeClosed" d="M-6 0 Q0 5 6 0" fill="none" stroke="#2b2163" stroke-width="2" stroke-linecap="round" opacity="0"/>
+      </g>
+      <g id="eyeR">
+        <g class="eyeOpen">
+          <ellipse rx="6.4" ry="8.4" fill="url(#eyeGrad)"/>
+          <g class="hl">
+            <circle cx="-2.2" cy="-3.4" r="2.7" fill="#ffffff"/>
+            <circle cx="2.4" cy="3.0" r="1.2" fill="#ffffff" opacity="0.9"/>
+          </g>
+        </g>
+        <path class="eyeClosed" d="M-6 0 Q0 5 6 0" fill="none" stroke="#2b2163" stroke-width="2" stroke-linecap="round" opacity="0"/>
+      </g>
+
+      <g id="mouthG">
+        <path id="mouth" d="" fill="#2a1f66" stroke="#2a1f66" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+        <ellipse id="tongue" cx="70" cy="94" rx="4.6" ry="3.4" fill="#ff7fa8" clip-path="url(#mouthClip)"/>
+        <path id="tongueOut" d="M72.6 88.2 q2.6 5 5.6 0.6" fill="#ff7fa8" stroke="#e0507f" stroke-width="0.6" opacity="0"/>
+      </g>
+
+      <path id="sweat" d="M101 52 C101 52 97.5 57 97.5 59.2 C97.5 61.2 99.1 62.6 101 62.6 C102.9 62.6 104.5 61.2 104.5 59.2 C104.5 57 101 52 101 52 Z"
+            fill="#bfe8ff" stroke="#ffffff" stroke-width="0.7" opacity="0"/>
+    </g>
+
+    <!-- thinking dots -->
+    <g id="dots">
+      <circle class="dot" r="2.4" fill="#f3efff" stroke="#6a57e6" stroke-width="0.9"/>
+      <circle class="dot" r="2.4" fill="#f3efff" stroke="#6a57e6" stroke-width="0.9"/>
+      <circle class="dot" r="2.4" fill="#f3efff" stroke="#6a57e6" stroke-width="0.9"/>
+    </g>
+
+    <!-- sleeping z -->
+    <text id="zzz" x="98" y="40" fill="#d9d0ff" font-family="-apple-system, sans-serif" font-weight="700" font-size="13" opacity="0">z</text>
+
+    <!-- wake sparkles -->
+    <g id="sparkles" fill="#fff2a8"></g>
+  </g>
+</svg>
+<div id="caption"></div>
+
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  // Springs: every animated parameter eases toward its target.
+  const SP = {};
+  function spring(name, v, k, c) { SP[name] = { v: v, vel: 0, t: v, k: k || 120, c: c || 20, k0: k || 120, c0: c || 20 }; }
+  function target(name, t) { SP[name].t = t; }
+  function val(name) { return SP[name].v; }
+  function stepSprings(dt) {
+    for (const n in SP) {
+      const s = SP[n];
+      const a = -s.k * (s.v - s.t) - s.c * s.vel;
+      s.vel += a * dt;
+      s.v += s.vel * dt;
+    }
+  }
+  function bouncy(on) {
+    for (const n of ["cy", "sc", "squash"]) {
+      SP[n].k = on ? 230 : SP[n].k0;
+      SP[n].c = on ? 11 : SP[n].c0;
+    }
+  }
+
+  spring("cy", 26, 90, 17);       // body center y
+  spring("sc", 0.55, 90, 17);     // overall scale
+  spring("squash", 0, 160, 14);   // + wide/short, - tall/thin
+  spring("op", 0.5, 60, 15);      // opacity
+  spring("eye", 0, 140, 18);      // eye openness
+  spring("lx", 0, 70, 14);        // look x
+  spring("ly", 0.2, 70, 14);      // look y
+  spring("brow", 0, 120, 18);     // -1 focused, +1 worried
+  spring("browOp", 0, 120, 18);
+  spring("smile", 0.6, 120, 18);
+  spring("mw", 5, 120, 18);       // mouth half width
+  spring("err", 0, 90, 16);
+  spring("act", 0, 90, 16);
+  spring("droop", 1, 60, 12);
+  spring("glow", 0.2, 80, 16);
+  spring("waves", 0, 100, 18);
+  spring("dots", 0, 100, 18);
+  spring("zzz", 1, 60, 16);
+  spring("purse", 0, 120, 18);
+  spring("tongueOut", 0, 120, 16);
+  spring("sweat", 0, 120, 16);
+  spring("wobble", 0, 60, 14);
+  spring("bob", 0, 60, 14);
+  spring("hover", 0, 200, 20);   // pointer over Nova: grab cue
+  spring("drag", 0, 200, 18);    // being dragged: lifted
+  spring("mode", 0, 90, 18);     // 1 = listening to everything (active mode): the steady ring
+
+  const STATES = {
+    sleeping:  { cy: 25, sc: 0.55, op: 0.5, eye: 0, lx: 0, ly: 0.2, brow: 0, browOp: 0, smile: 0.55, mw: 4.6, err: 0, act: 0, droop: 1, glow: 0.18, waves: 0, dots: 0, zzz: 1, purse: 0, tongueOut: 0, sweat: 0, wobble: 0, bob: 0 },
+    waking:    { cy: 66, sc: 1, op: 1, eye: 1.05, lx: 0, ly: -0.1, brow: 0, browOp: 0, smile: 1.0, mw: 6.5, err: 0, act: 0, droop: 0, glow: 1.0, waves: 0, dots: 0, zzz: 0, purse: 0, tongueOut: 0, sweat: 0, wobble: 0, bob: 0 },
+    listening: { cy: 66, sc: 1, op: 1, eye: 1, lx: 0, ly: 0, brow: 0.15, browOp: 0, smile: 0.75, mw: 5.5, err: 0, act: 0, droop: 0, glow: 0.55, waves: 1, dots: 0, zzz: 0, purse: 0, tongueOut: 0, sweat: 0, wobble: 0, bob: 0.4 },
+    thinking:  { cy: 66, sc: 1, op: 1, eye: 0.92, lx: 0.75, ly: -0.85, brow: 0.35, browOp: 0.75, smile: 0.1, mw: 3.2, err: 0, act: 0, droop: -0.35, glow: 0.5, waves: 0, dots: 1, zzz: 0, purse: 1, tongueOut: 0, sweat: 0, wobble: 1, bob: 0.3 },
+    speaking:  { cy: 66, sc: 1, op: 1, eye: 1, lx: 0, ly: 0.05, brow: 0, browOp: 0, smile: 0.9, mw: 6.6, err: 0, act: 0, droop: 0, glow: 0.6, waves: 0, dots: 0, zzz: 0, purse: 0, tongueOut: 0, sweat: 0, wobble: 0, bob: 1 },
+    acting:    { cy: 66, sc: 1, op: 1, eye: 0.62, lx: 0.65, ly: 0.55, brow: -0.55, browOp: 0.7, smile: 0.35, mw: 4.6, err: 0, act: 1, droop: 0.25, glow: 0.6, waves: 0, dots: 0, zzz: 0, purse: 0, tongueOut: 1, sweat: 0, wobble: 0, bob: 0.2 },
+    error:     { cy: 66, sc: 1, op: 1, eye: 1.12, lx: 0, ly: 0.1, brow: 1, browOp: 1, smile: -0.85, mw: 6, err: 1, act: 0, droop: 0.6, glow: 0.45, waves: 0, dots: 0, zzz: 0, purse: 0, tongueOut: 0, sweat: 1, wobble: 0, bob: 0 },
+  };
+
+  let state = "sleeping";
+  let prevStable = "sleeping";
+  let stateSince = 0;
+  let stateTimer = null;
+  let levelIn = 0, level = 0;
+  let now = performance.now() / 1000;
+  let blinkAt = now + 3, blinkT = -1;
+  let shakeT = -1;
+  let captionTimer = null;
+
+  function setState(name) {
+    if (!STATES[name]) return;
+    const from = state;
+    if (stateTimer) { clearTimeout(stateTimer); stateTimer = null; }
+    state = name;
+    stateSince = now;
+    const T = STATES[name];
+    for (const k in T) target(k, T[k]);
+
+    const popping = (name === "waking") || (from === "sleeping" && name !== "sleeping");
+    bouncy(popping);
+    if (popping) {
+      SP.squash.vel = -6;
+      burstSparkles();
+      blinkT = 0.25;
+    }
+    if (name === "sleeping") bouncy(false);
+    if (name === "error") shakeT = 0;
+
+    if (name === "waking") {
+      stateTimer = setTimeout(() => { if (state === "waking") setState("listening"); }, 950);
+    } else if (name === "error") {
+      const back = prevStable === "error" ? "listening" : prevStable;
+      stateTimer = setTimeout(() => { if (state === "error") setState(back); }, 2600);
+    } else {
+      prevStable = name;
+    }
+    if (popping) setTimeout(() => bouncy(false), 900);
+  }
+
+  // Sparkles that fly out when Nova wakes up.
+  const sparkG = $("sparkles");
+  let sparks = [];
+  function burstSparkles() {
+    sparkG.innerHTML = "";
+    sparks = [];
+    for (let i = 0; i < 7; i++) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      el.setAttribute("d", "M0 -3 C0.5 -0.8 0.8 -0.5 3 0 C0.8 0.5 0.5 0.8 0 3 C-0.5 0.8 -0.8 0.5 -3 0 C-0.8 -0.5 -0.5 -0.8 0 -3 Z");
+      sparkG.appendChild(el);
+      const a = -Math.PI / 2 + (i - 3) * 0.42 + (Math.random() - 0.5) * 0.2;
+      sparks.push({ el: el, a: a, sp: 16 + Math.random() * 14, born: now + i * 0.015, rot: Math.random() * 90 });
+    }
+  }
+
+  // Captions
+  const cap = $("caption");
+  function setCaption(text) {
+    if (captionTimer) { clearTimeout(captionTimer); captionTimer = null; }
+    text = (text == null ? "" : String(text)).trim();
+    if (!text) { cap.classList.remove("show"); return; }
+    if (text.length > 60) text = text.slice(0, 59) + "…";
+    cap.textContent = text;
+    cap.classList.remove("show");
+    void cap.offsetWidth;
+    cap.classList.add("show");
+    captionTimer = setTimeout(() => cap.classList.remove("show"), 3200 + text.length * 45);
+  }
+
+  // Elements
+  const root = $("root"), halo = $("halo"), antenna = $("antenna"), tip = $("tip"), modeRing = $("modeRing");
+  const tipStar = $("tipStar"), tipHalo = $("tipHalo");
+  const eyeL = $("eyeL"), eyeR = $("eyeR");
+  const eyes = [eyeL, eyeR].map((g) => ({ g: g, open: g.querySelector(".eyeOpen"), hl: g.querySelector(".hl"), closed: g.querySelector(".eyeClosed") }));
+  const mouth = $("mouth"), mouthClipPath = $("mouthClipPath"), tongue = $("tongue"), tongueOut = $("tongueOut");
+  const browsG = $("brows"), browL = $("browL"), browR = $("browR");
+  const errBody = $("errBody"), shimmer = $("shimmer"), cursor = $("cursor"), armR = $("armR"), armL = $("armL");
+  const wavesG = $("waves"), waveEls = ["waveL1", "waveL2", "waveR1", "waveR2"].map($);
+  const dots = Array.from(document.querySelectorAll(".dot")), dotsG = $("dots");
+  const zzz = $("zzz"), sweat = $("sweat"), cheekL = $("cheekL"), cheekR = $("cheekR");
+
+  function mouthPath(cx, cy, hw, smile, open, purse) {
+    // Corners at (cx +- hw, cy). Smile pulls the center down, open drops the lower lip.
+    const s = smile * 3.2;
+    const topC = cy + s * 0.9;
+    const botC = topC + 0.6 + open * 15;
+    if (purse > 0.02) {
+      const r = lerp(hw, 2.4, purse);
+      const rx = r, ry = lerp(0.6, 2.4, purse) + open * 3;
+      const top = cy + s * 0.5 * (1 - purse) + 0.5;
+      // A small rounded "o"
+      return "M" + (cx - rx) + " " + top +
+        " C" + (cx - rx) + " " + (top - ry * 1.3) + " " + (cx + rx) + " " + (top - ry * 1.3) + " " + (cx + rx) + " " + top +
+        " C" + (cx + rx) + " " + (top + ry * 1.3) + " " + (cx - rx) + " " + (top + ry * 1.3) + " " + (cx - rx) + " " + top + " Z";
+    }
+    return "M" + (cx - hw) + " " + cy +
+      " Q" + cx + " " + (topC * 2 - cy) + " " + (cx + hw) + " " + cy +
+      " Q" + cx + " " + (botC * 2 - cy) + " " + (cx - hw) + " " + cy + " Z";
+  }
+
+  const C_TIP = [255, 226, 122], C_ACT = [126, 236, 255], C_ERR = [255, 122, 150];
+  function mixColor(a, b, t) { return [0, 1, 2].map((i) => Math.round(lerp(a[i], b[i], t))); }
+  function rgb(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
+
+  // Tell the host where the character is (window coords, top-left origin) so
+  // the window can be click-through everywhere else.
+  let lastHit = null;
+  function reportHit(cx, cy, s) {
+    const r = [Math.round(cx - 40 * s), Math.round(cy - 54 * s), Math.round(80 * s), Math.round(92 * s)];
+    if (lastHit && r.every((v, i) => Math.abs(v - lastHit[i]) < 2)) return;
+    lastHit = r;
+    try { window.webkit.messageHandlers.nova.postMessage({ hit: r }); } catch (e) {}
+  }
+
+  let last = performance.now();
+  // Drawn at most 30 times a second (10 asleep), not at every screen refresh (120 on ProMotion): the GPU the
+  // mascot shares with the voice and speech models stays free. Measured 17 Dec: an idle Nova kept the GPU 84%
+  // busy and halved the voice's speed.
+  function frame(ts) {
+    const minGap = state === "sleeping" && !sparks.length ? 100 : 33;
+    if (last && ts - last < minGap - 2) { requestAnimationFrame(frame); return; }
+    let dt = (ts - last) / 1000;
+    last = ts;
+    if (!(dt > 0)) dt = 1 / 30;
+    dt = Math.min(dt, 1 / 8);
+    now = ts / 1000;
+
+    // Level smoothing: fast attack, gentle release.
+    const a = levelIn > level ? 0.55 : 0.18;
+    level += (levelIn - level) * (1 - Math.pow(1 - a, dt * 60));
+
+    // Sub-step the springs for stability with bouncy settings.
+    const n = Math.max(3, Math.ceil(dt / 0.0056));     // each sub-step as small as at 60 fps: same motion at 10 fps
+    for (let i = 0; i < n; i++) stepSprings(dt / n);
+
+    const t = now;
+    const sleepAmt = clamp(1 - (val("sc") - 0.55) / 0.45, 0, 1);
+
+    // Body motion
+    let cy = val("cy");
+    let sc = val("sc") * (1 + 0.07 * val("hover") + 0.05 * val("drag"));
+    const breath = Math.sin(t * 2 * Math.PI / 4.2) * (0.022 * sleepAmt + 0.012 * (1 - sleepAmt));
+    let bob = val("bob") * (Math.sin(t * 2 * Math.PI / 1.6) * 1.6);
+    if (state === "speaking") bob -= level * 2.2;
+    let squash = val("squash") + breath;
+    if (state === "speaking") squash += level * 0.05;
+    let rot = val("wobble") * Math.sin(t * 2 * Math.PI / 2.2) * 5;
+    let shakeX = 0;
+    if (shakeT >= 0) {
+      shakeT += dt;
+      if (shakeT < 0.55) shakeX = Math.sin(shakeT * 44) * 3.2 * (1 - shakeT / 0.55);
+      else shakeT = -1;
+    }
+    rot += val("drag") * Math.sin(t * 2 * Math.PI / 0.9) * 4;
+    const sx = sc * (1 + squash), sy = sc * (1 - squash);
+    reportHit(70 + 40 + shakeX, cy + bob, sc);
+    root.setAttribute("transform",
+      "translate(" + (70 + shakeX) + " " + (cy + bob) + ") rotate(" + rot.toFixed(2) + ") scale(" + sx.toFixed(4) + " " + sy.toFixed(4) + ") translate(-70 -70)");
+    root.setAttribute("opacity", clamp(val("op"), 0, 1).toFixed(3));
+
+    // Halo and antenna light
+    const lv = (state === "listening" || state === "speaking") ? level : 0;
+    const glow = clamp(val("glow") + lv * 0.6 + 0.45 * val("hover"), 0, 1.6);
+    halo.setAttribute("opacity", (0.12 + glow * 0.32).toFixed(3));
+    halo.setAttribute("rx", (38 + glow * 4 + lv * 6).toFixed(2));
+    halo.setAttribute("ry", (34 + glow * 4 + lv * 6).toFixed(2));
+    halo.setAttribute("fill", rgb(mixColor(mixColor([159, 134, 255], [110, 220, 255], val("act") * 0.6), [255, 120, 150], clamp(val("err"), 0, 1))));
+
+    const droop = val("droop");
+    antenna.setAttribute("transform", "rotate(" + (droop * 28).toFixed(2) + " 70 38)");
+    let tipScale = 0.9 + glow * 0.25 + lv * 0.7;
+    let tipRot = t * 25;
+    if (state === "acting") tipScale *= 0.85 + 0.25 * (0.5 + 0.5 * Math.sin(t * 12));
+    if (state === "thinking") tipRot = t * 120;
+    tip.setAttribute("transform", "translate(75 17) rotate(" + tipRot.toFixed(1) + ") scale(" + tipScale.toFixed(3) + ")");
+    tipHalo.setAttribute("opacity", clamp(0.2 + glow * 0.5 + lv * 0.8, 0, 1).toFixed(3));
+    const tipCol = mixColor(mixColor(C_TIP, C_ACT, clamp(val("act"), 0, 1)), C_ERR, clamp(val("err"), 0, 1));
+    tipStar.setAttribute("fill", rgb(tipCol));
+
+    // Active mode: a steady ring while Nova listens to everything (dimmer while asleep, which it never should be)
+    modeRing.setAttribute("opacity", (clamp(val("mode"), 0, 1) * (state === "sleeping" ? 0.2 : 0.6)).toFixed(3));
+
+    // Error tint
+    errBody.setAttribute("opacity", clamp(val("err") * 0.85, 0, 1).toFixed(3));
+
+    // Blink
+    if (blinkT < 0 && t > blinkAt) { blinkT = 0; }
+    let blink = 1;
+    if (blinkT >= 0) {
+      blinkT += dt;
+      const d = 0.16;
+      if (blinkT < d) blink = Math.abs(1 - 2 * (blinkT / d));
+      else { blinkT = -1; blinkAt = t + 2.2 + Math.random() * 3.6; if (Math.random() < 0.2) blinkAt = t + 0.25; }
+    }
+
+    // Eyes
+    const eo = clamp(val("eye"), 0, 1.3);
+    const lx = val("lx") + Math.sin(t * 0.7) * 0.05 * (1 - sleepAmt);
+    const ly = val("ly");
+    const eyeScaleY = Math.max(0.04, eo * blink);
+    const ex = lx * 2.8, ey = ly * 2.4;
+    [[58, eyes[0]], [82, eyes[1]]].forEach(function (p) {
+      const x = p[0], e = p[1];
+      e.g.setAttribute("transform", "translate(" + (x + ex).toFixed(2) + " " + (73 + ey).toFixed(2) + ")");
+      const wide = 1 + Math.max(0, eo - 1) * 0.8;
+      e.open.setAttribute("transform", "scale(" + wide.toFixed(3) + " " + (eyeScaleY * wide).toFixed(3) + ")");
+      e.open.setAttribute("opacity", clamp(eo * 4 - 0.2, 0, 1).toFixed(3));
+      e.hl.setAttribute("transform", "translate(" + (lx * 0.9).toFixed(2) + " " + (ly * 0.9).toFixed(2) + ") scale(" + (1 - clamp(val("err"), 0, 1) * 0.25).toFixed(3) + ")");
+      e.closed.setAttribute("opacity", clamp(1 - eo * 4, 0, 1).toFixed(3));
+    });
+
+    // Brows
+    const bt = val("brow");
+    const bOp = clamp(val("browOp"), 0, 1);
+    browsG.setAttribute("opacity", bOp.toFixed(3));
+    const by = 60.5 + ey * 0.5 - Math.max(0, eo - 1) * 6;
+    const inner = -bt * 2.6, outer = bt * 1.2;
+    browL.setAttribute("d", "M" + (52 + ex) + " " + (by + outer) + " Q" + (57.5 + ex) + " " + (by - 1.4 + (inner + outer) / 2) + " " + (63 + ex) + " " + (by + inner));
+    browR.setAttribute("d", "M" + (77 + ex) + " " + (by + inner) + " Q" + (82.5 + ex) + " " + (by - 1.4 + (inner + outer) / 2) + " " + (88 + ex) + " " + (by + outer));
+
+    // Mouth
+    let open = 0;
+    if (state === "speaking") open = clamp(level * 1.15, 0, 1) * 0.85;
+    if (state === "waking") open = 0.35 * clamp(1 - (t - stateSince) / 0.9, 0, 1);
+    if (state === "error") open = 0.08 + 0.05 * Math.sin(t * 9);
+    let smile = val("smile");
+    const purse = clamp(val("purse"), 0, 1);
+    let mcx = 70 + ex * 0.6 + purse * 3, mcy = 87.5 + ey * 0.4;
+    let mw = val("mw") + open * 1.2;
+    let d;
+    if (state === "error" || val("err") > 0.3) {
+      // wobbly worried mouth
+      const w = mw, s = smile * 3.2 * clamp(val("err"), 0, 1);
+      const wob = Math.sin(t * 14) * 0.8;
+      d = "M" + (mcx - w) + " " + (mcy + 1) +
+          " q" + (w * 0.5) + " " + (-2.4 - wob + s * 0.3) + " " + w + " " + (-1 + s * 0.4) +
+          " q" + (w * 0.5) + " " + (1.4 + wob + s * 0.3) + " " + w + " " + (1 - s * 0.4) +
+          " Q" + mcx + " " + (mcy + 1 + open * 12) + " " + (mcx - w) + " " + (mcy + 1) + " Z";
+    } else {
+      d = mouthPath(mcx, mcy, mw, smile, open, purse);
+    }
+    mouth.setAttribute("d", d);
+    mouthClipPath.setAttribute("d", d);
+    tongue.setAttribute("cx", mcx.toFixed(2));
+    tongue.setAttribute("cy", (mcy + 3 + open * 10).toFixed(2));
+    tongue.setAttribute("opacity", clamp(open * 3, 0, 1).toFixed(3));
+    tongueOut.setAttribute("opacity", clamp(val("tongueOut"), 0, 1).toFixed(3));
+    tongueOut.setAttribute("transform", "translate(" + (ex * 0.6).toFixed(2) + " " + (ey * 0.4 + Math.sin(t * 3) * 0.3).toFixed(2) + ")");
+
+    // Cheeks glow a little more when happy
+    const ch = (0.45 + clamp(smile, 0, 1) * 0.2 + (state === "speaking" ? level * 0.2 : 0)) * (1 - sleepAmt * 0.3);
+    cheekL.setAttribute("opacity", ch.toFixed(3));
+    cheekR.setAttribute("opacity", ch.toFixed(3));
+
+    // Sweat drop
+    const sw = clamp(val("sweat"), 0, 1);
+    sweat.setAttribute("opacity", sw.toFixed(3));
+    sweat.setAttribute("transform", "translate(0 " + ((1 - sw) * -4 + Math.sin(t * 3) * 0.6).toFixed(2) + ")");
+
+    // Acting: cursor in hand, clicking, plus a shimmer sweeping over the body
+    const act = clamp(val("act"), 0, 1);
+    const clickPhase = (t % 0.9) / 0.9;
+    const press = clickPhase < 0.18 ? Math.sin(clickPhase / 0.18 * Math.PI) : 0;
+    cursor.setAttribute("opacity", act.toFixed(3));
+    cursor.setAttribute("transform", "translate(" + (103 + (1 - act) * -6).toFixed(2) + " " + (85 - press * 1.5).toFixed(2) + ") rotate(-12) scale(" + (0.95 - press * 0.12).toFixed(3) + ")");
+    armR.setAttribute("transform", "translate(0 " + (-act * 3 + press * 1.2).toFixed(2) + ")");
+    const sp = (t % 1.5) / 1.5;
+    shimmer.setAttribute("x", (lerp(10, 150, sp)).toFixed(1));
+    shimmer.setAttribute("opacity", (act * 0.9).toFixed(3));
+    armL.setAttribute("transform", "rotate(" + (25 + (state === "speaking" ? Math.sin(t * 5) * 8 * level : 0)).toFixed(1) + " 36 84)");
+
+    // Listening waves react to the mic level
+    const wv = clamp(val("waves"), 0, 1);
+    wavesG.setAttribute("opacity", wv.toFixed(3));
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4);
+    waveEls.forEach(function (el, i) {
+      const outerW = (i % 2) === 1;
+      const side = i < 2 ? -1 : 1;
+      const lvl = clamp(level * 1.4, 0, 1);
+      const o = outerW ? clamp(lvl * 1.3 - 0.15, 0, 1) * 0.8 : 0.25 + lvl * 0.75 + pulse * 0.08;
+      el.setAttribute("opacity", o.toFixed(3));
+      el.setAttribute("transform", "translate(" + (side * lvl * 3.5).toFixed(2) + " 0)");
+    });
+
+    // Thinking dots orbit above the head
+    const dv = clamp(val("dots"), 0, 1);
+    dotsG.setAttribute("opacity", dv.toFixed(3));
+    dots.forEach(function (el, i) {
+      const ang = t * 3.2 + i * (2 * Math.PI / 3);
+      const depth = Math.sin(ang);
+      el.setAttribute("cx", (70 + Math.cos(ang) * 34).toFixed(2));
+      el.setAttribute("cy", (30 + depth * 7).toFixed(2));
+      el.setAttribute("r", (2.7 + depth * 0.8).toFixed(2));
+      el.setAttribute("opacity", (0.7 + depth * 0.3).toFixed(3));
+    });
+
+    // Sleeping z
+    const zv = clamp(val("zzz"), 0, 1);
+    const zp = (t % 4.5) / 4.5;
+    zzz.setAttribute("opacity", (zv * 0.75 * Math.sin(Math.min(1, zp * 1.15) * Math.PI)).toFixed(3));
+    zzz.setAttribute("transform", "translate(" + (zp * 8).toFixed(2) + " " + (-zp * 14).toFixed(2) + ") rotate(" + (-10 + zp * 15).toFixed(1) + " 100 36)");
+    zzz.setAttribute("font-size", (11 + zp * 6).toFixed(1));
+
+    // Wake sparkles
+    for (const s of sparks) {
+      const age = now - s.born;
+      if (age < 0) { s.el.setAttribute("opacity", "0"); continue; }
+      const life = 0.75;
+      const k = clamp(age / life, 0, 1);
+      const dist = 30 + s.sp * (1 - Math.pow(1 - k, 3));
+      const x = 70 + Math.cos(s.a) * dist, y = 66 + Math.sin(s.a) * dist * 0.75;
+      s.el.setAttribute("transform", "translate(" + x.toFixed(2) + " " + y.toFixed(2) + ") rotate(" + (s.rot + age * 300).toFixed(1) + ") scale(" + (1.3 * (1 - k * 0.6)).toFixed(3) + ")");
+      s.el.setAttribute("opacity", (1 - k).toFixed(3));
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  // Public API used by the Python host.
+  let alarmText = "";
+  let mode = "passive";
+  setInterval(function () { if (alarmText) setCaption(alarmText); }, 6000);
+  window.nova = {
+    apply: function (msg) {
+      if (!msg || typeof msg !== "object") return;
+      if (typeof msg.level === "number" && isFinite(msg.level)) levelIn = clamp(msg.level, 0, 1);
+      if (typeof msg.state === "string") setState(msg.state);
+      if (typeof msg.hover === "boolean") target("hover", msg.hover ? 1 : 0);
+      if (typeof msg.drag === "boolean") target("drag", msg.drag ? 1 : 0);
+      if ("caption" in msg) setCaption(msg.caption);
+      if (msg.mode === "active" || msg.mode === "passive") {
+        mode = msg.mode;
+        target("mode", mode === "active" ? 1 : 0);
+        document.body.classList.toggle("active-mode", mode === "active");
+      }
+      if ("alarm" in msg) {             // a lasting problem: red until it is fixed
+        alarmText = msg.alarm || "";
+        document.body.classList.toggle("alarm", !!alarmText);
+        if (alarmText) setCaption(alarmText);
+      }
+    },
+    get state() { return state; },
+    get mode() { return mode; },
+  };
+
+  setState("sleeping");
+  requestAnimationFrame(function (ts) { last = ts; frame(ts); });
+})();
+</script>
+</body>
+</html>

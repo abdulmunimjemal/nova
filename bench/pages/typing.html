@@ -1,0 +1,7 @@
+<!doctype html><html><head><title>Type Race</title><style>body{font-family:system-ui;padding:30px}#p{font-size:22px;background:#f4f4f4;padding:14px}</style></head><body>
+<h2>Type Race</h2><p>Type the sentence below exactly into the box and press Enter. Timer starts when the page loads.</p>
+<div id="p">The quick brown fox jumps over the lazy dog near the river bank.</div>
+<input id="i" aria-label="Type here" style="width:600px;font-size:18px;margin-top:12px"><div id="r"></div>
+<script>const st=Date.now();window.race={};document.getElementById('i').addEventListener('keydown',e=>{if(e.key!=='Enter')return;
+const ok=e.target.value.trim()===document.getElementById('p').textContent.trim();const s=((Date.now()-st)/1000).toFixed(1);
+window.race={ok,secs:+s};document.getElementById('r').textContent=ok?('Correct! '+s+' seconds'):'Not exact, try again';});</script></body></html>

@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>Tic Tac Toe</title>
+<style>body{margin:0;font:16px Arial;background:#14bdac;color:#fff}#ad{position:absolute;left:20px;top:160px;width:190px;height:260px;
+background:#fff;color:#333;text-align:center}#ad small{display:block;text-align:right;color:#888;padding:4px}#ad b{display:block;margin:34px 10px}
+#ad span{background:#2a7;color:#fff;padding:12px 34px;border-radius:22px;font-weight:bold}canvas{position:absolute;left:470px;top:120px}</style>
+<div id="ad" onclick="S.ads++"><small>Ad &#9432;</small><b>Castle Quest 3<br>Free to play</b><span>&#9654; Play</span></div>
+<canvas id="c" width="500" height="600"></canvas>
+<script>
+// The board is drawn, so nothing but the picture shows it. A click on the board after a game starts the next one.
+const c=document.getElementById('c'),g=c.getContext('2d'),L=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const S=window.S={b:Array(9).fill(''),over:'',wins:0,losses:0,ties:0,ads:0,moves:0,misses:0,v:0,turn:'X',games:0};
+let seed=+(new URLSearchParams(location.search).get('seed')||7);const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const line=p=>L.find(l=>l.every(i=>S.b[i]===p)),free=()=>S.b.map((x,i)=>x?-1:i).filter(i=>i>=0);
+function draw(){S.v++;g.fillStyle='#14bdac';g.fillRect(0,0,500,600);g.strokeStyle='#0da192';g.lineWidth=8;
+ for(const k of [1,2]){g.beginPath();g.moveTo(k*160+10,10);g.lineTo(k*160+10,490);g.moveTo(10,k*160+10);g.lineTo(490,k*160+10);g.stroke()}
+ S.b.forEach((p,i)=>{const x=90+160*(i%3),y=90+160*Math.floor(i/3);g.lineWidth=14;g.beginPath();g.strokeStyle=p==='X'?'#545454':'#f2ebd3';
+  if(p==='X'){g.moveTo(x-42,y-42);g.lineTo(x+42,y+42);g.moveTo(x+42,y-42);g.lineTo(x-42,y+42)}if(p==='O')g.arc(x,y,46,0,7);if(p)g.stroke()});
+ g.fillStyle='#fff';g.font='22px Arial';g.fillText(`Player (X) ${S.wins}    Ties ${S.ties}    Computer (O) ${S.losses}`,40,540);
+ if(S.over)g.fillText(S.over,150,580)}
+function end(t,k){S.over=t;S[k]++;S.games++;draw()}
+function check(){if(line('X'))end('X wins!','wins');else if(line('O'))end('O wins!','losses');else if(!free().length)end("It's a tie",'ties');else return false;return true}
+function reply(){const f=free();const want=p=>f.find(i=>{S.b[i]=p;const w=line(p);S.b[i]='';return w});
+ let i=want('O');if(i===undefined&&rnd()<.5)i=want('X');if(i===undefined)i=f[Math.floor(rnd()*f.length)];S.b[i]='O';S.turn='X';draw();check()}
+c.onclick=e=>{const i=Math.floor((e.offsetX-10)/160)+3*Math.floor((e.offsetY-10)/160);
+ if(S.over){S.b=Array(9).fill('');S.over='';S.turn='X';draw();return}
+ if(S.turn!=='X'||e.offsetY>490||S.b[i]){S.misses++;return}S.b[i]='X';S.moves++;S.turn='O';draw();if(!check())setTimeout(reply,300)};
+draw();
+</script>

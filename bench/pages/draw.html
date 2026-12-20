@@ -1,0 +1,10 @@
+<!doctype html><html><head><title>Sketch Pad</title><style>body{font-family:system-ui;padding:20px}canvas{border:2px solid #333;touch-action:none}</style></head><body>
+<h2>Sketch Pad</h2><canvas id="c" width="600" height="400" aria-label="Drawing canvas"></canvas><br><button onclick="clr()">Clear</button>
+<script>const c=document.getElementById('c'),x=c.getContext('2d');x.lineWidth=10;x.lineCap='round';let down=false;
+x.fillStyle='#fff';x.fillRect(0,0,600,400);
+const pos=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*600/r.width,(e.clientY-r.top)*400/r.height]};
+c.addEventListener('mousedown',e=>{down=true;const[a,b]=pos(e);x.beginPath();x.moveTo(a,b);});
+c.addEventListener('mousemove',e=>{if(!down)return;const[a,b]=pos(e);x.lineTo(a,b);x.stroke();});
+window.addEventListener('mouseup',()=>{down=false;});
+function clr(){x.fillStyle='#fff';x.fillRect(0,0,600,400);}
+window.ink=(fx,fy)=>{const d=x.getImageData(fx*600-8,fy*400-8,16,16).data;for(let i=0;i<d.length;i+=4)if(d[i]<100)return true;return false;};</script></body></html>

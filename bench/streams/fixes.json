@@ -1,0 +1,58 @@
+{
+ "test-00/3": "A",
+ "test-11/3": "A",
+ "test-12/1": "A",
+ "test-12/7": "A",
+ "test-16/3": "A",
+ "test-19/8": "A",
+ "tune-08/3": "A",
+ "test-02/6": [
+  {
+   "do": "stop",
+   "word": 2,
+   "optional": false
+  }
+ ],
+ "test-07/7": [
+  {
+   "do": "handoff",
+   "word": 6,
+   "optional": false
+  }
+ ],
+ "tune-05/1": [
+  {
+   "do": "6",
+   "word": 18,
+   "optional": false
+  }
+ ],
+ "*": "B",
+ "test-101/6": "A",
+ "test-102/3": "A",
+ "test-106/7": "A",
+ "test-107/8": "A",
+ "test-122/4": "A",
+ "tune-102/1": "A",
+ "test-104/8": "drop",
+ "test-108/8": "drop",
+ "test-108/1": [
+  {
+   "do": "6",
+   "word": 16,
+   "optional": false
+  }
+ ],
+ "test-125/1": [
+  {
+   "do": "1",
+   "word": 2,
+   "optional": false
+  },
+  {
+   "do": "5",
+   "word": 10,
+   "optional": false
+  }
+ ]
+}

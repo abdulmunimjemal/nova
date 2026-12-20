@@ -1,0 +1,1300 @@
+{
+ "kind": "live",
+ "args": {
+  "runs": 10,
+  "modes": "quiet,busy",
+  "seed": 1,
+  "silence": 0.4,
+  "stt_ms": 300,
+  "ttft_ms": 1200,
+  "jitter": 0.15,
+  "timeout": 5.0,
+  "pause": 0.3
+ },
+ "machine": "Apple M4 Pro, Darwin 25.6.0, Python 3.12.12",
+ "date": "2026-12-16",
+ "summary": {
+  "quiet": {
+   "runs": 10,
+   "ok": 10,
+   "failed_runs": [],
+   "end_to_first_ms": {
+    "p50": 1705.0,
+    "p95": 1903.0,
+    "n": 10
+   },
+   "start_to_first_ms": {
+    "p50": 6405.0,
+    "p95": 6603.0,
+    "n": 10
+   },
+   "action_to_verified_ms": {
+    "p50": 1437.5,
+    "p95": 1595.0,
+    "n": 10
+   },
+   "end_to_verified_ms": {
+    "p50": 3188.0,
+    "p95": 3325.0,
+    "n": 10
+   },
+   "frame_to_decided_ms": {
+    "p50": 3227.5,
+    "p95": 3428.0,
+    "n": 10
+   },
+   "decided_to_posted_ms": {
+    "p50": 0.0,
+    "p95": 0.0,
+    "n": 10
+   },
+   "posted_to_acked_ms": {
+    "p50": 1.0,
+    "p95": 2.0,
+    "n": 10
+   }
+  },
+  "busy": {
+   "runs": 10,
+   "ok": 10,
+   "failed_runs": [],
+   "end_to_first_ms": {
+    "p50": 1754.5,
+    "p95": 1923.0,
+    "n": 10
+   },
+   "start_to_first_ms": {
+    "p50": 6454.5,
+    "p95": 6623.0,
+    "n": 10
+   },
+   "action_to_verified_ms": {
+    "p50": 1316.0,
+    "p95": 1593.0,
+    "n": 10
+   },
+   "end_to_verified_ms": {
+    "p50": 3115.5,
+    "p95": 3478.0,
+    "n": 10
+   },
+   "frame_to_decided_ms": {
+    "p50": 3279.0,
+    "p95": 3446.0,
+    "n": 10
+   },
+   "decided_to_posted_ms": {
+    "p50": 0.0,
+    "p95": 0.0,
+    "n": 10
+   },
+   "posted_to_acked_ms": {
+    "p50": 1.0,
+    "p95": 1.0,
+    "n": 10
+   }
+  }
+ },
+ "results": [
+  {
+   "mode": "quiet",
+   "run": 1,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 2.4
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 23.5
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 2.3,
+     "seen_ms": 6.6
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 3.7,
+     "seen_ms": 4.3
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 395,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 504,
+   "search_ms": 1710,
+   "end_to_first_ms": 1678,
+   "start_to_first_ms": 6378,
+   "frame_to_decided_ms": 3200,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 2,
+   "action_to_verified_ms": 1517,
+   "end_to_verified_ms": 3195
+  },
+  {
+   "mode": "busy",
+   "run": 1,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.6
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 7.5
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 3.7
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.6,
+     "seen_ms": 4.1
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 456,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 392,
+   "transcript_ms": 566,
+   "search_ms": 1710,
+   "end_to_first_ms": 1698,
+   "start_to_first_ms": 6398,
+   "frame_to_decided_ms": 3221,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1302,
+   "end_to_verified_ms": 3000
+  },
+  {
+   "mode": "quiet",
+   "run": 2,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 6.8
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.9,
+     "seen_ms": 8.6
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.3
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 408,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 389,
+   "transcript_ms": 569,
+   "search_ms": 1845,
+   "end_to_first_ms": 1829,
+   "start_to_first_ms": 6529,
+   "frame_to_decided_ms": 3351,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1496,
+   "end_to_verified_ms": 3325
+  },
+  {
+   "mode": "busy",
+   "run": 2,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 7.9
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 6.8
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.8
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 458,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 392,
+   "transcript_ms": 549,
+   "search_ms": 1703,
+   "end_to_first_ms": 1688,
+   "start_to_first_ms": 6388,
+   "frame_to_decided_ms": 3214,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1330,
+   "end_to_verified_ms": 3018
+  },
+  {
+   "mode": "quiet",
+   "run": 3,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.6
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 7.7
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 6.1
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.3
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 408,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 492,
+   "search_ms": 1746,
+   "end_to_first_ms": 1732,
+   "start_to_first_ms": 6432,
+   "frame_to_decided_ms": 3255,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1505,
+   "end_to_verified_ms": 3237
+  },
+  {
+   "mode": "busy",
+   "run": 3,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.2
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 7.0
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.3,
+     "seen_ms": 4.7
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 458,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 578,
+   "search_ms": 1938,
+   "end_to_first_ms": 1922,
+   "start_to_first_ms": 6622,
+   "frame_to_decided_ms": 3445,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1400,
+   "end_to_verified_ms": 3323
+  },
+  {
+   "mode": "quiet",
+   "run": 4,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.6
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 6.6
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.2
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 408,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 494,
+   "search_ms": 1575,
+   "end_to_first_ms": 1559,
+   "start_to_first_ms": 6259,
+   "frame_to_decided_ms": 3082,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1439,
+   "end_to_verified_ms": 2998
+  },
+  {
+   "mode": "busy",
+   "run": 4,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.2
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 3.8
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 5.0
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 458,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 579,
+   "search_ms": 1936,
+   "end_to_first_ms": 1923,
+   "start_to_first_ms": 6623,
+   "frame_to_decided_ms": 3446,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1289,
+   "end_to_verified_ms": 3212
+  },
+  {
+   "mode": "quiet",
+   "run": 5,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.6
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 9.0
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 6.3
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 2.2,
+     "seen_ms": 4.1
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 408,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 520,
+   "search_ms": 1588,
+   "end_to_first_ms": 1572,
+   "start_to_first_ms": 6272,
+   "frame_to_decided_ms": 3095,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1436,
+   "end_to_verified_ms": 3007
+  },
+  {
+   "mode": "busy",
+   "run": 5,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 6.3
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 2.4,
+     "seen_ms": 4.5
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.2,
+     "seen_ms": 4.8
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 458,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 565,
+   "search_ms": 1773,
+   "end_to_first_ms": 1760,
+   "start_to_first_ms": 6460,
+   "frame_to_decided_ms": 3283,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1250,
+   "end_to_verified_ms": 3010
+  },
+  {
+   "mode": "quiet",
+   "run": 6,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.0
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 6.8
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.3,
+     "seen_ms": 4.3
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 408,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 543,
+   "search_ms": 1872,
+   "end_to_first_ms": 1857,
+   "start_to_first_ms": 6557,
+   "frame_to_decided_ms": 3383,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1324,
+   "end_to_verified_ms": 3181
+  },
+  {
+   "mode": "busy",
+   "run": 6,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.6
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.0
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 7.0
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.4
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 461,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 392,
+   "transcript_ms": 548,
+   "search_ms": 1742,
+   "end_to_first_ms": 1727,
+   "start_to_first_ms": 6427,
+   "frame_to_decided_ms": 3249,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1593,
+   "end_to_verified_ms": 3319
+  },
+  {
+   "mode": "quiet",
+   "run": 7,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 6.6
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 7.7
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.5,
+     "seen_ms": 7.5
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 421,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 539,
+   "search_ms": 1634,
+   "end_to_first_ms": 1619,
+   "start_to_first_ms": 6319,
+   "frame_to_decided_ms": 3142,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1595,
+   "end_to_verified_ms": 3214
+  },
+  {
+   "mode": "busy",
+   "run": 7,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 6.1
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 8.4
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.7,
+     "seen_ms": 5.1
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 473,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 541,
+   "search_ms": 1765,
+   "end_to_first_ms": 1749,
+   "start_to_first_ms": 6449,
+   "frame_to_decided_ms": 3275,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1269,
+   "end_to_verified_ms": 3019
+  },
+  {
+   "mode": "quiet",
+   "run": 8,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.8
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.5
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 8.6
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.7,
+     "seen_ms": 4.4
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 421,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 389,
+   "transcript_ms": 576,
+   "search_ms": 1921,
+   "end_to_first_ms": 1903,
+   "start_to_first_ms": 6603,
+   "frame_to_decided_ms": 3428,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1337,
+   "end_to_verified_ms": 3240
+  },
+  {
+   "mode": "busy",
+   "run": 8,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 8.0
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.7,
+     "seen_ms": 7.4
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.8,
+     "seen_ms": 4.6
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 473,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 389,
+   "transcript_ms": 510,
+   "search_ms": 1756,
+   "end_to_first_ms": 1740,
+   "start_to_first_ms": 6440,
+   "frame_to_decided_ms": 3263,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1260,
+   "end_to_verified_ms": 3001
+  },
+  {
+   "mode": "quiet",
+   "run": 9,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.7
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 9.0
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 6.6
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.3,
+     "seen_ms": 4.7
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 421,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 392,
+   "transcript_ms": 537,
+   "search_ms": 1759,
+   "end_to_first_ms": 1743,
+   "start_to_first_ms": 6443,
+   "frame_to_decided_ms": 3266,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1368,
+   "end_to_verified_ms": 3111
+  },
+  {
+   "mode": "busy",
+   "run": 9,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.9
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 9.4
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.8,
+     "seen_ms": 7.5
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.7,
+     "seen_ms": 4.5
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 473,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 391,
+   "transcript_ms": 539,
+   "search_ms": 1916,
+   "end_to_first_ms": 1898,
+   "start_to_first_ms": 6598,
+   "frame_to_decided_ms": 3420,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1580,
+   "end_to_verified_ms": 3478
+  },
+  {
+   "mode": "quiet",
+   "run": 10,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.6
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 6.4
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 2.7,
+     "seen_ms": 3.7
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 2.0,
+     "seen_ms": 5.1
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 421,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 392,
+   "transcript_ms": 528,
+   "search_ms": 1669,
+   "end_to_first_ms": 1656,
+   "start_to_first_ms": 6356,
+   "frame_to_decided_ms": 3183,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1365,
+   "end_to_verified_ms": 3021
+  },
+  {
+   "mode": "busy",
+   "run": 10,
+   "ok": true,
+   "notes": [
+    "Nova's 0.4 s silence split the request 1 time(s) at the pause; the first part alone would run the instant url (searched jev j e v): dry-run, not done"
+   ],
+   "dry_run": [
+    "instant url for the first half (searched jev j e v)"
+   ],
+   "steps": [
+    {
+     "turn": 1,
+     "do": "focus",
+     "via": "ax-focus",
+     "ok": true,
+     "call_ms": 0.8
+    },
+    {
+     "turn": 1,
+     "do": "type",
+     "via": "ax-set-text",
+     "ok": true,
+     "call_ms": 9.1
+    },
+    {
+     "turn": 1,
+     "do": "confirm",
+     "via": "ax-confirm",
+     "ok": true,
+     "call_ms": 0.9,
+     "seen_ms": 8.2
+    },
+    {
+     "turn": 2,
+     "do": "press",
+     "via": "ax-press",
+     "ok": true,
+     "call_ms": 1.4,
+     "seen_ms": 4.5
+    }
+   ],
+   "frames_to_model": 0,
+   "model_calls": 2,
+   "focus_changed": false,
+   "splits": 1,
+   "view_chars": 473,
+   "speech_start": 0.0,
+   "speech_end": 4.69999999999709,
+   "endpoint_ms": 393,
+   "transcript_ms": 553,
+   "search_ms": 1905,
+   "end_to_first_ms": 1887,
+   "start_to_first_ms": 6587,
+   "frame_to_decided_ms": 3410,
+   "decided_to_posted_ms": 0,
+   "posted_to_acked_ms": 1,
+   "action_to_verified_ms": 1539,
+   "end_to_verified_ms": 3426
+  }
+ ]
+}

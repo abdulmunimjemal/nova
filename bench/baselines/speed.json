@@ -1,0 +1,3733 @@
+{
+ "kind": "speed",
+ "args": {
+  "runs": 30,
+  "scenario": "all",
+  "label": "",
+  "seed": 1,
+  "silence": 0.4,
+  "stt": "stand-in",
+  "stt_ms": 300,
+  "ttft_ms": 1200,
+  "jitter": 0.15,
+  "exec_ms": 20,
+  "ax_ms": 100,
+  "tail_s": 3.0,
+  "busy_screen": false,
+  "busy_ms": 250,
+  "replay": false,
+  "live_model": false,
+  "live_model_id": ""
+ },
+ "machine": "Apple M4 Pro, Darwin 25.6.0, Python 3.12.12",
+ "date": "2026-12-16",
+ "summary": {
+  "search": {
+   "runs": 30,
+   "ok": 0,
+   "endpoint_ms": {
+    "p50": 380.5,
+    "p95": 381.6,
+    "n": 30
+   },
+   "transcript_ms": {
+    "p50": 520.5,
+    "p95": 561.1,
+    "n": 30
+   },
+   "feedback_ms": {
+    "p50": 545.5,
+    "p95": 586.6,
+    "n": 30
+   },
+   "action_ms": {
+    "p50": 545.5,
+    "p95": 586.6,
+    "n": 30
+   },
+   "answer_ms": {
+    "p50": null,
+    "p95": null,
+    "n": 0
+   },
+   "done_ms": {
+    "p50": 545.5,
+    "p95": 586.6,
+    "n": 30
+   },
+   "model_turns": 0.0,
+   "frames_to_model": 0.0,
+   "view_changes": 0.0
+  },
+  "answer": {
+   "runs": 30,
+   "ok": 30,
+   "endpoint_ms": {
+    "p50": 381.0,
+    "p95": 391.2,
+    "n": 30
+   },
+   "transcript_ms": {
+    "p50": 508.5,
+    "p95": 549.1,
+    "n": 30
+   },
+   "feedback_ms": {
+    "p50": 508.5,
+    "p95": 549.5,
+    "n": 30
+   },
+   "action_ms": {
+    "p50": null,
+    "p95": null,
+    "n": 0
+   },
+   "answer_ms": {
+    "p50": 3042.5,
+    "p95": 3263.2,
+    "n": 30
+   },
+   "done_ms": {
+    "p50": 3042.5,
+    "p95": 3263.2,
+    "n": 30
+   },
+   "model_turns": 2.0,
+   "frames_to_model": 0.0,
+   "view_changes": 0.0
+  },
+  "scroll": {
+   "runs": 30,
+   "ok": 30,
+   "endpoint_ms": {
+    "p50": 377.0,
+    "p95": 377.0,
+    "n": 30
+   },
+   "transcript_ms": {
+    "p50": 521.5,
+    "p95": 557.6,
+    "n": 30
+   },
+   "feedback_ms": {
+    "p50": 546.5,
+    "p95": 582.6,
+    "n": 30
+   },
+   "action_ms": {
+    "p50": 546.5,
+    "p95": 582.6,
+    "n": 30
+   },
+   "answer_ms": {
+    "p50": null,
+    "p95": null,
+    "n": 0
+   },
+   "done_ms": {
+    "p50": 546.5,
+    "p95": 582.6,
+    "n": 30
+   },
+   "model_turns": 0.0,
+   "frames_to_model": 0.0,
+   "view_changes": 0.0
+  },
+  "find": {
+   "runs": 30,
+   "ok": 30,
+   "endpoint_ms": {
+    "p50": 407.5,
+    "p95": 410.6,
+    "n": 30
+   },
+   "transcript_ms": {
+    "p50": 528.5,
+    "p95": 560.8,
+    "n": 30
+   },
+   "feedback_ms": {
+    "p50": 553.5,
+    "p95": 582.5,
+    "n": 30
+   },
+   "action_ms": {
+    "p50": 1750.5,
+    "p95": 1956.2,
+    "n": 30
+   },
+   "answer_ms": {
+    "p50": null,
+    "p95": null,
+    "n": 0
+   },
+   "done_ms": {
+    "p50": 3268.5,
+    "p95": 3538.9,
+    "n": 30
+   },
+   "model_turns": 2.0,
+   "frames_to_model": 0.0,
+   "view_changes": 0.0
+  },
+  "click": {
+   "runs": 30,
+   "ok": 0,
+   "endpoint_ms": {
+    "p50": 401.0,
+    "p95": 404.6,
+    "n": 30
+   },
+   "transcript_ms": {
+    "p50": 510.0,
+    "p95": 549.8,
+    "n": 30
+   },
+   "feedback_ms": {
+    "p50": 534.5,
+    "p95": 577.2,
+    "n": 30
+   },
+   "action_ms": {
+    "p50": 534.5,
+    "p95": 577.2,
+    "n": 30
+   },
+   "answer_ms": {
+    "p50": null,
+    "p95": null,
+    "n": 0
+   },
+   "done_ms": {
+    "p50": 534.5,
+    "p95": 577.2,
+    "n": 30
+   },
+   "model_turns": 0.0,
+   "frames_to_model": 0.0,
+   "view_changes": 0.0
+  }
+ },
+ "results": {
+  "search": [
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 493,
+    "feedback_ms": 522,
+    "action_ms": 522,
+    "answer_ms": null,
+    "done_ms": 522,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 1
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 479,
+    "feedback_ms": 502,
+    "action_ms": 502,
+    "answer_ms": null,
+    "done_ms": 502,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 2
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 523,
+    "feedback_ms": 548,
+    "action_ms": 548,
+    "answer_ms": null,
+    "done_ms": 548,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 3
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 382,
+    "transcript_ms": 560,
+    "feedback_ms": 585,
+    "action_ms": 585,
+    "answer_ms": null,
+    "done_ms": 585,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 4
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 550,
+    "feedback_ms": 576,
+    "action_ms": 576,
+    "answer_ms": null,
+    "done_ms": 576,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 5
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 528,
+    "feedback_ms": 553,
+    "action_ms": 553,
+    "answer_ms": null,
+    "done_ms": 553,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 6
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 558,
+    "feedback_ms": 580,
+    "action_ms": 580,
+    "answer_ms": null,
+    "done_ms": 580,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 7
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 544,
+    "feedback_ms": 569,
+    "action_ms": 569,
+    "answer_ms": null,
+    "done_ms": 569,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 8
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 555,
+    "feedback_ms": 579,
+    "action_ms": 579,
+    "answer_ms": null,
+    "done_ms": 579,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 9
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 385,
+    "transcript_ms": 488,
+    "feedback_ms": 519,
+    "action_ms": 519,
+    "answer_ms": null,
+    "done_ms": 519,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 10
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 562,
+    "feedback_ms": 588,
+    "action_ms": 588,
+    "answer_ms": null,
+    "done_ms": 588,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 11
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 490,
+    "feedback_ms": 515,
+    "action_ms": 515,
+    "answer_ms": null,
+    "done_ms": 515,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 12
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 500,
+    "feedback_ms": 525,
+    "action_ms": 525,
+    "answer_ms": null,
+    "done_ms": 525,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 13
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 559,
+    "feedback_ms": 585,
+    "action_ms": 585,
+    "answer_ms": null,
+    "done_ms": 585,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 14
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 378,
+    "transcript_ms": 557,
+    "feedback_ms": 582,
+    "action_ms": 582,
+    "answer_ms": null,
+    "done_ms": 582,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 15
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 378,
+    "transcript_ms": 558,
+    "feedback_ms": 581,
+    "action_ms": 581,
+    "answer_ms": null,
+    "done_ms": 581,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 16
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 518,
+    "feedback_ms": 543,
+    "action_ms": 543,
+    "answer_ms": null,
+    "done_ms": 543,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 17
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 490,
+    "feedback_ms": 512,
+    "action_ms": 512,
+    "answer_ms": null,
+    "done_ms": 512,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 18
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 514,
+    "feedback_ms": 539,
+    "action_ms": 539,
+    "answer_ms": null,
+    "done_ms": 539,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 19
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 566,
+    "feedback_ms": 588,
+    "action_ms": 588,
+    "answer_ms": null,
+    "done_ms": 588,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 20
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 556,
+    "feedback_ms": 576,
+    "action_ms": 576,
+    "answer_ms": null,
+    "done_ms": 576,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 21
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 507,
+    "feedback_ms": 532,
+    "action_ms": 532,
+    "answer_ms": null,
+    "done_ms": 532,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 22
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 491,
+    "feedback_ms": 516,
+    "action_ms": 516,
+    "answer_ms": null,
+    "done_ms": 516,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 23
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 485,
+    "feedback_ms": 509,
+    "action_ms": 509,
+    "answer_ms": null,
+    "done_ms": 509,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 24
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 505,
+    "feedback_ms": 530,
+    "action_ms": 530,
+    "answer_ms": null,
+    "done_ms": 530,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 25
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 501,
+    "feedback_ms": 523,
+    "action_ms": 523,
+    "answer_ms": null,
+    "done_ms": 523,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 26
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 528,
+    "feedback_ms": 553,
+    "action_ms": 553,
+    "answer_ms": null,
+    "done_ms": 553,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 27
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 512,
+    "feedback_ms": 537,
+    "action_ms": 537,
+    "answer_ms": null,
+    "done_ms": 537,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 28
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 491,
+    "feedback_ms": 515,
+    "action_ms": 515,
+    "answer_ms": null,
+    "done_ms": 515,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 29
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Type Jev into the search field, then press the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 378,
+    "transcript_ms": 550,
+    "feedback_ms": 571,
+    "action_ms": 571,
+    "answer_ms": null,
+    "done_ms": 571,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 30
+   }
+  ],
+  "answer": [
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 531,
+    "feedback_ms": 532,
+    "action_ms": null,
+    "answer_ms": 3078,
+    "done_ms": 3078,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 1
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 512,
+    "feedback_ms": 512,
+    "action_ms": null,
+    "answer_ms": 3085,
+    "done_ms": 3085,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 2
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 493,
+    "feedback_ms": 493,
+    "action_ms": null,
+    "answer_ms": 3019,
+    "done_ms": 3019,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 3
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 493,
+    "feedback_ms": 494,
+    "action_ms": null,
+    "answer_ms": 2965,
+    "done_ms": 2965,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 4
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 499,
+    "feedback_ms": 499,
+    "action_ms": null,
+    "answer_ms": 3011,
+    "done_ms": 3011,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 5
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 506,
+    "feedback_ms": 506,
+    "action_ms": null,
+    "answer_ms": 2735,
+    "done_ms": 2735,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 6
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 495,
+    "feedback_ms": 495,
+    "action_ms": null,
+    "answer_ms": 2941,
+    "done_ms": 2941,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 7
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 383,
+    "transcript_ms": 511,
+    "feedback_ms": 511,
+    "action_ms": null,
+    "answer_ms": 3051,
+    "done_ms": 3051,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 8
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 495,
+    "feedback_ms": 495,
+    "action_ms": null,
+    "answer_ms": 3145,
+    "done_ms": 3145,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 9
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 541,
+    "feedback_ms": 541,
+    "action_ms": null,
+    "answer_ms": 3100,
+    "done_ms": 3100,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 10
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 380,
+    "transcript_ms": 548,
+    "feedback_ms": 549,
+    "action_ms": null,
+    "answer_ms": 3308,
+    "done_ms": 3308,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 11
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 494,
+    "feedback_ms": 494,
+    "action_ms": null,
+    "answer_ms": 2906,
+    "done_ms": 2906,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 12
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 483,
+    "feedback_ms": 483,
+    "action_ms": null,
+    "answer_ms": 2868,
+    "done_ms": 2868,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 13
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 550,
+    "feedback_ms": 550,
+    "action_ms": null,
+    "answer_ms": 3075,
+    "done_ms": 3075,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 14
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 489,
+    "feedback_ms": 489,
+    "action_ms": null,
+    "answer_ms": 3256,
+    "done_ms": 3256,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 15
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 547,
+    "feedback_ms": 547,
+    "action_ms": null,
+    "answer_ms": 3066,
+    "done_ms": 3066,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 16
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 533,
+    "feedback_ms": 533,
+    "action_ms": null,
+    "answer_ms": 2991,
+    "done_ms": 2991,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 17
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 543,
+    "feedback_ms": 543,
+    "action_ms": null,
+    "answer_ms": 2886,
+    "done_ms": 2886,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 18
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 504,
+    "feedback_ms": 505,
+    "action_ms": null,
+    "answer_ms": 3269,
+    "done_ms": 3269,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 19
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 503,
+    "feedback_ms": 504,
+    "action_ms": null,
+    "answer_ms": 2920,
+    "done_ms": 2920,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 20
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 526,
+    "feedback_ms": 526,
+    "action_ms": null,
+    "answer_ms": 3016,
+    "done_ms": 3016,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 21
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 378,
+    "transcript_ms": 498,
+    "feedback_ms": 499,
+    "action_ms": null,
+    "answer_ms": 2942,
+    "done_ms": 2942,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 22
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 486,
+    "transcript_ms": 552,
+    "feedback_ms": 606,
+    "action_ms": null,
+    "answer_ms": 3002,
+    "done_ms": 3002,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 23
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 500,
+    "feedback_ms": 501,
+    "action_ms": null,
+    "answer_ms": 2913,
+    "done_ms": 2913,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 24
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 540,
+    "feedback_ms": 541,
+    "action_ms": null,
+    "answer_ms": 3070,
+    "done_ms": 3070,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 25
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 542,
+    "feedback_ms": 542,
+    "action_ms": null,
+    "answer_ms": 3170,
+    "done_ms": 3170,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 26
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 498,
+    "feedback_ms": 498,
+    "action_ms": null,
+    "answer_ms": 3084,
+    "done_ms": 3084,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 27
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 482,
+    "feedback_ms": 486,
+    "action_ms": null,
+    "answer_ms": 3180,
+    "done_ms": 3180,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 28
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 381,
+    "transcript_ms": 536,
+    "feedback_ms": 536,
+    "action_ms": null,
+    "answer_ms": 3128,
+    "done_ms": 3128,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 29
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "What does the result label say?",
+    "cut_off": 0,
+    "endpoint_ms": 379,
+    "transcript_ms": 520,
+    "feedback_ms": 520,
+    "action_ms": null,
+    "answer_ms": 3034,
+    "done_ms": 3034,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 1,
+    "view_chars": 104,
+    "acted": [],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 30
+   }
+  ],
+  "scroll": [
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 496,
+    "feedback_ms": 521,
+    "action_ms": 521,
+    "answer_ms": null,
+    "done_ms": 521,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 1
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 375,
+    "transcript_ms": 550,
+    "feedback_ms": 575,
+    "action_ms": 575,
+    "answer_ms": null,
+    "done_ms": 575,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 2
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 566,
+    "feedback_ms": 590,
+    "action_ms": 590,
+    "answer_ms": null,
+    "done_ms": 590,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 3
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 521,
+    "feedback_ms": 546,
+    "action_ms": 546,
+    "answer_ms": null,
+    "done_ms": 546,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 4
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 525,
+    "feedback_ms": 548,
+    "action_ms": 548,
+    "answer_ms": null,
+    "done_ms": 548,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 5
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 515,
+    "feedback_ms": 536,
+    "action_ms": 536,
+    "answer_ms": null,
+    "done_ms": 536,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 6
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 505,
+    "feedback_ms": 530,
+    "action_ms": 530,
+    "answer_ms": null,
+    "done_ms": 530,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 7
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 374,
+    "transcript_ms": 518,
+    "feedback_ms": 543,
+    "action_ms": 543,
+    "answer_ms": null,
+    "done_ms": 543,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 8
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 543,
+    "feedback_ms": 566,
+    "action_ms": 566,
+    "answer_ms": null,
+    "done_ms": 566,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 9
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 375,
+    "transcript_ms": 481,
+    "feedback_ms": 502,
+    "action_ms": 502,
+    "answer_ms": null,
+    "done_ms": 502,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 10
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 372,
+    "transcript_ms": 521,
+    "feedback_ms": 546,
+    "action_ms": 546,
+    "answer_ms": null,
+    "done_ms": 546,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 11
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 375,
+    "transcript_ms": 509,
+    "feedback_ms": 532,
+    "action_ms": 532,
+    "answer_ms": null,
+    "done_ms": 532,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 12
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 556,
+    "feedback_ms": 581,
+    "action_ms": 581,
+    "answer_ms": null,
+    "done_ms": 581,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 13
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 528,
+    "feedback_ms": 550,
+    "action_ms": 550,
+    "answer_ms": null,
+    "done_ms": 550,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 14
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 376,
+    "transcript_ms": 482,
+    "feedback_ms": 507,
+    "action_ms": 507,
+    "answer_ms": null,
+    "done_ms": 507,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 15
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 533,
+    "feedback_ms": 558,
+    "action_ms": 558,
+    "answer_ms": null,
+    "done_ms": 558,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 16
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 374,
+    "transcript_ms": 517,
+    "feedback_ms": 542,
+    "action_ms": 542,
+    "answer_ms": null,
+    "done_ms": 542,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 17
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 491,
+    "feedback_ms": 512,
+    "action_ms": 512,
+    "answer_ms": null,
+    "done_ms": 512,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 18
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 375,
+    "transcript_ms": 537,
+    "feedback_ms": 557,
+    "action_ms": 557,
+    "answer_ms": null,
+    "done_ms": 557,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 19
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 375,
+    "transcript_ms": 549,
+    "feedback_ms": 574,
+    "action_ms": 574,
+    "answer_ms": null,
+    "done_ms": 574,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 20
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 506,
+    "feedback_ms": 527,
+    "action_ms": 527,
+    "answer_ms": null,
+    "done_ms": 527,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 21
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 374,
+    "transcript_ms": 559,
+    "feedback_ms": 584,
+    "action_ms": 584,
+    "answer_ms": null,
+    "done_ms": 584,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 22
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 373,
+    "transcript_ms": 526,
+    "feedback_ms": 549,
+    "action_ms": 549,
+    "answer_ms": null,
+    "done_ms": 549,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 23
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 521,
+    "feedback_ms": 543,
+    "action_ms": 543,
+    "answer_ms": null,
+    "done_ms": 543,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 24
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 373,
+    "transcript_ms": 512,
+    "feedback_ms": 537,
+    "action_ms": 537,
+    "answer_ms": null,
+    "done_ms": 537,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 25
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 493,
+    "feedback_ms": 516,
+    "action_ms": 516,
+    "answer_ms": null,
+    "done_ms": 516,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 26
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 556,
+    "feedback_ms": 581,
+    "action_ms": 581,
+    "answer_ms": null,
+    "done_ms": 581,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 27
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 373,
+    "transcript_ms": 553,
+    "feedback_ms": 578,
+    "action_ms": 578,
+    "answer_ms": null,
+    "done_ms": 578,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 28
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 377,
+    "transcript_ms": 522,
+    "feedback_ms": 547,
+    "action_ms": 547,
+    "answer_ms": null,
+    "done_ms": 547,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 29
+   },
+   {
+    "ok": true,
+    "route": "instant",
+    "query": "Scroll down.",
+    "cut_off": 0,
+    "endpoint_ms": 374,
+    "transcript_ms": 530,
+    "feedback_ms": 551,
+    "action_ms": 551,
+    "answer_ms": null,
+    "done_ms": 551,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "scroll down 3"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 30
+   }
+  ],
+  "find": [
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 518,
+    "feedback_ms": 544,
+    "action_ms": 1855,
+    "answer_ms": null,
+    "done_ms": 3413,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 1
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 537,
+    "feedback_ms": 562,
+    "action_ms": 1685,
+    "answer_ms": null,
+    "done_ms": 3150,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 2
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 567,
+    "feedback_ms": 591,
+    "action_ms": 1958,
+    "answer_ms": null,
+    "done_ms": 3426,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 3
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 406,
+    "transcript_ms": 532,
+    "feedback_ms": 559,
+    "action_ms": 1658,
+    "answer_ms": null,
+    "done_ms": 3015,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 4
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 554,
+    "feedback_ms": 579,
+    "action_ms": 1942,
+    "answer_ms": null,
+    "done_ms": 3507,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 5
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 558,
+    "feedback_ms": 580,
+    "action_ms": 1658,
+    "answer_ms": null,
+    "done_ms": 3056,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 6
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 556,
+    "feedback_ms": 582,
+    "action_ms": 1970,
+    "answer_ms": null,
+    "done_ms": 3468,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 7
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 494,
+    "feedback_ms": 515,
+    "action_ms": 1770,
+    "answer_ms": null,
+    "done_ms": 3287,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 8
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 546,
+    "feedback_ms": 567,
+    "action_ms": 1813,
+    "answer_ms": null,
+    "done_ms": 3484,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 9
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 486,
+    "feedback_ms": 511,
+    "action_ms": 1835,
+    "answer_ms": null,
+    "done_ms": 3446,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 10
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 542,
+    "feedback_ms": 565,
+    "action_ms": 1625,
+    "answer_ms": null,
+    "done_ms": 3249,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 11
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 528,
+    "feedback_ms": 553,
+    "action_ms": 1795,
+    "answer_ms": null,
+    "done_ms": 3187,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 12
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 515,
+    "feedback_ms": 537,
+    "action_ms": 1630,
+    "answer_ms": null,
+    "done_ms": 3321,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 13
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 406,
+    "transcript_ms": 536,
+    "feedback_ms": 561,
+    "action_ms": 1775,
+    "answer_ms": null,
+    "done_ms": 3419,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 14
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 529,
+    "feedback_ms": 554,
+    "action_ms": 1773,
+    "answer_ms": null,
+    "done_ms": 3148,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 15
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 508,
+    "feedback_ms": 529,
+    "action_ms": 1690,
+    "answer_ms": null,
+    "done_ms": 3253,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 16
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 507,
+    "feedback_ms": 533,
+    "action_ms": 1872,
+    "answer_ms": null,
+    "done_ms": 3565,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 17
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 408,
+    "transcript_ms": 530,
+    "feedback_ms": 555,
+    "action_ms": 1669,
+    "answer_ms": null,
+    "done_ms": 3175,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 18
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 497,
+    "feedback_ms": 522,
+    "action_ms": 1694,
+    "answer_ms": null,
+    "done_ms": 3060,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 19
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 416,
+    "transcript_ms": 481,
+    "feedback_ms": 522,
+    "action_ms": 1661,
+    "answer_ms": null,
+    "done_ms": 3016,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 20
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 502,
+    "feedback_ms": 526,
+    "action_ms": 1601,
+    "answer_ms": null,
+    "done_ms": 3187,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 21
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 558,
+    "feedback_ms": 580,
+    "action_ms": 1843,
+    "answer_ms": null,
+    "done_ms": 3392,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 22
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 563,
+    "feedback_ms": 583,
+    "action_ms": 1659,
+    "answer_ms": null,
+    "done_ms": 3099,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 23
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 483,
+    "feedback_ms": 513,
+    "action_ms": 1590,
+    "answer_ms": null,
+    "done_ms": 3183,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 24
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 406,
+    "transcript_ms": 551,
+    "feedback_ms": 572,
+    "action_ms": 1651,
+    "answer_ms": null,
+    "done_ms": 3260,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 25
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 532,
+    "feedback_ms": 556,
+    "action_ms": 1954,
+    "answer_ms": null,
+    "done_ms": 3589,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 26
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 412,
+    "transcript_ms": 514,
+    "feedback_ms": 538,
+    "action_ms": 1731,
+    "answer_ms": null,
+    "done_ms": 3218,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 27
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 493,
+    "feedback_ms": 516,
+    "action_ms": 1867,
+    "answer_ms": null,
+    "done_ms": 3474,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 28
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 407,
+    "transcript_ms": 525,
+    "feedback_ms": 551,
+    "action_ms": 1802,
+    "answer_ms": null,
+    "done_ms": 3472,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 29
+   },
+   {
+    "ok": true,
+    "route": "model",
+    "query": "Open the find bar.",
+    "cut_off": 0,
+    "endpoint_ms": 409,
+    "transcript_ms": 478,
+    "feedback_ms": 514,
+    "action_ms": 1676,
+    "answer_ms": null,
+    "done_ms": 3277,
+    "model_turns": 2,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 2,
+    "view_chars": 208,
+    "acted": [
+     "key cmd+f"
+    ],
+    "notes": [
+     "early transcript used",
+     "instant open_app needs the real Mac: handed to the model, as Nova does when it fails"
+    ],
+    "run": 30
+   }
+  ],
+  "click": [
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 556,
+    "feedback_ms": 584,
+    "action_ms": 584,
+    "answer_ms": null,
+    "done_ms": 584,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 1
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 404,
+    "transcript_ms": 547,
+    "feedback_ms": 569,
+    "action_ms": 569,
+    "answer_ms": null,
+    "done_ms": 569,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 2
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 502,
+    "feedback_ms": 524,
+    "action_ms": 524,
+    "answer_ms": null,
+    "done_ms": 524,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 3
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 525,
+    "feedback_ms": 547,
+    "action_ms": 547,
+    "answer_ms": null,
+    "done_ms": 547,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 4
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 399,
+    "transcript_ms": 539,
+    "feedback_ms": 564,
+    "action_ms": 564,
+    "answer_ms": null,
+    "done_ms": 564,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 5
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 530,
+    "feedback_ms": 553,
+    "action_ms": 553,
+    "answer_ms": null,
+    "done_ms": 553,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 6
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 541,
+    "feedback_ms": 565,
+    "action_ms": 565,
+    "answer_ms": null,
+    "done_ms": 565,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 7
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 497,
+    "feedback_ms": 521,
+    "action_ms": 521,
+    "answer_ms": null,
+    "done_ms": 521,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 8
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 402,
+    "transcript_ms": 491,
+    "feedback_ms": 523,
+    "action_ms": 523,
+    "answer_ms": null,
+    "done_ms": 523,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 9
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 399,
+    "transcript_ms": 532,
+    "feedback_ms": 555,
+    "action_ms": 555,
+    "answer_ms": null,
+    "done_ms": 555,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 10
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 399,
+    "transcript_ms": 545,
+    "feedback_ms": 570,
+    "action_ms": 570,
+    "answer_ms": null,
+    "done_ms": 570,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 11
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 486,
+    "feedback_ms": 511,
+    "action_ms": 511,
+    "answer_ms": null,
+    "done_ms": 511,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 12
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 552,
+    "feedback_ms": 579,
+    "action_ms": 579,
+    "answer_ms": null,
+    "done_ms": 579,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 13
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 507,
+    "feedback_ms": 531,
+    "action_ms": 531,
+    "answer_ms": null,
+    "done_ms": 531,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 14
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 400,
+    "transcript_ms": 517,
+    "feedback_ms": 567,
+    "action_ms": 567,
+    "answer_ms": null,
+    "done_ms": 567,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 15
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 410,
+    "transcript_ms": 483,
+    "feedback_ms": 508,
+    "action_ms": 508,
+    "answer_ms": null,
+    "done_ms": 508,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 16
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 403,
+    "transcript_ms": 474,
+    "feedback_ms": 496,
+    "action_ms": 496,
+    "answer_ms": null,
+    "done_ms": 496,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 17
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 400,
+    "transcript_ms": 487,
+    "feedback_ms": 517,
+    "action_ms": 517,
+    "answer_ms": null,
+    "done_ms": 517,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 18
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 471,
+    "feedback_ms": 497,
+    "action_ms": 497,
+    "answer_ms": null,
+    "done_ms": 497,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 19
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 525,
+    "feedback_ms": 563,
+    "action_ms": 563,
+    "answer_ms": null,
+    "done_ms": 563,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 20
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 547,
+    "feedback_ms": 575,
+    "action_ms": 575,
+    "answer_ms": null,
+    "done_ms": 575,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 21
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 400,
+    "transcript_ms": 466,
+    "feedback_ms": 493,
+    "action_ms": 493,
+    "answer_ms": null,
+    "done_ms": 493,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 22
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 401,
+    "transcript_ms": 534,
+    "feedback_ms": 559,
+    "action_ms": 559,
+    "answer_ms": null,
+    "done_ms": 559,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 23
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 405,
+    "transcript_ms": 513,
+    "feedback_ms": 538,
+    "action_ms": 538,
+    "answer_ms": null,
+    "done_ms": 538,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 24
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 402,
+    "transcript_ms": 470,
+    "feedback_ms": 495,
+    "action_ms": 495,
+    "answer_ms": null,
+    "done_ms": 495,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 25
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 470,
+    "feedback_ms": 495,
+    "action_ms": 495,
+    "answer_ms": null,
+    "done_ms": 495,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 26
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 400,
+    "transcript_ms": 535,
+    "feedback_ms": 561,
+    "action_ms": 561,
+    "answer_ms": null,
+    "done_ms": 561,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 27
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 399,
+    "transcript_ms": 465,
+    "feedback_ms": 487,
+    "action_ms": 487,
+    "answer_ms": null,
+    "done_ms": 487,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 28
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 396,
+    "transcript_ms": 502,
+    "feedback_ms": 525,
+    "action_ms": 525,
+    "answer_ms": null,
+    "done_ms": 525,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 29
+   },
+   {
+    "ok": false,
+    "route": "instant",
+    "query": "Click the Search button.",
+    "cut_off": 0,
+    "endpoint_ms": 398,
+    "transcript_ms": 475,
+    "feedback_ms": 500,
+    "action_ms": 500,
+    "answer_ms": null,
+    "done_ms": 500,
+    "model_turns": 0,
+    "frames_to_model": 0,
+    "view_changes": 0,
+    "views": 0,
+    "view_chars": 0,
+    "acted": [
+     "click e1"
+    ],
+    "notes": [
+     "early transcript used"
+    ],
+    "run": 30
+   }
+  ]
+ }
+}

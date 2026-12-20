@@ -1,0 +1,11 @@
+# The actions are pinned to exact commits; this proposes the newer ones once a month. Python packages are pinned by hand
+# (requirements.txt says why some may not move).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

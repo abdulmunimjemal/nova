@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<!-- Nova's app icon, drawn from the setup mascot (novakit/ui/web/setup.html). scripts/make_icon.sh renders it
+     at 1024 px with headless Chrome and builds assets/icon/AppIcon.icns. macOS grid: an 824 px rounded
+     square centered on a 1024 px canvas, with room for the shadow. -->
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; width: 1024px; height: 1024px; background: transparent; overflow: hidden; }
+  .tile { position: absolute; left: 100px; top: 92px; width: 824px; height: 824px; border-radius: 185px;
+    background: radial-gradient(560px 460px at 50% 26%, #4a3d9c 0%, #2b2366 48%, #17133a 100%);
+    box-shadow: 0 22px 44px rgba(10, 6, 40, 0.42), inset 0 2px 0 rgba(255, 255, 255, 0.14),
+                inset 0 -6px 18px rgba(0, 0, 0, 0.35); overflow: hidden; }
+  .halo { position: absolute; left: 50%; top: 56%; width: 620px; height: 620px; transform: translate(-50%, -50%);
+    background: radial-gradient(circle, rgba(157, 140, 251, 0.55) 0%, rgba(157, 140, 251, 0) 62%); }
+  svg { position: absolute; left: 50%; top: 50%; width: 700px; height: 700px; transform: translate(-50%, -47%); }
+</style></head><body>
+<div class="tile"><div class="halo"></div>
+<svg viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="b" cx="36%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#fbf8ff"/><stop offset="30%" stop-color="#d4c8ff"/>
+      <stop offset="64%" stop-color="#9d8cfb"/><stop offset="100%" stop-color="#6a57e6"/>
+    </radialGradient>
+    <radialGradient id="g"><stop offset="0%" stop-color="#fff3b0"/><stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <path d="M32 20 C32 15 33.5 11.5 35.5 8.6" fill="none" stroke="#b9acff" stroke-width="1.8" stroke-linecap="round"/>
+  <circle cx="36" cy="7.6" r="7" fill="url(#g)"/>
+  <path d="M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z" fill="#ffe27a"/>
+  <path d="M50.5 37.5c3.2-2.2 5.6-5.6 6.4-9.2" fill="none" stroke="#8f7df5" stroke-width="3.6" stroke-linecap="round"/>
+  <path d="M32 19 C46 19 52 30 52 40 C52 51 43.5 57 32 57 C20.5 57 12 51 12 40 C12 30 18 19 32 19 Z" fill="url(#b)"/>
+  <ellipse cx="24.5" cy="27" rx="5" ry="2.8" fill="#fff" opacity=".55" transform="rotate(-24 24.5 27)"/>
+  <g fill="#1b1540"><ellipse cx="25.6" cy="40" rx="2.6" ry="3.4"/><ellipse cx="38.4" cy="40" rx="2.6" ry="3.4"/></g>
+  <g fill="#fff"><circle cx="26.4" cy="38.8" r=".9"/><circle cx="39.2" cy="38.8" r=".9"/></g>
+  <ellipse cx="20.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".6"/>
+  <ellipse cx="43.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".6"/>
+  <path d="M29.2 46.4 Q32 48.6 34.8 46.4" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+</svg></div>
+</body></html>

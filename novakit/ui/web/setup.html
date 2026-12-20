@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Set up Nova</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="setup.css">
+<script src="setup.js" defer></script>
+</head>
+<body class="setup-page">
+<div class="su-top">
+  <div class="su-dots" id="dots" role="list" aria-label="Setup progress"></div>
+  <div class="su-top-right">
+    <span class="su-sample" id="sample" hidden>Sample mode: nothing changes on this Mac</span>
+    <button class="su-icon" id="sound" type="button" aria-label="Sounds on" title="Sounds on">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path class="s-body" d="M3.5 7.5h3l4-3.2v11.4l-4-3.2h-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path class="s-on" d="M13.4 7.2a4 4 0 0 1 0 5.6M15.6 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path class="s-off" d="m13.5 8 4 4m0-4-4 4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+</div>
+
+<main class="su-main" id="main" tabindex="-1">
+  <section class="su-card" id="card" aria-labelledby="su-title">
+    <div class="su-hero">
+      <div class="su-mascot" id="mascot" aria-hidden="true">
+        <svg viewBox="0 0 64 64">
+          <defs>
+            <radialGradient id="sBody" cx="36%" cy="28%" r="80%">
+              <stop offset="0%" stop-color="#fbf8ff"/><stop offset="30%" stop-color="#d4c8ff"/>
+              <stop offset="64%" stop-color="#9d8cfb"/><stop offset="100%" stop-color="#6a57e6"/>
+            </radialGradient>
+            <radialGradient id="sGlow"><stop offset="0%" stop-color="#fff3b0"/><stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+          </defs>
+          <g class="m-all">
+            <path class="m-antenna" d="M32 20 C32 15 33.5 11.5 35.5 8.6" fill="none" stroke="#8a77f2" stroke-width="1.8" stroke-linecap="round"/>
+            <circle class="m-glow" cx="36" cy="7.6" r="6" fill="url(#sGlow)"/>
+            <path class="m-star" d="M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z" fill="#ffe27a"/>
+            <path class="m-hand" d="M50.5 37.5c3.2-2.2 5.6-5.6 6.4-9.2" fill="none" stroke="#7d6af0" stroke-width="3.6" stroke-linecap="round"/>
+            <path class="m-body" d="M32 19 C46 19 52 30 52 40 C52 51 43.5 57 32 57 C20.5 57 12 51 12 40 C12 30 18 19 32 19 Z" fill="url(#sBody)"/>
+            <ellipse cx="24.5" cy="27" rx="5" ry="2.8" fill="#fff" opacity=".55" transform="rotate(-24 24.5 27)"/>
+            <g class="m-eyes" fill="#1b1540"><ellipse cx="25.6" cy="40" rx="2.6" ry="3.4"/><ellipse cx="38.4" cy="40" rx="2.6" ry="3.4"/></g>
+            <g class="m-happy" fill="none" stroke="#1b1540" stroke-width="1.9" stroke-linecap="round"><path d="M22.8 41 Q25.6 37.4 28.4 41"/><path d="M35.6 41 Q38.4 37.4 41.2 41"/></g>
+            <g class="m-worry" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"><path d="M22.6 36.4 L27.8 34.6"/><path d="M41.4 36.4 L36.2 34.6"/></g>
+            <ellipse cx="20.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+            <ellipse cx="43.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+            <path class="m-mouth" d="M29.2 46.4 Q32 48.6 34.8 46.4" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+            <path class="m-grin" d="M28.4 45.8 Q32 50.6 35.6 45.8 Z" fill="#1b1540"/>
+            <path class="m-frown" d="M29.2 48 Q32 45.8 34.8 48" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+          </g>
+          <text class="m-q" x="50" y="20" font-size="13" font-weight="700" fill="#e9a628">?</text>
+        </svg>
+      </div>
+      <div class="su-bubble" id="bubble" role="status" aria-live="polite"></div>
+    </div>
+    <p class="su-pos" id="pos"></p>
+    <h1 id="su-title" tabindex="-1"></h1>
+    <p class="su-sub" id="sub"></p>
+    <div class="su-body" id="body"></div>
+    <div class="su-nav" id="nav"></div>
+  </section>
+</main>
+<div class="su-confetti" id="confetti" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="locked" id="locked" hidden>
+  <div class="locked-card">
+    <h1>Open Nova from the menu bar</h1>
+    <p>Setup needs Nova's key, which only the menu bar item has. Click the Nova icon in the menu bar and choose Set Up Nova.</p>
+  </div>
+</div>
+</body>
+</html>

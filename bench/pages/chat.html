@@ -1,0 +1,19 @@
+<!doctype html><html><head><title>Messages</title><style>
+body{font-family:system-ui;margin:0;display:flex;height:100vh}#side{width:220px;border-right:1px solid #ddd}
+.c{padding:12px;cursor:pointer;border-bottom:1px solid #eee}.c.on{background:#e8f0fe}.u{color:#fff;background:#d33;border-radius:9px;padding:0 6px;font-size:12px;margin-left:6px}
+#main{flex:1;display:flex;flex-direction:column}#log{flex:1;overflow:auto;padding:12px}.m{margin:6px 0}.me{text-align:right;color:#06c}
+#bar{display:flex;border-top:1px solid #ddd}#box{flex:1;padding:10px;font-size:15px}
+</style></head><body><div id="side"></div><main id="main"><h3 id="who" style="margin:12px"></h3><div id="log"></div>
+<div id="bar"><input id="box" placeholder="Type a message" aria-label="Message"><button id="send">Send</button></div></main>
+<script>
+const data={Sara:[["Sara","Are we still on for lunch on Thursday?"]],
+Omar:[["Omar","Hey, quick update"],["Omar","The design review meeting moved to 4:30 pm tomorrow, room B. Bring the latest mockups."]],
+Lina:[["Lina","Thanks for the help yesterday!"]]};
+const unread={Omar:2}; let cur="Sara"; window.sent=[];
+function render(){document.getElementById('side').innerHTML=Object.keys(data).map(n=>`<div class="c ${n==cur?'on':''}" role="button" tabindex="0" onclick="openC('${n}')">${n}${unread[n]?`<span class=u>${unread[n]}</span>`:''}</div>`).join('');
+document.getElementById('who').textContent=cur;document.getElementById('log').innerHTML=data[cur].map(([f,t])=>`<div class="m ${f=='me'?'me':''}">${f=='me'?'You':f}: ${t}</div>`).join('');}
+function openC(n){cur=n;delete unread[n];render();}
+function send(){const b=document.getElementById('box');const t=b.value.trim();if(!t)return;data[cur].push(['me',t]);window.sent.push({to:cur,text:t});b.value='';render();}
+document.getElementById('send').onclick=send;document.getElementById('box').addEventListener('keydown',e=>{if(e.key==='Enter')send();});
+render();
+</script></body></html>

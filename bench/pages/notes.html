@@ -1,0 +1,6 @@
+<!doctype html><html><head><title>Notes</title><style>body{font-family:system-ui;padding:20px}input,textarea{display:block;width:400px;margin:6px 0;font-size:15px}</style></head><body>
+<h2>Notes</h2><input id="t" placeholder="Title" aria-label="Title"><textarea id="b" rows="5" placeholder="Note" aria-label="Note body"></textarea>
+<button id="save">Save note</button><h3>Saved</h3><ul id="l"></ul>
+<script>const L=()=>JSON.parse(localStorage.notes||'[]');const R=()=>{document.getElementById('l').innerHTML=L().map(n=>'<li><b>'+n.title+'</b>: '+n.body+'</li>').join('');};
+document.getElementById('save').onclick=()=>{const t=document.getElementById('t').value,b=document.getElementById('b').value;if(!t)return;const n=L();n.push({title:t,body:b});localStorage.notes=JSON.stringify(n);document.getElementById('t').value='';document.getElementById('b').value='';R();};
+R();</script></body></html>

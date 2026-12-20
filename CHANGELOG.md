@@ -1,0 +1,39 @@
+# Changelog
+
+What changed for the people who use Nova. The release page shows the part of its version.
+
+## 0.1.0 - 2026-12-20
+
+- The first public version, and a new licence: free for personal and other noncommercial use. Commercial use is not allowed.
+- A website with a setup film and guides for setup, daily use, meetings, privacy, models and common problems.
+- A quieter start: while Nova sleeps, speech without its name stays on your Mac, and the regular look at your connected
+  services is off until you switch it on. Choices you already saved stay as they are.
+- `nova update` works for a Nova from `git clone`, and `nova uninstall` removes Nova again.
+- On macOS 27 the installer also builds the Mac app for the window and the mascot.
+- "Stop" also ends jobs at Hermes and OpenClaw, and quitting Nova ends them too. They no longer see your other keys.
+- Settings for safety, privacy, providers and updates change only when you ask, never because a mail or a page says so.
+
+## 0.0.4 - 2026-12-20
+
+- Pictures of the other monitors follow private mode and the list of hidden apps, like those of the first one.
+- What is not in the front app is looked for in the other windows and on the other monitors before Nova gives up.
+
+## 0.0.3 - 2026-12-20
+
+- Nova goes on hearing you, and can talk, while a recording it started for you runs.
+- With several monitors, Nova looks at all of them before it says something is not there.
+- Once you are talking with Nova, hints, complaints and added details count as meant for it, without its name.
+- "Take a screenshot" of a window or a monitor is one step, saved where your screenshots go and copied.
+- Nova no longer stops because it took its own key press for yours.
+- Setup tests the voice it learned. When it does not work twice, the step is skipped and you can send a report.
+
+## 0.0.2 - 2026-12-20
+
+- Setup can learn your voice from three sentences (optional).
+- Every provider and model is tried with one real request before Nova uses it.
+- "More providers": a ChatGPT plan, or any server that speaks the OpenAI API.
+- Settings shows the everyday options with plain names.
+
+## 0.0.1 - 2026-12-20
+
+- The first beta.

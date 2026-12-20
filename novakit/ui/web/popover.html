@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=360, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Nova</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="popover.css">
+<script src="popover.js" defer></script>
+</head>
+<body class="pop">
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v1.8M10 15.2V17M3 10h1.8M15.2 10H17M5 5l1.3 1.3M13.7 13.7 15 15M5 15l1.3-1.3M13.7 6.3 15 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 20 20"><rect x="7.4" y="2.8" width="5.2" height="9" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M4.8 9.6a5.2 5.2 0 0 0 10.4 0M10 14.8v2.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 20 20"><path d="M10 3.2 17.6 16.4H2.4L10 3.2Z" fill="currentColor"/><path d="M10 8.2v3.6M10 13.9v.2" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-down" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 6.2v7M7 10.4l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 20 20"><path d="m5.5 10.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-x" viewBox="0 0 20 20"><path d="m6 6 8 8M14 6l-8 8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+</svg>
+
+<main class="pop-wrap" id="pop">
+  <header class="pop-head">
+    <svg class="pop-mark" viewBox="0 0 18 18" aria-hidden="true"><path d="M8 1.5c.6 3.6 1.6 4.6 6.9 6.9-5.3 2.3-6.3 3.3-6.9 6.9C7.4 11.7 6.4 10.7 1.1 8.4 6.4 6.1 7.4 5.1 8 1.5Z" fill="currentColor"/><path d="M14.3 11.7c.3 1.5.6 1.8 2.9 2.9-2.3 1.1-2.6 1.4-2.9 2.9-.3-1.5-.6-1.8-2.9-2.9 2.3-1.1 2.6-1.4 2.9-2.9Z" fill="currentColor" opacity=".7"/></svg>
+    <span class="pop-name">Nova</span>
+    <span class="grow"></span>
+    <span class="pop-status" id="status" role="status"><i class="dot"></i><span id="status-text">Connecting</span></span>
+    <a class="icon-btn" href="nova://open?section=settings" id="gear" aria-label="Settings" title="Settings"><svg><use href="#i-gear"/></svg></a>
+  </header>
+
+  <section class="pop-card warn" id="problem" hidden>
+    <svg class="ico"><use href="#i-warn"/></svg>
+    <p id="problem-text"></p>
+    <button class="link" type="button" id="retry">Retry</button>
+  </section>
+
+  <section class="pop-card offer" id="offer" hidden>
+    <div class="offer-top"><svg class="ico"><use href="#i-warn"/></svg><p id="offer-text"></p></div>
+    <div class="offer-actions">
+      <a class="btn primary" href="nova://open?section=setup" id="offer-go">Set up a model</a>
+      <a class="link" href="nova://open?section=settings">Other models</a>
+    </div>
+  </section>
+
+  <form class="ask" id="ask" autocomplete="off">
+    <button class="mic" type="button" id="mic" aria-label="Talk" title="Talk: or say Hey Nova"><svg><use href="#i-mic"/></svg></button>
+    <input id="ask-input" type="text" placeholder="Ask Nova to do something" aria-label="Ask Nova to do something" maxlength="2000" spellcheck="false">
+  </form>
+  <div class="hint" id="hint">
+    <span id="talk-hint">Say <b>Hey Nova</b> from any app</span>
+    <span class="grow"></span>
+    <span class="faint" id="instant-hint">Say it in your own words</span>
+  </div>
+
+  <div class="pop-note" id="update" hidden>
+    <svg><use href="#i-down"/></svg>
+    <span id="update-text"></span>
+    <button class="link" type="button" id="update-install">Install</button>
+    <button class="link" type="button" id="update-later">Later</button>
+  </div>
+
+  <section class="pop-sec" id="now" hidden>
+    <div class="sec-head"><span>Now</span></div>
+    <div class="now-card">
+      <div class="now-top">
+        <b id="now-title"></b>
+        <span class="mono" id="now-elapsed">0:00</span>
+        <button class="stop" type="button" id="stop" aria-label="Stop task"><i></i>Stop</button>
+      </div>
+      <ol class="steps" id="steps"></ol>
+    </div>
+  </section>
+
+  <section class="pop-sec" id="recent-sec">
+    <div class="sec-head"><span>Recent</span><a class="link" href="nova://open?section=history">See all</a></div>
+    <ul class="recent" id="recent"></ul>
+  </section>
+
+  <footer class="pop-foot">
+    <a class="link" href="nova://open?section=history">History</a>
+    <a class="link" href="nova://open?section=settings">Settings</a>
+    <span class="grow"></span>
+    <a class="link" href="nova://quit" id="quit">Quit</a>
+  </footer>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

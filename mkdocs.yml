@@ -1,0 +1,61 @@
+# The website: https://abdulmunimjemal.github.io/nova/ , made from docs/ by .github/workflows/docs.yml.
+#   uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.0 mkdocs serve
+site_name: Nova
+site_url: https://abdulmunimjemal.github.io/nova/
+site_description: A voice assistant for the Mac that hears, speaks and works on your own computer. Free for personal use.
+repo_url: https://github.com/abdulmunimjemal/nova
+repo_name: Nova on GitHub
+edit_uri: ""
+copyright: Free for noncommercial use. <a href="/nova/license/">What that means</a>
+theme:
+  name: material
+  font: false                 # no outside fonts: the pages load nothing from anybody else
+  logo: pictures/mascot.svg
+  favicon: pictures/nova.png
+  features:
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+    - content.code.copy
+    - search.suggest
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-night, name: Use dark colours}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-sunny, name: Use light colours}
+extra:
+  generator: false
+extra_css: [stylesheets/nova.css]
+plugins: [search]
+validation:
+  links: {not_found: warn, anchors: warn, unrecognized_links: warn}
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.superfences
+  - pymdownx.details
+nav:
+  - Home: index.md
+  - Start:
+      - Getting started: getting-started.md
+      - Choosing a model: models.md
+      - When something is wrong: troubleshooting.md
+  - Use:
+      - What you can say: using-nova.md
+      - Meetings: meetings.md
+      - Skills: skills.md
+      - Settings: configuration.md
+  - Know:
+      - Privacy: privacy.md
+      - How a conversation works: conversation.md
+      - Licence: license.md

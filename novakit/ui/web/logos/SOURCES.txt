@@ -1,0 +1,9 @@
+Provider marks, used only to identify each provider in setup. Stored here, never hotlinked.
+
+Paths from Simple Icons (simpleicons.org), CC0 1.0 for the icon data. Trademarks stay with their owners.
+- anthropic.svg     simple-icons 16.41.0, slug anthropic, color #191919
+- gemini.svg        simple-icons 16.41.0, slug googlegemini; filled with a gradient close to Google's Gemini mark
+- openrouter.svg    simple-icons 16.41.0, slug openrouter
+OpenAI's mark is not included: Simple Icons removed it in 16.0.0 (issue simple-icons#13944) for lack of brand
+permission. Setup shows a plain letter tile with the name instead (TEXT_MARKS in setup.js).
+Fetched 16 Dec 2026.

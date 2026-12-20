@@ -1,0 +1,24 @@
+name: Something does not work
+description: Nova did the wrong thing, or nothing
+body:
+  - type: textarea
+    attributes:
+      label: What did you ask, and what happened?
+      description: Your words, what Nova did, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What `nova doctor` says
+      description: It never shows your keys.
+      render: text
+  - type: textarea
+    attributes:
+      label: The log around that time
+      description: From ~/Library/Logs/voice-assistant/nova.log. It holds what you said, so remove anything personal first.
+      render: text
+  - type: input
+    attributes:
+      label: Nova version and macOS version
+    validations:
+      required: true

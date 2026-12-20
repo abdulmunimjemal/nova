@@ -1,0 +1,39 @@
+#!/bin/bash
+# nova start | stop | restart | status | log | key VENDOR | keys | models [VENDOR] | migrate-keys
+#      doctor | selftest [DIR] | history | update ... | box | shots [DIR] | decider [report] [FILE] | uninstall
+APP="$HOME/Applications/Nova.app"
+LOG="$HOME/Library/Logs/voice-assistant/nova.log"
+running() { pgrep -f "$APP/Contents/MacOS/Nova" >/dev/null; }
+case "${1:-status}" in
+  start)   # started from inside Claude Code, its variables (which account, which session) would reach Nova and its jobs
+           for v in $(env | grep -oE '^CLAUDE[A-Z_]*'); do unset "$v"; done
+           running && echo "Nova is already running." || { open -g -a "$APP"; echo "Nova started."; } ;;
+  stop)    if pkill -TERM -f "$APP/Contents/MacOS/Nova"; then
+             for _ in $(seq 1 40); do running || break; sleep 0.5; done
+             echo "Nova stopped."
+           else echo "Nova was not running."; fi ;;
+  restart) "$0" stop; "$0" start ;;
+  status)  running && echo "Nova is running." || echo "Nova is not running." ;;
+  log)     tail -n 40 -f "$LOG" ;;
+  key|keys|models|migrate-keys)
+           HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+           cd "$HERE" && exec "$HERE/.venv/bin/python" -m novakit.brain.providers.cli "$@" ;;
+  doctor|selftest|history|update|box|shots|decider)
+           HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+           cmd="$1"; shift
+           cd "$HERE" || exit 1
+           case "$cmd" in
+             doctor)   exec "$HERE/.venv/bin/python" -m novakit.setup.doctor "$@" ;;
+             selftest) exec "$HERE/.venv/bin/python" -m novakit.setup.doctor --self-test "${1:-/tmp/nova-selftest}" ;;
+             history)  exec "$HERE/.venv/bin/python" -m novakit.brain.memory.history "$@" ;;
+             update)   exec "$HERE/.venv/bin/python" -m novakit.setup.update "$@" ;;
+             shots)    exec "$HERE/.venv/bin/python" -m novakit.ui.shots "${1:-/tmp/nova-shots}" ;;
+             decider)  exec "$HERE/.venv/bin/python" -m novakit.brain.decide.shadow "$@" ;;
+             box)      exec "$HERE/.venv/bin/python" -c 'from novakit.ui import control; r = control.send({"cmd": "open_box"}, control.menubar_socket_path()); print("Opened." if r.get("ok") else "Nova is not running.")' ;;
+           esac ;;
+  uninstall)
+           shift; exec /bin/bash "$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/scripts/uninstall.sh" "$@" ;;
+  *)       echo "usage: nova start | stop | restart | status | log | key VENDOR | keys | models [VENDOR]"
+           echo "            | doctor [--ping] | selftest [DIR] | history [list|replay ID] | update status|check|install|rollback"
+           echo "            | box | shots [DIR] | decider [report] [FILE] | uninstall [--data]"; exit 1 ;;
+esac

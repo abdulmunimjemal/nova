@@ -1,0 +1,6 @@
+# Only real mistakes: syntax errors, undefined and unused names. Layout is the author's choice.
+target-version = "py312"
+line-length = 160
+
+[lint]
+select = ["E9", "F"]

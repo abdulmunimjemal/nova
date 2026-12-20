@@ -1,0 +1,64 @@
+# Every pull request: quick checks on Linux, then the whole test suite and the native app on a Mac.
+# release.yml runs the same jobs before it publishes anything.
+name: CI
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Lint
+        run: uvx ruff@0.14.14 check --output-format github
+      - name: No personal data, no secrets
+        env:
+          NOVA_PRIVATE_WORDS: ${{ secrets.NOVA_PRIVATE_WORDS }}      # empty in a pull request from a fork
+        run: uv run --no-project --python 3.12 scripts/public_check.py
+      - name: The version has its release notes
+        run: uv run --no-project --python 3.12 scripts/release_notes.py
+      - name: Shell scripts parse
+        run: for f in install.sh nova scripts/*.sh macapp/build.sh; do bash -n "$f" || exit 1; done
+  mac:
+    name: Tests on macOS
+    needs: checks          # a Mac minute costs ten Linux minutes: only when the quick checks pass
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: ${{ github.event_name == 'pull_request' }}
+          cache-dependency-glob: requirements.txt
+      - name: Python packages
+        run: scripts/make_venv.sh
+      - name: The packages load
+        run: .venv/bin/python -X faulthandler -c "import sounddevice, soundfile, sherpa_onnx, mlx.core, mlx_lm, parakeet_mlx, sentencepiece, Quartz, AppKit, WebKit"
+      - name: Tests
+        run: .venv/bin/python -m pytest tests -q -p no:randomly -rfs -m "not realtime" -o faulthandler_timeout=120
+      - name: Audio helpers
+        if: ${{ !cancelled() }}      # one run shows everything that is wrong
+        run: |
+          swiftc -O -o "$RUNNER_TEMP/nova_audio" audio/nova_audio.swift
+          swiftc -O -o "$RUNNER_TEMP/meeting_audio" audio/meeting_audio.swift
+      - name: Native app
+        if: ${{ !cancelled() }}
+        run: macapp/build.sh --test
+      - name: Nova.app keeps its permissions from one build to the next
+        run: |
+          scripts/signing.sh ensure
+          scripts/build_app.sh "$RUNNER_TEMP/Nova.app"
+          codesign -d -r- "$RUNNER_TEMP/Nova.app" 2>&1 | grep "certificate leaf"

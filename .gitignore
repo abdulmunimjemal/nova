@@ -1,0 +1,27 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.scratch/
+*.pyc
+.DS_Store
+audio/nova_audio
+audio/meeting_audio
+bench/results/
+*.env
+keys/
+.claude/
+# Internal notes kept on the maintainer's disk, never in the repository
+private-notes/
+# Spoken requests for the benches, made on demand with macOS `say` (bench/speed_bench.py)
+bench/fixtures/voice/*.wav
+bench/fixtures/voice/*.aiff
+# what the models answered while the streaming cases were made; tune.json and test.json are the result
+bench/streams/raw/
+# the native app: build output
+macapp/.build/
+macapp/build/
+# scripts/build_dmg.sh
+dist/
+# the website: build output
+/site/

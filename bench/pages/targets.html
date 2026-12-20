@@ -1,0 +1,8 @@
+<!doctype html><html><head><title>Target Rush</title><style>body{font-family:system-ui;margin:0;height:100vh;position:relative}
+#t{position:absolute;width:70px;height:70px;border-radius:50%;background:#e33;color:#fff;border:0;font-weight:bold}#s{padding:12px;font-size:20px}</style></head>
+<body><div id="s">Score: 0. Click the red target before it moves. Each target moves after 3 seconds.</div><button id="t" aria-label="Target">HIT</button>
+<script>let score=0,misses=0;const t=document.getElementById('t'),s=document.getElementById('s');let timer;window.game={score:0,misses:0,start:Date.now()};
+function move(miss){if(miss){misses++;window.game.misses=misses;}t.style.left=(60+Math.random()*(innerWidth-200))+'px';t.style.top=(80+Math.random()*(innerHeight-200))+'px';
+t.removeAttribute('data-nova-id');clearTimeout(timer);timer=setTimeout(()=>move(true),3000);}
+t.onclick=()=>{score++;window.game.score=score;s.textContent='Score: '+score+(score>=5?'. You win!':'. Keep going: the target moved.');if(score<5)move(false);else{clearTimeout(timer);window.game.done=Date.now()-window.game.start;}};
+move(false);</script></body></html>
