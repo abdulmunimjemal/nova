@@ -120,14 +120,19 @@ nova update install      get the newest version, then: nova restart
 nova uninstall           take Nova off this Mac
 ```
 
-## Optional: accounts
+## Mail, calendar and other services
 
-- **Gmail and Google Calendar.** Install the Google Workspace command line tool (`gws`, from
-  github.com/googleworkspace/cli) and sign in with `gws auth login`. Nova reads mail and the calendar through it and
+Nothing to set up when Claude Code is on your Mac: Nova looks once at what its accounts are connected to (Gmail, Calendar,
+Slack, Notion, Jira, GitHub and so on) and uses that. Ask "what can you reach?" to hear the list. These other ways are
+optional:
+
+- **Gmail and Google Calendar, faster.** Install the Google Workspace command line tool (`gws`, from
+  github.com/googleworkspace/cli) and sign in with `gws auth login`. Nova then reads mail and the calendar directly and
   writes drafts. Each gws config folder is one account: `~/.config/gws` is "default", and a second account signed
   in with `GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-school gws auth login` is "school". Rename accounts or set
-  a quota project in `~/.config/voice-assistant/connectors.json`.
-- **Slack and Notion.** Put a token in `~/.config/voice-assistant/keys/slack` or `.../notion` and turn on
+  a quota project in `~/.config/voice-assistant/connectors.json`. The regular checks of mail and calendar, and the brief before
+  a meeting, use this way for now.
+- **Slack and Notion with your own token.** Put it in `~/.config/voice-assistant/keys/slack` or `.../notion` and turn on
   `accounts.slack.enabled` or `accounts.notion.enabled`.
 - **Coding agents.** If Claude Code (`claude`) or Codex (`codex`) is installed and signed in, Nova finds it. Ask
   "ask my coding agent ..." or just ask about your code.
