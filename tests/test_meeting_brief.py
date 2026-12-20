@@ -2,6 +2,7 @@
 import json
 import threading
 
+from novakit.integrations.mailcal import Reading  # noqa: E402
 from novakit.app import meeting_parts
 from novakit.assistant.meeting import brief as brief_mod
 from novakit.assistant.meeting import session
@@ -191,7 +192,7 @@ def test_by_voice(tmp_path):
     x = ready(tmp_path, Client([written("The date.", open=[("Maya owes the list.", [1])])]))
     assert session.run_tool(x.ms, {"action": "brief"}) == "There is no meeting in the next days."
     tomorrow = [event(x, minutes=1500, about="Date"), event(x, minutes=3000, title="Budget")]
-    x.parts.upcoming = lambda: tomorrow
+    x.parts.upcoming = lambda: Reading(tomorrow, {}, ["work"])
     said = session.run_tool(x.ms, {"action": "coming"})
     assert "Website launch" in said and "event Budget@" in said
     key = said.split("event Website launch@")[1].split(" ")[0]
@@ -204,6 +205,14 @@ def test_by_voice(tmp_path):
     x.parts.upcoming = broken
     assert session.run_tool(x.ms, {"action": "coming"}).startswith("The calendar could not be read: ")
     x.ms._brief_wanted("")                                                           # from the window: no thread dies of it
+    x.parts.upcoming = lambda: Reading([], {"work": "not signed in"}, ["work"])      # unread is not free
+    for action in ("coming", "brief"):
+        said = session.run_tool(x.ms, {"action": action})
+        assert "work: not signed in" in said and "There is no meeting" not in said
+    x.parts.upcoming = lambda: Reading(tomorrow, {"work": "not signed in"}, ["home", "work"])
+    said = session.run_tool(x.ms, {"action": "coming"})
+    assert "event Budget@" in said and "only from home" in said
+    assert "coming" not in json.dumps(session.tool(False)) and session.tool(True) is session.TOOL
 
 
 # ---- in the call

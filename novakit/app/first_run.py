@@ -12,7 +12,7 @@ from novakit.brain.providers import runtime_errors
 from novakit.core import user as user_profile
 from novakit.core.log import log
 from novakit.integrations import agents_bridge, connectors
-from novakit.integrations import services as services_mod
+from novakit.integrations import service_accounts
 from novakit.setup import doctor
 from novakit.setup import flow as setup_flow
 from novakit.voice.listen import voiceid
@@ -88,23 +88,23 @@ class FirstRunMixin:
         """What is off until they choose it, because of what it sends or costs."""
         s = self.brain.settings.get()
         off = []
-        if not s["checks"].get("services") and services_mod.known():
-            off.append("looking for news in those services by yourself every hour (checks.services; it runs their coding agent, on their plan)")
+        if not s["checks"].get("services") and service_accounts.known():
+            off.append("looking for news in those services by yourself every hour (checks.services; what only Claude Code reaches uses their plan there)")
         if (s.get("speech") or {}).get("decide") != "model":
             off.append("answering without your name while asleep (speech.decide model; then what is said near the Mac goes to the model "
                        "provider as text)")
         return f"Off until they want it, worth one mention when it fits: {'; '.join(off)}." if off else ""
 
     def _found_services(self) -> str:
-        signed = [a["name"] for agent in ("claude", "codex") for a in services_mod.accounts(agent)
-                  if a["dir"] or (services_mod.Path.home() / services_mod.NORMAL[agent]).is_dir()]
-        if not signed:
-            return "No coding agent (Claude Code, Codex) is set up on this Mac."
-        rows = services_mod.known()
+        rows = service_accounts.known()
+        asks = [f"{s['label']} ({service_accounts.via(s['account'])})" for s in service_accounts.rows() if s.get("state") == "sign-in"]
         looking = any(t.name == "nova-services-scan" for t in threading.enumerate())
-        return (f"Their coding agents, by account: {', '.join(signed)}. " + (
-            "You reach these services through them now, with no new sign-in: " + services_mod.summary(rows) if rows else
-            "What is connected there is still being looked up." if looking else "Nothing is connected there."))
+        if not rows:
+            return ("What they connected in other programs is still being looked up." if looking else
+                    "Nothing they connected in another program (Claude Code, Codex or any other) was found.")
+        return ("You found what they connected in other programs, and it works for you as it is, with no new sign-in: "
+                + service_accounts.summary(rows) + (f" These want a sign-in in their own program first: {', '.join(asks)}." if asks else "")
+                + (" Others are still being looked up." if looking else ""))
 
     def start_first_talk(self) -> None:
         """Nova speaks first. Runs on the main loop."""

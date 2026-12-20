@@ -76,7 +76,12 @@ novakit/
                         the review, the stop), delegate_memory.py (which model and account worked) and
                         delegate_services.py (actions in the user's services); delegate_tool.py (the model's two
                         tools), delegate_deliver.py (the result for the user), delegate_prompts.py,
-                        delegate_folders.py; services.py and agent_mcp.py (what the user connected to them).
+                        delegate_folders.py.
+                        What the user connected to any program of theirs: mcp_find.py (MCP servers in settings
+                        files, by their shape), service_accounts.py (the places, what is kept, which way leads
+                        there), service_scan.py (the scan), service_links.py and mcp_client.py (live
+                        connections), service_loop.py (a job with Nova's own model), services.py (Services:
+                        the routes, what is new); mailcal.py with mail_services.py (mail and calendar)
                         The user's other personal agents (Hermes, OpenClaw), whose notes Nova can import:
                         agents_bridge.py (Bridge: finding, asking, handing over a job), agents_sync.py (import,
                         export, the ledger), agents_files.py (their files and formats)
@@ -173,8 +178,13 @@ gate every action asks and nothing is opened. No module keeps its own try/except
   run_settings_tool serves the model's settings tool.
 - `novakit.brain.memory.reflect`: after a session ends, one model call titles and summarizes it, edits
   memory and may write or improve a skill (reflect, reflect_pending).
-- novakit/integrations/connectors/: Google (the local `gws` command), Slack and Notion. Plain dicts; never raise on "not
-  configured", return [] and explain in status(). Drafts only; a send needs the user's yes.
+- novakit/integrations/connectors/: Google (the local `gws` command), Slack and Notion, as plain dicts. Optional: nothing needs
+  them. Drafts only; a send needs the user's yes.
+- novakit/integrations/mailcal.py: MailCalendar, the one reader of mail and calendar for the tools, the brief, the regular
+  checks and the meeting briefs. Its sources are the gws accounts and every service the scan says holds mail or a calendar
+  (mail_services.py: one small job with the shape of the answer, no adapter for any product, kept for a while). A Reading says
+  what was found and what could not be read: never take the second for an empty one. Tools with nothing behind them are not
+  offered, so the model works in the app on the screen.
 - novakit/assistant/proactive.py: the morning brief and periodic checks in their own thread, with quiet hours and the
   user's rules; most checks end in "nothing".
 - novakit/assistant/meeting/: session.py holds a meeting's state (offered, live, paused, ending, writing, done) and is the
@@ -195,9 +205,15 @@ gate every action asks and nothing is opened. No module keeps its own try/except
   finder() has the model search the web for those times; Schedules looks again when none is left a day ahead or the place
   changed. A `do` item runs as a turn of the user's own on the main loop, with the words they set it up with, so the
   safety gate judges it like any request; it waits for the end of a call. New topics never need code here.
-- novakit/integrations/services.py: the services the user connected to their own agents, in every account. One scan per
-  account finds them and sorts their tools into look-ups and the rest; background looks get the look-ups only. How an agent
-  ran last time (which model and account worked, what failed) is one line in memory's section tools.
+- novakit/integrations/services.py: the services the user connected to a program of theirs, in every account. A scan per place
+  finds them; what only looks things up is told by the server (readOnlyHint) or sorted by the model once. Two routes:
+  Nova calls the tools itself (Codex through `codex app-server` without running its model, any other program's servers with
+  mcp_client.py), in a loop of its own quick model that can run the tools of the picked services only, and only those that
+  read unless something is to be changed; or a run of `claude -p`. The first goes first; a way that fails before anything was
+  changed is followed by the next. The model has one tool, agent_action, and does not pick the route. services.json keeps
+  names only: a server's env and headers are read from its program's file when it is started and go nowhere else.
+  mcp_client.py is Nova's own (three requests over stdio or HTTP): the official package brings 28 packages and about a second
+  of start. How an agent ran last time (which model and account worked, what failed) is one line in memory's section tools.
 - novakit/ui/: see novakit/ui/README.md.
 
 ## Rules for everyone

@@ -29,6 +29,7 @@ from novakit.brain.providers import keys, modelcheck
 from novakit.brain.providers.chatgpt import safe_owner
 from novakit.brain.memory import history as hist_mod
 from novakit.hands import clickstats
+from novakit.integrations import service_accounts
 from novakit.setup import flow as flow_mod
 from novakit.ui import control
 from novakit.voice.listen import engines as speech_engines
@@ -200,7 +201,7 @@ def trusted_executable(path) -> str | None:
     return str(p) if all(safe_owner(x) for x in {p.parent, real, real.parent}) else None
 
 
-def _candidate_dirs(home: Path) -> list[str]:
+def candidate_dirs(home: Path) -> list[str]:
     dirs = [str(home / ".local/bin"), "/opt/homebrew/bin", "/usr/local/bin", str(home / ".npm-global/bin"),
             str(home / ".bun/bin"), str(home / ".volta/bin"), str(home / ".cargo/bin"), str(home / ".claude/local")]
     return dirs + sorted(glob(str(home / ".nvm/versions/node/*/bin")), reverse=True)
@@ -216,7 +217,7 @@ def find_cli(binary: str, env=None, home: Path | None = None) -> str | None:
     path_dirs = [e for e in env.get("PATH", "").split(os.pathsep)
                  if e and os.path.isabs(e) and os.path.realpath(e) != cwd]
     seen = set()
-    for folder in [*_candidate_dirs(home), *path_dirs]:
+    for folder in [*candidate_dirs(home), *path_dirs]:
         if folder in seen or not safe_owner(Path(folder)):
             continue
         seen.add(folder)
@@ -227,9 +228,8 @@ def find_cli(binary: str, env=None, home: Path | None = None) -> str | None:
 
 
 def child_env(exe: str, env: dict, home: Path) -> dict:
-    """A trimmed environment: no keys, tokens or secrets reach the status command."""
-    keep = {k: env[k] for k in ("USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM", "CLAUDE_CONFIG_DIR",
-                                "CODEX_HOME") if k in env}
+    """A trimmed environment: no keys, tokens or secrets reach the status command, nor the folder of another account."""
+    keep = {k: env[k] for k in ("USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "TERM") if k in env}
     keep["HOME"] = str(home)
     keep["PATH"] = os.pathsep.join([os.path.dirname(exe), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
     return keep
@@ -416,7 +416,7 @@ def run_checks(ping: bool = False, agents: bool = True) -> dict:
             pass
     rep = {"version": version(), "permissions": perms, "nova": nova, "model": model_status(),
            "login": login_item(), "pieces": pieces(),
-           "clicks": clickstats.summary(), "agents": agent_summary(agent_accounts()) if agents else []}
+           "clicks": clickstats.summary(), "agents": agent_summary(agent_accounts()) if agents else [], "services": service_accounts.found()}
     if ping:
         ok, msg = ping_model()
         rep["ping"] = {"ok": ok, "message": msg}
@@ -468,6 +468,10 @@ def format_report(rep: dict) -> str:
         lines += ["", "Agent tools signed in on this Mac (their own status command only):"]
         for a in rep["agents"]:
             lines.append(f"  {a['account']} ({a['binary']}): {a['words']}" + (f"; {a['route']}" if a["route"] else ""))
+    if rep.get("services"):
+        words = {"sign-in": " (needs a sign-in there)", "down": " (does not answer)"}
+        lines += ["", "Connected in other programs:"]
+        lines += [f"  {g['via']}: " + ", ".join(s["name"] + words.get(s["state"], "") for s in g["services"]) for g in rep["services"]]
     lines += ["", "Nova's parts:"]
     for p in rep["pieces"]:
         lines.append(f"  {p['name']:<18} {'ok' if p['ok'] else 'PROBLEM'}  {p['detail']}")

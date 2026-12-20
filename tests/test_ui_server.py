@@ -14,13 +14,14 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from novakit.ui import control  # noqa: E402
+from novakit.ui import connections, control  # noqa: E402
 from novakit.ui import server as uiserver  # noqa: E402
 
 
@@ -322,3 +323,21 @@ def test_control_round_trip(data_dir):
     assert not control.nova_socket_path().exists()
     assert control.send({"cmd": "status"})["unreachable"] is True
     assert [c["cmd"] for c in seen][:3] == ["status", "brief_now", "boom"]
+
+
+def test_the_list_of_connected_services_and_leaving_one_alone(srv):
+    def states():
+        return {s["name"]: s["state"] for g in call(srv, "GET", "/api/connections")[1]["groups"] for s in g["services"]}
+    assert states()["Linear"] == "sign-in" and states()["Gmail"] == "ok"
+    assert call(srv, "PATCH", "/api/connections", {"name": "Gmail", "use": False})[1]["changed"] and states()["Gmail"] == "off"
+    assert srv.backend._prefs_store().get()["checks"]["services_skip"] == ["Gmail"]
+    call(srv, "PATCH", "/api/connections", {"name": "Gmail", "use": True})
+    assert states()["Gmail"] == "ok" and not srv.backend._prefs_store().get()["checks"]["services_skip"]
+    assert call(srv, "PATCH", "/api/connections", {"name": "Gmail"})[0] == 400
+
+
+def test_the_list_is_there_without_a_running_nova(tmp_path, monkeypatch):
+    asked = []
+    b = NS(fake=False, _prefs_store=lambda: NS(get=lambda: {"checks": {}}))
+    got = connections.view(b, lambda cmd: asked.append(cmd) or {"ok": False, "unreachable": True}, "look")
+    assert got == {"groups": [], "looking": False, "on": False} and asked[0]["do"] == "look"

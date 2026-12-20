@@ -118,7 +118,7 @@ class CDP:
 def start_chrome():
     prof = tempfile.mkdtemp(prefix="nova-bench-")
     p = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={prof}",
-                          "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "about:blank"],
+                          "--window-size=1440,900", "--no-first-run", "--no-default-browser-check", "--use-mock-keychain", "about:blank"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for _ in range(50):
         try:

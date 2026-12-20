@@ -104,17 +104,30 @@ uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.0 mkdocs build --strict -d 
 python3 website/check.py site
 ```
 
+## Branches
+
+`main` always works: people install Nova from it. Nobody pushes to it, maintainers included. Every change comes in through a pull
+request, and there is no second long-lived branch.
+
+1. Fork the repository (maintainers make the branch here), and start a new branch from the newest `main`.
+2. Name it after what it does: `fix/...` for something broken, `feature/...` for something new, `docs/...` for documentation,
+   `website/...` for the website. For example `fix/timer-after-sleep`.
+3. Keep it to one topic and a few days. When `main` has moved on, bring it in before you ask for a review.
+4. Open the pull request to `main`. It becomes one commit there, with the title of the pull request, and its branch is deleted.
+
 ## Pull requests
 
-- One topic per pull request. Small is easier to review.
-- Include tests for new behaviour, and update the docs if the user can see the change.
-- Describe what you tested by hand, especially for anything that acts on the screen.
-
-- The checks and the whole suite run on every pull request, and both must pass.
+- For a bug, go ahead. For a new feature or a bigger change, open an issue first, so that nobody works for nothing.
+- One topic per pull request. Small is easier to review, and is merged sooner.
+- The title says in plain words what changes for the user.
+- A fix comes with a test that fails without it. New behaviour comes with tests, and with the docs if the user can see it.
+- Describe what you tested by hand, especially for anything that hears, speaks or acts on the screen.
+- **Checks** and **Tests on macOS** run on every pull request, and both have to pass. A maintainer reads it and merges it.
+- Leave `VERSION` and [CHANGELOG.md](CHANGELOG.md) alone: they change only in a release.
 
 ## Releases
 
-A release is a pull request like any other. It changes `VERSION` and adds that version to [CHANGELOG.md](CHANGELOG.md),
+A release is a pull request by a maintainer, from a branch called `release/...`. It changes `VERSION` and adds that version to [CHANGELOG.md](CHANGELOG.md),
 in words for the people who use Nova. When a maintainer merges it, GitHub runs the tests again on the merged code,
 builds the installer, checks it and publishes it with those notes. Nobody uploads a file by hand. Versions below 1.0 are
 marked as a beta.

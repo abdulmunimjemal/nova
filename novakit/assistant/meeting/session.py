@@ -34,6 +34,7 @@ from novakit.assistant.meeting.record import text as record_text
 from novakit.assistant.meeting.screens import Screens
 from novakit.brain.memory.wiki import Wiki
 from novakit.core.meetings import MeetingStore
+from novakit.integrations.mailcal import Reading
 from novakit.safety import redact
 from novakit.settings import meetings as meetings_settings
 from novakit.voice.listen.call_audio import CallAudio
@@ -87,7 +88,7 @@ class Parts:
     window_picture: Callable[[str], Any] = lambda app: None   # and its picture (screens.py)
     voiceprint: Callable[[Any], Any] = lambda audio: None     # speech -> a unit vector (voiceid.py), None: too little of it
     events: Callable[[], list] = list                         # today's events from the calendar
-    upcoming: Callable[[], list] = list                       # the events of the next days, read now; raises when it cannot
+    upcoming: Callable[[], Reading] = lambda: Reading([], {}, [])    # the events of the next days, read now, and what could not be
     lookups: Callable[[], list] = list                        # the places that can be searched (connectors/_common.Lookup)
     quiet: Callable[[], bool] = lambda: False                 # nothing should come up on the screen now
     judge: Callable[[str], Any] = lambda app: None            # is this app in a call? True, False or None: cannot tell
@@ -451,6 +452,7 @@ class Meetings:
         self.briefs = Briefs(parts, Look(parts, wiki))
         self.m: Meeting | None = None
         self.app, self.state = "", "off"                # app: the call there is now, followed or not
+        self.unread = ""                                # what the last look at the next days could not read, for the model
         self.sure = True                                # is it a call at all? not sure: the offer asks
         self.ask = Ask(parts, lambda: self.m)
         self._offered_at, self._retired_at, self._shown = 0.0, 0.0, None
@@ -644,7 +646,10 @@ class Meetings:
     def ahead(self, days: bool = False) -> list[dict]:
         """The meetings that are on or still to come, in order: today's, or with `days` those of the next days, read now."""
         now, out = self.p.clock(), {}
-        for ev in self.p.upcoming() if days else self.p.events():
+        if days:
+            read = self.p.upcoming()
+            self.unread = read.note()
+        for ev in read.items if days else self.p.events():
             if (when := times(ev)) and when[1] > now:
                 out.setdefault(event_key(ev), ev)
         return sorted(out.values(), key=lambda ev: times(ev)[0])
@@ -775,12 +780,14 @@ class Meetings:
         return render([ln for ln in m.lines if ln["t1"] >= m.now() - minutes * 60])
 
 
+_BEFORE = (
+    "BEFORE. brief: what the next meeting is about, where it was left, what is open; it also shows on a card. For another one "
+    "than the next, coming lists the meetings of the next days with their event, then brief with that event. ")
+_AHEAD = ("brief", "coming")                             # they need a calendar
 TOOL = {
     "name": "meeting",
     "description": (
-        "The user's meetings: before, during and after. "
-        "BEFORE. brief: what the next meeting is about, where it was left, what is open; it also shows on a card. For another one "
-        "than the next, coming lists the meetings of the next days with their event, then brief with that event. "
+        "The user's meetings: before, during and after. " + _BEFORE +
         "DURING a call, silent help on the screen. start: help in this call, also a yes to the offer; notes_only, pause, resume, "
         "end; decline: no help in this call; not_a_call: the user says this app is not in a call. help: a card, with kind say "
         "(words they can say now), catch_up (what they missed), recap, questions (worth asking), explain or ask, and text for what "
@@ -805,12 +812,22 @@ TOOL = {
 }
 
 
+def tool(calendar: bool) -> dict:
+    """The tool as it is offered: without a connected calendar there is nothing to come for it to list."""
+    if calendar:
+        return TOOL
+    schema = TOOL["input_schema"]
+    props = {k: v for k, v in schema["properties"].items() if k != "event"}
+    props["action"] = {**props["action"], "enum": [a for a in props["action"]["enum"] if a not in _AHEAD]}
+    return {**TOOL, "description": TOOL["description"].replace(_BEFORE, ""), "input_schema": {**schema, "properties": props}}
+
+
 def run_tool(meetings: Meetings | None, inp: dict) -> str:
     """The voice's way in; the answer is for the model."""
     if meetings is None:
         return "Help in calls is not available."
     action, text = inp.get("action"), str(inp.get("text") or "").strip()
-    if action in ("brief", "coming"):
+    if action in _AHEAD:
         return _coming(meetings, action, str(inp.get("event") or "").strip())
     if action == "help":
         r = meetings.help(inp.get("kind") or ("ask" if text else "say"), "voice", text)
@@ -835,16 +852,18 @@ def run_tool(meetings: Meetings | None, inp: dict) -> str:
 
 
 def _coming(meetings: Meetings, action: str, event: str) -> str:
+    meetings.unread = ""
     try:
         if action == "coming":
             rows = [f"event {event_key(ev)} | {datetime.fromtimestamp(times(ev)[0]):%A %Y-%m-%d %H:%M} | {ev.get('title')} | "
                     f"{', '.join(ev.get('attendees') or [])}" for ev in meetings.ahead(days=True)]
-            return redact.fence("MEETINGS TO COME", "\n".join(rows), 12_000) if rows else "There is no meeting in the next days."
+            none = meetings.unread or "There is no meeting in the next days."
+            return redact.fence("MEETINGS TO COME", "\n".join(rows), 12_000) + ("\n" + meetings.unread).rstrip() if rows else none
         brief = meetings.brief(event)
     except Exception as e:
         return f"The calendar could not be read: {redact.error_text(e, 200)}"
     if brief is None:
-        return "There is no such meeting in the next days." if event else "There is no meeting in the next days."
+        return meetings.unread or ("There is no such meeting in the next days." if event else "There is no meeting in the next days.")
     ev = brief["event"]
     head = f"{ev.get('title')}, {datetime.fromtimestamp(brief['starts']):%A %Y-%m-%d %H:%M}, with " \
            f"{', '.join(ev.get('attendees') or []) or 'nobody named'}"

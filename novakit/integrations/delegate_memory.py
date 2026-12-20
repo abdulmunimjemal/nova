@@ -10,7 +10,7 @@ import re
 import time
 from datetime import datetime
 from novakit.setup import doctor
-from novakit.integrations import delegate_prompts, services as services_mod
+from novakit.integrations import delegate_prompts, service_accounts
 from novakit.integrations.delegate_agents import LABELS
 from novakit.integrations.delegate_run import MIN_STEP, Job
 
@@ -50,7 +50,7 @@ class LastRunMixin:
         if not m:
             return "", None
         model = m["model"] or ""
-        return (model if MODEL_RE.match(model) else ""), services_mod.find_account(m["account"] or "", agent_id, self.home)
+        return (model if MODEL_RE.match(model) else ""), service_accounts.find_account(m["account"] or "", agent_id, self.home)
 
     def _note(self, agent_id: str, words: str) -> None:
         if self.memory is None:
@@ -66,9 +66,9 @@ class LastRunMixin:
         the job now has one to try."""
         if self.advise is None or job.status != "failed":
             return False
-        accounts = services_mod.accounts(agent["id"], self.home)
+        accounts = service_accounts.accounts(agent["id"], self.home)
         now = job.account or accounts[0]
-        kept = services_mod.load()
+        kept = service_accounts.load()
         models = self._models(agent, job.account)
         others = [a for a in accounts if a["id"] != now["id"]]
         if not others and not [m for m in models if m != job.model]:

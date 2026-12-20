@@ -1,17 +1,12 @@
 """The model's tools: their schemas (TOOLS) and BrainToolsMixin, which runs one tool call (Brain._run_tool) and
-the Google, tasks and open tools."""
+the tasks and open tools."""
 
 import subprocess
 import time
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
-try:
-    from novakit.integrations import connectors
-    from novakit.integrations.connectors import google as gmail
-except Exception:
-    connectors = gmail = None
 from novakit.brain.memory.memory import MEMORY_TOOLS, SKILL_TOOLS, MEMORY_TOOL_NAMES, run_memory_tool
 from novakit.brain.memory import wiki as wiki_mod
+from novakit.brain import mail_tools
+from novakit.integrations import mailcal
 from novakit.settings import SETTINGS_TOOLS, run_settings_tool
 from novakit.assistant.meeting import session as meeting_mod
 from novakit.assistant import first_talk
@@ -165,24 +160,24 @@ TOOLS = [
                     "monitor. Else empty."},
           "url": {"type": "string", "description": "For open, else empty."}},
          ["action", "query", "url"], strict=False),
-    tool("check_email", "List recent emails. account: one Google account name, or all.",
-         {"account": {"type": "string", "description": "A connected Google account name, or all."},
+    tool("check_email", "List recent emails. account: one connected account, or all.",
+         {"account": {"type": "string", "description": "A connected account name, or all."},
           "hours_back": {"type": "integer", "description": "How far back to look, default 24."},
-          "query": {"type": "string", "description": "Optional Gmail search, e.g. from:lina is:unread. Empty for all."}},
+          "query": {"type": "string", "description": "Optional mail search, e.g. from:lina is:unread. Empty for all."}},
          ["account", "hours_back", "query"]),
-    tool("read_email", "Read one email in full.", {"account": {"type": "string", "description": "A connected Google account name, or empty for the first one."},
+    tool("read_email", "Read one email in full.", {"account": {"type": "string", "description": "The account name, as check_email shows it, or empty for the first one."},
                                                    "id": {"type": "string"}}, ["account", "id"]),
-    tool("draft_email", "Create a Gmail draft (never sends). For a reply, give reply_to_id and leave to and subject "
+    tool("draft_email", "Create a draft (never sends). For a reply, give reply_to_id and leave to and subject "
          "empty to reuse the original. After drafting, read the key part back and ask whether to send it.",
-         {"account": {"type": "string", "description": "A connected Google account name, or empty for the first one."}, "to": {"type": "string"},
+         {"account": {"type": "string", "description": "The account name, as check_email shows it, or empty for the first one."}, "to": {"type": "string"},
           "subject": {"type": "string"}, "body": {"type": "string"},
-          "reply_to_id": {"type": "string", "description": "Gmail message id being replied to, or empty."}},
+          "reply_to_id": {"type": "string", "description": "Id of the email being replied to, or empty."}},
          ["account", "to", "subject", "body", "reply_to_id"]),
     tool("send_draft", "Send a draft. Only after the user clearly said yes to sending that exact draft.",
-         {"account": {"type": "string", "description": "A connected Google account name, or empty for the first one."}, "draft_id": {"type": "string"}},
+         {"account": {"type": "string", "description": "The account name, as check_email shows it, or empty for the first one."}, "draft_id": {"type": "string"}},
          ["account", "draft_id"]),
-    tool("calendar", "List calendar events. account: one Google account name, or all.",
-         {"account": {"type": "string", "description": "A connected Google account name, or all."},
+    tool("calendar", "List calendar events. account: one connected account, or all.",
+         {"account": {"type": "string", "description": "A connected account name, or all."},
           "days_ahead": {"type": "integer", "description": "0 for the rest of today, 1 for through tomorrow, etc."}},
          ["account", "days_ahead"]),
     tool("timer", "Nova's own timers: they ring with a notice and sound, and survive a restart. Use this for any "
@@ -287,68 +282,8 @@ def touches_safety(changes) -> bool:
     return False
 
 
-def each_account(accounts: list, read) -> list[tuple]:
-    """[(account, read(account))] for every account, all read at the same time."""
-    with ThreadPoolExecutor(max_workers=max(1, min(8, len(accounts)))) as pool:
-        return list(zip(accounts, pool.map(read, accounts)))
-
-
 class BrainToolsMixin:
-    """Brain: one tool call (_run_tool) and the Google, tasks and open tools."""
-
-    def run_google_tool(self, name, inp):
-        if not gmail:
-            return "Email and calendar are not set up yet."
-        names = gmail.accounts()
-        acc = str(inp.get("account") or "").strip()
-        accts = names if acc.lower() in ("", "all", "both") else [acc]
-        if name in ("read_email", "draft_email", "send_draft"):
-            inp = {**inp, "account": accts[0] if accts else acc}
-        now = datetime.now().astimezone()
-        if name == "check_email":
-            since = (now - timedelta(hours=max(1, int(inp.get("hours_back") or 24)))).isoformat()
-            out = []
-            for a, mails in each_account(accts, lambda a: gmail.new_mail(a, since, limit=15, query=inp.get("query") or "")):
-                for m in mails:
-                    out.append(f"[{a}] id={m['id']} {'UNREAD ' if m.get('unread') else ''}from {m.get('from')}: "
-                               f"{m.get('subject')} | {m.get('snippet', '')[:160]}")
-            return "\n".join(out) or "No emails found."
-        if name == "read_email":
-            r = gmail.read_mail(inp["account"], inp["id"])
-            if not r.get("ok", True):
-                return f"Could not read it: {r.get('error')}"
-            return (f"From: {r.get('from')}\nTo: {r.get('to')}\nSubject: {r.get('subject')}\nDate: {r.get('date')}\n\n"
-                    f"{r.get('body', '')}")
-        if name == "draft_email":
-            r = gmail.create_draft(inp["account"], inp.get("to") or "", inp.get("subject") or "", inp.get("body") or "",
-                                   in_reply_to=inp.get("reply_to_id") or None)
-            if not r.get("ok"):
-                return f"Could not create the draft: {r.get('error')}"
-            # Safety: sending this draft needs a new user utterance after it was presented.
-            self.pending_drafts[r["draft_id"]] = self.user_turns
-            return (f"Draft created (id {r['draft_id']}) to {r.get('to')}, subject {r.get('subject')}. "
-                    f"Read the key part back and ask whether to send it.")
-        if name == "send_draft":
-            did = inp.get("draft_id", "")
-            made_at = self.pending_drafts.get(did)
-            if made_at is None:
-                return "Refused: I can only send drafts I created in this conversation."
-            if self.user_turns <= made_at:
-                return "Refused: ask the user first and wait for their answer."
-            r = gmail.send_draft(inp["account"], did)
-            self.pending_drafts.pop(did, None)
-            return "Sent." if r.get("ok") else f"Could not send it: {r.get('error')}"
-        if name == "calendar":
-            days = max(0, int(inp.get("days_ahead") or 0))
-            end = (now.replace(hour=23, minute=59, second=0, microsecond=0) + timedelta(days=days)).isoformat()
-            out = []
-            for a, events in each_account(accts, lambda a: gmail.events(a, now.isoformat(), end)):
-                for e in events:
-                    out.append(f"[{a}] {e.get('start')} to {e.get('end')}: {e.get('title')}"
-                               + (f" ({e.get('location')})" if e.get("location") else "")
-                               + (f", my response {e.get('my_response')}" if e.get("my_response") else ""))
-            return "\n".join(out) or "Nothing on the calendar in that window."
-        return f"Unknown tool {name}."
+    """Brain: one tool call (_run_tool) and the tasks and open tools."""
 
     def run_timer_tool(self, inp: dict) -> str:
         """Set, cancel or list Nova's own timers (novakit/app/instant.py)."""
@@ -660,8 +595,8 @@ class BrainToolsMixin:
                     name == "browser" and inp.get("action") == "open"):
                 if not self.turn_from_user:
                     return f"Refused: this turn did not come from {user_profile.name()}. Ask them first."
-            if name in ("check_email", "read_email", "draft_email", "send_draft", "calendar"):
-                return self.run_google_tool(name, inp)
+            if name in mail_tools.NAMES:
+                return mail_tools.run(self, name, inp)
             if name == "agents":
                 return agents_bridge.run_tool(self, inp) if agents_bridge else "Not available."
             if name == "skill_packs":
@@ -694,20 +629,22 @@ class BrainToolsMixin:
             if name == "timer":
                 return self.run_timer_tool(inp)
             if name == "morning_brief":
-                if not (self.nova and self.nova.proactive):
-                    return "The brief is not available right now."
+                if not (self.nova and self.nova.proactive and self.nova.proactive.has_connector()):
+                    return f"Nothing is connected to you that a brief could be made of. {mailcal.ON_SCREEN}"
                 n = self.nova.proactive.run_brief_now(deliver=False)
                 if not n:
                     return "Could not prepare the brief."
                 return f"Say this brief, in your own voice: {n.get('spoken')}"
             if name == "check_now":
-                if not (self.nova and self.nova.proactive):
-                    return "Checks are not available right now."
+                if not (self.nova and self.nova.proactive and self.nova.proactive.has_connector()):
+                    return f"Nothing is connected to you that could be checked. {mailcal.ON_SCREEN}"
                 r = self.nova.proactive.run_check_now(deliver=False)
                 items = [f"{x.get('title')}: {x.get('body')}" for x in (r.get("notices") or [])]
+                bad = "; ".join(f"{k}: {v}" for k, v in (r.get("not_read") or {}).items())
                 more = self.nova.proactive.look_now()
                 return (f"Checked {r.get('new_items', 0)} new items. " + (" | ".join(items) if items else
-                        f"Nothing needs {user_profile.name()} right now. {r.get('reason') or ''}")
+                        f"Nothing in what could be read needs {user_profile.name()} right now. {r.get('reason') or ''}")
+                        + (f" COULD NOT BE READ: {bad}. Say so, never that it is empty or clear. {mailcal.ON_SCREEN}" if bad else "")
                         + (f" Now also reading {', '.join(more)}: that takes about a minute and is told by itself when it "
                            "is there. Say so in a few words." if more else ""))
             if name == "browser":

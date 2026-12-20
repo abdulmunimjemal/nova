@@ -34,6 +34,7 @@ def _arrange(su, name: str) -> str:
     store.save({"consent": False, "setup": {}})
     su.job = None
     su.b.__dict__.pop("permissions", None)
+    su.b.__dict__.pop("connections_sample", None)
     su.mascot = {"mood": "hello", "say": "", "title": ""}
     at = lambda step, **kw: store.update(step=step, seen=list(STEPS[: STEPS.index(step) + 1]), **kw)      # noqa: E731
     base = {"provider": "anthropic", "model": "claude-haiku-5-5"}
@@ -77,6 +78,11 @@ def _arrange(su, name: str) -> str:
         return ""
     store.update(consent=True)
     su._apply({"user.name": "Sam"})
+    if name.startswith("connections"):
+        at("connections", choices=dict(base))
+        if name == "connections-looking":
+            su.b.connections_sample = {"groups": [], "looking": True, "on": True}
+        return ""
     if name == "permissions":
         at("permissions", choices=dict(base))
         # A new Mac: the microphone is on, the rest is not yet (the sample backend reports all on).
@@ -115,15 +121,17 @@ SCENES = [   # (name, caption)
     ("model", "5. The model: the fastest good one is picked; Agree and Continue is the consent."),
     ("model-openrouter", "5a. Change: a searchable list of the provider's models. The one you pick is tried with one small request."),
     ("model-openrouter-fail", "5b. A model that did not work. The mascot turns red with the reason."),
-    ("permissions", "6. Permissions: all on one page. Each turns green by itself once it is on."),
-    ("voice", "7. Optional: Nova learns your voice."),
-    ("voice-learning", "7a. Three sentences, one at a time. The card lights up while Nova hears you."),
-    ("voice-test", "7b. One more sentence, to test it."),
-    ("voice-learned", "7c. It was you. Learned."),
-    ("voice-again", "7d. The test failed: learned once more, from the start."),
-    ("voice-failed", "7e. It failed twice: skipped, nothing kept, and a ready report if you want to send one."),
-    ("ready-wait", "8. Nova tries out every part of itself, and waits for the download when it is not done yet."),
-    ("ready", "8a. Everything works. Start Talking: Nova speaks first, and the rest of the setup is a conversation."),
+    ("connections", "6. What they connected in other programs works as it is: nothing to set up again."),
+    ("connections-looking", "6a. Still looking. It goes on by itself and holds nothing up."),
+    ("permissions", "7. Permissions: all on one page. Each turns green by itself once it is on."),
+    ("voice", "8. Optional: Nova learns your voice."),
+    ("voice-learning", "8a. Three sentences, one at a time. The card lights up while Nova hears you."),
+    ("voice-test", "8b. One more sentence, to test it."),
+    ("voice-learned", "8c. It was you. Learned."),
+    ("voice-again", "8d. The test failed: learned once more, from the start."),
+    ("voice-failed", "8e. It failed twice: skipped, nothing kept, and a ready report if you want to send one."),
+    ("ready-wait", "9. Nova tries out every part of itself, and waits for the download when it is not done yet."),
+    ("ready", "9a. Everything works. Start Talking: Nova speaks first, and the rest of the setup is a conversation."),
 ]
 
 

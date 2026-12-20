@@ -992,10 +992,28 @@
       try { const p = await api('/api/permissions'); box.replaceChildren(...permRows(p.permissions)); } catch (e) { /* keep */ }
     }, 2000);
   }
+  // What the user connected in other programs (novakit/ui/connections.py): the same list as in setup, with a switch for each.
+  const SERVICE_STATE = { 'sign-in': 'Needs a sign-in there', down: 'Does not answer', off: 'Left alone' };
+  function connectionRows(c, box) {
+    const again = async () => { const n = await api('/api/connections'); if (document.body.contains(box)) box.replaceChildren(...connectionRows(n, box)); };
+    const look = h('button', { class: 'btn', type: 'button', text: c.looking ? 'Looking' : 'Look again', disabled: c.looking || !c.on ? true : null,
+      onclick: async () => { try { box.replaceChildren(...connectionRows(await api('/api/connections', { method: 'POST', body: { do: 'look' } }), box)); } catch (e) { toast(e.message, true); } } });
+    if (c.looking) setTimeout(() => again().catch(() => { /* the next visit shows it */ }), 2000);
+    return [row('Found on this Mac', 'What you connected in other programs. Nova uses it as it is; your sign-ins stay there.', look),
+      ...c.groups.flatMap((g) => g.services.map((s) => {
+        const b = h('button', { class: 'switch' + (s.state !== 'off' ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': s.state !== 'off' ? 'true' : 'false', 'aria-label': `Use ${s.name}` });
+        b.addEventListener('click', async () => {
+          try { const r = await api('/api/connections', { method: 'PATCH', body: { name: s.name, use: s.state === 'off' } }); toast(r.message || 'Saved', r.ok === false); await again(); } catch (e) { toast(e.message, true); }
+        });
+        return row(s.name, [g.via, SERVICE_STATE[s.state]].filter(Boolean).join('. '), b);
+      }))];
+  }
   async function renderSettings() {
-    const [prefs, perms, login, upd, mics] = await Promise.all([
+    const [prefs, perms, login, upd, mics, conns] = await Promise.all([
       api('/api/prefs'), api('/api/permissions'), api('/api/login'),
-      api('/api/update').catch(() => null), api('/api/microphones').catch(() => ({ microphones: [] }))]);
+      api('/api/update').catch(() => null), api('/api/microphones').catch(() => ({ microphones: [] })), api('/api/connections').catch(() => null)]);
+    const connBox = conns ? h('div', { class: 'group' }) : null;
+    if (conns) connBox.append(...connectionRows(conns, connBox));
     const permBox = h('div', { class: 'group' }, permRows(perms.permissions));
     livePermissions(permBox);
     const loginBtn = h('button', { class: 'switch' + (login.enabled ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': login.enabled ? 'true' : 'false', 'aria-label': 'Open Nova at login' });
@@ -1031,6 +1049,7 @@
       h('p', { class: 'mem-hint', text: 'Checked every two seconds. macOS asks Nova to restart after some of these change.' }),
       h('h2', { class: 'group-title', text: 'Startup' }),
       h('div', { class: 'group' }, row('Open Nova at login', 'Starts listening when you log in. Turning this off does not stop Nova now.', loginBtn)),
+      connBox ? [h('h2', { class: 'group-title', text: 'Connected services' }), connBox] : null,
       groups,
       updates ? [h('h2', { class: 'group-title', text: 'Updates' }), updates] : null,
       h('h2', { class: 'group-title', text: 'Health' }), health);

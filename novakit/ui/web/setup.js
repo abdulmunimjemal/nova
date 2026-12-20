@@ -34,6 +34,7 @@
   };
   const ICON = {
     check: '<path d="m5.5 10.4 3 3 6-6.6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>',
+    link: '<path d="M8.4 11.6a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2l-.9.9M11.6 8.4a3 3 0 0 0-4.2 0L4.8 11a3 3 0 0 0 4.2 4.2l.9-.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     mic: '<rect x="7.4" y="2.8" width="5.2" height="9" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M4.8 9.6a5.2 5.2 0 0 0 10.4 0M10 14.8v2.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
     lock: '<rect x="4.5" y="9" width="11" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9" fill="none" stroke="currentColor" stroke-width="1.7"/>',
     screen: '<rect x="2.8" y="4" width="14.4" height="9.6" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 16.5h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
@@ -340,6 +341,28 @@
         body: read(p.sentences[p.have % p.sentences.length], h('div', { class: 'su-pips', role: 'img', 'aria-label': `${n} of ${p.need} done` }, Array.from({ length: p.need }, (_, i) => h('i', { class: i < p.have ? 'on' : null })))),
         primary: wait };
     },
+    connections(v) {
+      const c = v.connections;
+      if (c.looking) startPoll();
+      const of = (g, state) => g.services.filter((s) => s.state === state).map((s) => s.name);
+      const some = (names) => names.slice(0, 6).join(', ') + (names.length > 6 ? ` and ${names.length - 6} more` : '');
+      const groups = c.groups.filter((g) => of(g, 'ok').length || of(g, 'sign-in').length);
+      const ready = groups.reduce((n, g) => n + of(g, 'ok').length, 0);
+      const rows = groups.length ? h('div', { class: 'su-items' }, groups.map((g) => {
+        const ok = of(g, 'ok'), ask = of(g, 'sign-in');
+        return h('div', { class: 'su-item' }, h('span', { class: 'su-mark glyph' }, svg(ICON.link)),
+          h('div', { class: 'grow' }, h('b', { text: g.via }), ok.length ? h('small', { text: some(ok) }) : null,
+            ask.length ? h('small', { text: `Needs a sign-in there: ${some(ask)}` }) : null),
+          ok.length ? h('span', { class: 'su-tag', text: 'Ready' }) : null);
+      })) : h('div', { class: 'su-items' }, h('div', { class: 'su-item' }, h('span', { class: 'su-mark glyph' }, svg(ICON.link)),
+        h('div', { class: 'grow' }, h('b', { text: c.looking ? 'Looking' : 'Nothing found' }), h('small', { text: c.looking ? 'This goes on by itself. You can continue.'
+          : 'Services you connect to a program like Claude Code or Codex later are found by themselves.' }))));
+      return { title: ready ? 'Already connected' : 'What you use already', sub: ready ? 'You connected these in other programs. Nova uses them as they are: there is nothing to set up again.'
+        : 'Nova looks for the mail, calendar and other services you connected in other programs.',
+      mood: c.looking ? 'think' : ready ? 'happy' : 'nod', say: c.looking ? 'Having a look.' : ready ? 'These work for me too.' : 'We can do this later.',
+      body: h('div', null, rows, h('p', { class: 'su-note' }, c.looking && groups.length ? 'Still looking. ' : null, 'Your sign-ins stay in those programs. You can leave any of them out in Settings.')),
+      primary: ['Continue', () => act('next')], noskip: !!ready };
+    },
     permissions(v) {
       const p = v.permissions, icon = { Microphone: ICON.mic, Accessibility: ICON.hand, 'Screen Recording': ICON.screen };
       if (!p.all_ok) startPoll();
@@ -396,7 +419,7 @@
     clearInterval(S.poll);
     S.polled = step;
     S.poll = setInterval(async () => {
-      const over = !S.v || S.v.step !== step || (step === 'ready' ? S.v.ready.ok : step === 'voice' ? !S.v.voice.listening : S.v.permissions.all_ok);
+      const over = !S.v || S.v.step !== step || (step === 'ready' ? S.v.ready.ok : step === 'voice' ? !S.v.voice.listening : step === 'connections' ? !S.v.connections.looking : S.v.permissions.all_ok);
       if (over) { clearInterval(S.poll); S.poll = null; return; }
       if (S.asking) return;
       S.asking = true;
@@ -408,6 +431,10 @@
             if (now.state === 'learned' && was.state !== 'learned') SOUND.party(); else if (now.have > was.have || (now.match && !was.match)) SOUND.good();
             S.v.voice = now; show(S.v);
           }
+        }
+        else if (step === 'connections') {
+          const now = await api('setup/connections', { do: 'status' });
+          if (S.v.step === step && JSON.stringify(now) !== JSON.stringify(S.v.connections)) { S.v.connections = now; show(S.v); }
         }
         else { const v = await api('setup'); if (S.v.step === step && JSON.stringify(v.permissions) !== JSON.stringify(S.v.permissions)) show(v); }
       } catch (e) { /* keep trying */ }

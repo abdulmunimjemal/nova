@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Callable
 from novakit.core import store
 from novakit.safety import redact
-from novakit.integrations import delegate_agents, delegate_folders, delegate_prompts, services as services_mod
+from novakit.integrations import delegate_agents, delegate_folders, delegate_prompts, service_accounts
 
 MODES = ("answer", "build")
 PROGRESS_FIRST, PROGRESS_EVERY = 60.0, 120.0    # "still working" after a minute, then a quiet note every 2 min
@@ -57,6 +57,10 @@ class Job:
         self.allow: tuple[str, ...] | None = None  # an action that only looks: the exact tools it may use
         self.deny: tuple[str, ...] = ()
         self.servers = tuple(servers)    # an action in these MCP servers (agent_action); () for a question
+        self.services: tuple[str, ...] = ()        # what people call them
+        self.ways: list[list[dict]] = []           # the ways to them, the best first (service_accounts.ways)
+        self.direct = False              # the way it takes now is Nova's own calls, with no agent
+        self.changes = self.changed = False        # it may change something; it did
         self.mode = "action" if servers else (mode if mode in MODES else "answer")
         self.num = num                   # a small number the user can say ("stop job 2")
         self.scratch = scratch           # its folder is its own scratch folder
@@ -221,7 +225,7 @@ class RunMixin:
         return d
 
     def _start(self, job: Job, agents: list[dict], timeout: int, on_done, on_progress, should_stop,
-               others: tuple[str, ...] = (), wait: bool = False) -> bool:
+               wait: bool = False) -> bool:
         """Put the job in the table and the queue and start its thread. True when it has to wait for a slot or
         for its folder."""
         with self._cond:
@@ -231,7 +235,7 @@ class RunMixin:
             self._waiting.append(job)
             queued = self._next_ready() is not job
         t = threading.Thread(target=self._run, args=(job, agents, timeout, on_done, on_progress, should_stop),
-                             kwargs={"others": others}, name=f"ask-{job.num}-{job.agent}", daemon=True)
+                             name=f"ask-{job.num}-{job.agent}", daemon=True)
         t.start()
         if wait:
             t.join()
@@ -281,11 +285,10 @@ class RunMixin:
             self._busy.discard(job.folder)
             self._cond.notify_all()
 
-    def _run(self, job: Job, agents: list[dict], timeout: int, on_done, on_progress, should_stop,
-             others: tuple[str, ...] = ()) -> None:
+    def _run(self, job: Job, agents: list[dict], timeout: int, on_done, on_progress, should_stop) -> None:
         if self._acquire(job, should_stop):
             try:
-                self._work(job, agents, timeout, on_progress, should_stop, others)
+                self._work(job, agents, timeout, on_progress, should_stop)
             except Exception as e:
                 job.status, job.error = "failed", f"it broke ({type(e).__name__})"
             finally:
@@ -295,11 +298,12 @@ class RunMixin:
         self._finish(job, timeout, on_done)
 
     # ---- the runs -------------------------------------------------------------------------------------------
-    def _work(self, job: Job, agents: list[dict], timeout: int, on_progress, should_stop,
-              others: tuple[str, ...] = ()) -> None:
+    def _work(self, job: Job, agents: list[dict], timeout: int, on_progress, should_stop) -> None:
         """Ask the first agent; when it fails (not a stop, not the time limit) and the user did not name it, ask
         the next one installed, within what is left of the time limit. A build job that is done gets its review."""
         job.deadline = job.t0 + timeout
+        if job.ways:
+            return self.work_ways(job, agents, on_progress, should_stop)
         used = agents[0] if agents else None
         for n, agent in enumerate(agents):
             left = int(job.deadline - time.monotonic())
@@ -312,10 +316,7 @@ class RunMixin:
                 job.status, job.answer, job.error = "running", "", ""
                 job.model, job.account = "", None
             used = agent
-            if not job.servers:
-                self._run_agent(job, agent, on_progress, should_stop)
-            else:
-                self._attempt(job, agent, max(1, left), on_progress, should_stop, others)
+            self._run_agent(job, agent, on_progress, should_stop)
             if job.status != "failed":
                 break
         if job.mode == "build" and job.status == "done" and used is not None:
@@ -407,22 +408,23 @@ class RunMixin:
                      should_stop):
         """(stdout, stderr, exit code, "" or timeout or cancelled)."""
         p = self.popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                       cwd=job.folder, env=services_mod.env_for(
+                       cwd=job.folder, env=service_accounts.env_for(
                            job.account, self.child_env({"id": agent_id, "exe": cmd[0]})),
                        start_new_session=True, text=True)
         job.proc = p
-        if job.next_note is None:
-            job.next_note = time.monotonic() + PROGRESS_FIRST
-
-        def note():
-            if on_progress is not None and time.monotonic() >= job.next_note:
-                try:
-                    on_progress(job, time.monotonic() - job.t0)
-                except Exception:
-                    pass
-                job.next_note = time.monotonic() + PROGRESS_EVERY
-        out, err, why = talk(p, prompt, timeout, lambda: self._stop_asked(job, should_stop), self.poll, note)
+        out, err, why = talk(p, prompt, timeout, lambda: self._stop_asked(job, should_stop), self.poll, lambda: self._still(job, on_progress))
         return out[:delegate_agents.MAX_OUT], err[-4000:], p.returncode, why
+
+    @staticmethod
+    def _still(job: Job, on_progress) -> None:
+        """Says that it is still working, when that is due."""
+        job.next_note = job.next_note or time.monotonic() + PROGRESS_FIRST
+        if on_progress is not None and time.monotonic() >= job.next_note:
+            try:
+                on_progress(job, time.monotonic() - job.t0)
+            except Exception:
+                pass
+            job.next_note = time.monotonic() + PROGRESS_EVERY
 
     # ---- the end --------------------------------------------------------------------------------------------
     def _finish(self, job: Job, timeout: int, on_done) -> None:
@@ -514,3 +516,4 @@ class RunMixin:
             j.cancel.set()
             if j.proc is not None:
                 self._kill(j.proc)
+        self.services.links.close()

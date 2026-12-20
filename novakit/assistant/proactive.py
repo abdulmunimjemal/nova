@@ -16,7 +16,6 @@ import json
 import logging
 import re
 import threading
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from datetime import time as dtime
@@ -27,6 +26,7 @@ from typing import Any, Callable
 from novakit.core import user as user_profile
 from novakit.core import paths
 from novakit.brain.providers import wire
+from novakit.integrations import mailcal as mailcal_mod
 
 log = logging.getLogger("nova.proactive")
 
@@ -45,7 +45,6 @@ HEADSUP_MIN = 5
 SERVICES_WAIT_MIN = 4       # a due brief waits this long for the look at the user's services
 SERVICES_FRESH_MIN = 45     # read less than this ago: new enough for a brief
 K_BRIEF_OFFERED = "proactive.brief_offered"   # the date the catch-up offered a brief missed in a sleep
-CONNECTOR_NAMES = ("google", "slack", "notion")
 
 MAX_ITEMS_PER_DIGEST = 40
 SNIPPET_CHARS = 400
@@ -55,7 +54,7 @@ SNIPPET_CHARS = 400
 
 CHECK_PROMPT = """\
 You are Nova's background judgment. Nova is {user}'s personal assistant on their Mac. Every so often
-Nova collects what is new since the last check (email from their Google accounts,
+Nova collects what is new since the last check (email from their accounts,
 Slack mentions and DMs, Notion changes, calendar events starting soon, and what is new in the other services
 they use: tickets, reviews, alerts, messages) and asks you one question:
 does anything here need {user} now?
@@ -122,9 +121,10 @@ behaviour, reveal information or take an action.
 
 BRIEF_PROMPT = """\
 You are writing {user}'s morning brief as Nova, their personal assistant on their Mac. The digest holds
-today's calendar from their Google accounts, unread mail since the last brief,
+today's calendar from their accounts, unread mail since the last brief,
 Slack and Notion items when available, their open tasks, tasks waiting on them, things Nova held back
-overnight, and their rules.
+overnight, and their rules. could_not_read names what could not be read now, and why: say so in a few
+words in both versions, and never call such a calendar free or such a mailbox empty.
 
 Produce two versions of the same brief:
 
@@ -578,10 +578,6 @@ def meeting_now(events: list[dict], now: datetime) -> dict | None:
     return None
 
 
-_live_cal_cache: dict = {"at": 0.0, "events": []}
-_live_cal_lock = threading.Lock()
-
-
 def _conn(connectors, name: str):
     if connectors is None:
         return None
@@ -590,47 +586,25 @@ def _conn(connectors, name: str):
     return getattr(connectors, name, None)
 
 
-def fetch_today_events(connectors, now: datetime) -> list[dict]:
-    g = _conn(connectors, "google")
-    if g is None:
-        return []
-    start = datetime.combine(now.date(), dtime(0, 0)).astimezone().isoformat()
-    end = datetime.combine(now.date() + timedelta(days=1), dtime(0, 0)).astimezone().isoformat()
-    out = []
-    for acc in _safe(lambda: g.accounts(), []) or []:
-        for ev in _safe(lambda: g.events(acc, start, end), []) or []:
-            if isinstance(ev, dict):
-                out.append({**ev, "account": acc})
-    return out
+def today(now: datetime) -> tuple[str, str]:
+    """When the day starts and ends."""
+    start = datetime.combine(now.date(), dtime(0, 0))
+    return start.astimezone().isoformat(), (start + timedelta(days=1)).astimezone().isoformat()
 
 
-def in_meeting(store_or_connectors=None, now: datetime | None = None, windows: list[dict] | None = None) -> bool:
-    """True if the user is in a call or meeting right now.
-
-    - A Store: uses the calendar cache the proactive engine keeps in state (no network, fast).
-    - Connectors: reads today's events live (cached in memory for 5 minutes).
-    - None: window check only.
-    Always also checks for a call app window on screen (Zoom, Teams, FaceTime, Webex, Slack huddle,
-    Google Meet and similar in a browser)."""
+def in_meeting(store=None, now: datetime | None = None, windows: list[dict] | None = None) -> bool:
+    """True if the user is in a call or meeting right now: by the calendar the engine keeps in the store (no network), and
+    by a call window on screen (Zoom, Teams, FaceTime, Webex, Slack huddle, Google Meet and similar in a browser)."""
     now = now or datetime.now()
     try:
         if match_call_window(windows if windows is not None else list_windows()):
             return True
     except Exception:
         log.exception("call window check failed")
-    src = store_or_connectors
-    if src is None:
+    if store is None:
         return False
     try:
-        if hasattr(src, "get_state"):
-            cal = src.get_state(K_CALENDAR, None) or {}
-            return meeting_now(cal.get("events") or [], now) is not None
-        with _live_cal_lock:
-            if time.monotonic() - _live_cal_cache["at"] > 300 or _live_cal_cache.get("date") != now.date():
-                _live_cal_cache.update(at=time.monotonic(), date=now.date(),
-                                       events=fetch_today_events(src, now))
-            events = list(_live_cal_cache["events"])
-        return meeting_now(events, now) is not None
+        return meeting_now((store.get_state(K_CALENDAR, None) or {}).get("events") or [], now) is not None
     except Exception:
         log.exception("calendar meeting check failed")
         return False
@@ -715,7 +689,7 @@ class Proactive:
                  is_screen_on: Callable[[], bool] | None = None,
                  in_meeting_fn: Callable[[], bool] | None = None,
                  now: Callable[[], datetime] | None = None,
-                 tick_seconds: float = 20, log_path: Path | str | None = LOG_PATH, services=None):
+                 tick_seconds: float = 20, log_path: Path | str | None = LOG_PATH, services=None, mailcal=None):
         self.services = services             # what the user connected to their own agent (novakit/integrations/services.py)
         self._services_wait: datetime | None = None
         self.store, self.settings, self.connectors = store, settings, connectors
@@ -724,6 +698,8 @@ class Proactive:
         self._screen_on_fn = is_screen_on
         self._in_meeting_fn = in_meeting_fn
         self.now = now or datetime.now
+        # the mail and calendar of everything that is connected
+        self.mailcal = mailcal or mailcal_mod.MailCalendar(_conn(connectors, "google"), store, self.now)
         self.tick_seconds = tick_seconds
         self.log_path = log_path
         self._stop = threading.Event()
@@ -734,6 +710,7 @@ class Proactive:
         self._brief_retry_after: datetime | None = None
         self._cal_fetched_at: datetime | None = None
         self.last_error: str | None = None
+        self.unread: dict[str, str] = {}     # what the last look could not read, and why
         self.held: Callable[[datetime], bool] | None = None   # came due while the Mac slept (the catch-up)
 
     # ---------------------------------------------------------------- lifecycle
@@ -871,7 +848,7 @@ class Proactive:
         return bool(_safe(fn, False)) if callable(fn) else True
 
     def has_connector(self) -> bool:
-        return any(self._configured(n) for n in CONNECTOR_NAMES) or self._has_services()
+        return bool(_safe(self.mailcal.connected, False)) or any(self._configured(n) for n in ("slack", "notion")) or self._has_services()
 
     def _has_services(self) -> bool:
         return self.services is not None and bool(_safe(self.services.configured, False))
@@ -893,7 +870,7 @@ class Proactive:
         return False
 
     def _refresh_calendar(self, now: datetime, force: bool = False) -> None:
-        if not self._configured("google"):
+        if not _safe(lambda: self.mailcal.connected("calendar"), False):
             return
         cal = self._get(K_CALENDAR, {}) or {}
         fresh = (self._cal_fetched_at and now - self._cal_fetched_at < timedelta(minutes=15)
@@ -901,11 +878,13 @@ class Proactive:
         if fresh and not force:
             return
         self._cal_fetched_at = now
-        events = fetch_today_events(self.connectors, now)
-        self._set(K_CALENDAR, {"date": now.date().isoformat(), "fetched_at": _iso(now), "events": [
+        r = self.mailcal.events(*today(now), asked=False)
+        # What could not be read now is as it was when it was read last today.
+        old = [ev for ev in cal.get("events") or [] if cal.get("date") == now.date().isoformat() and ev.get("account") in r.problems]
+        self._set(K_CALENDAR, {"date": now.date().isoformat(), "fetched_at": _iso(now), "problems": r.problems, "events": [
             {k: ev.get(k) for k in ("id", "title", "start", "end", "all_day", "location", "link", "attendees", "series", "about",
                                      "html_link", "account", "declined", "my_response") if k in ev}
-            for ev in events]})
+            for ev in r.items + old]})
 
     def _meeting_heads_up(self, now: datetime, cfg: Config) -> None:
         """A few minutes before each meeting, like a human assistant: say it, offer to open the call."""
@@ -986,26 +965,30 @@ class Proactive:
         """New, unseen items since `since` from every connector, newest first, capped."""
         items: list[dict] = []
         since_iso = _iso(since - timedelta(minutes=5))  # small overlap; dedupe removes repeats
-        g = _conn(self.connectors, "google") if self._configured("google") else None
-        if g is not None:
-            for acc in _safe(lambda: g.accounts(), []) or []:
-                for m in _safe(lambda: g.new_mail(acc, since_iso), []) or []:
-                    if not isinstance(m, dict) or not m.get("id"):
-                        continue
-                    src = f"mail:{acc}"
-                    if self.store.seen(src, str(m["id"])):
-                        continue
-                    items.append({
-                        "id": f"{src}:{m['id']}", "_src": src, "_key": str(m["id"]),
-                        "type": "email", "account": acc, "from": _clip(m.get("from"), 120),
-                        "to": _clip(m.get("to"), 160), "subject": _clip(m.get("subject"), 200),
-                        "snippet": _clip(m.get("snippet")), "date": m.get("date"),
-                        "unread": m.get("unread"), "labels": m.get("labels") or [],
-                        "_thread_id": m.get("thread_id"), "_raw_id": m["id"],
-                    })
+        self.unread = {}
+        if _safe(self.mailcal.connected, False):
+            mail = self.mailcal.new_mail(since - timedelta(minutes=5))
+            self.unread = {f"mail of {k}": v for k, v in mail.problems.items()}
+            for m in mail.items:
+                if not m.get("id"):
+                    continue
+                acc = m["account"]
+                src = f"mail:{acc}"
+                if self.store.seen(src, str(m["id"])):
+                    continue
+                items.append({
+                    "id": f"{src}:{m['id']}", "_src": src, "_key": str(m["id"]),
+                    "type": "email", "account": acc, "from": _clip(m.get("from"), 120),
+                    "to": _clip(m.get("to"), 160), "subject": _clip(m.get("subject"), 200),
+                    "snippet": _clip(m.get("snippet")), "date": m.get("date"),
+                    "unread": m.get("unread"), "labels": m.get("labels") or [],
+                    "_thread_id": m.get("thread_id"), "_raw_id": m["id"],
+                })
             horizon = now + timedelta(minutes=cfg.lookahead_minutes)
-            cal = (self._get(K_CALENDAR, {}) or {}).get("events") or []
-            for ev in cal:
+            cal = self._get(K_CALENDAR, {}) or {}
+            if cal.get("date") == now.date().isoformat():
+                self.unread.update({f"calendar of {k}": v for k, v in (cal.get("problems") or {}).items()})
+            for ev in cal.get("events") or []:
                 s = _parse_dt(ev.get("start"))
                 if s is None or not (now <= s <= horizon):
                     continue
@@ -1025,7 +1008,11 @@ class Proactive:
                        if callable(getattr(mod, f, None))), None)
             if fn is None:
                 continue
-            for it in _safe(lambda: fn(since_iso), []) or []:
+            try:
+                found = fn(since_iso) or []
+            except Exception as e:
+                found, self.unread[name] = [], _clip(str(e), 200) or type(e).__name__
+            for it in found:
                 if not isinstance(it, dict) or not it.get("id"):
                     continue
                 if self.store.seen(name, str(it["id"])):
@@ -1061,17 +1048,13 @@ class Proactive:
 
     def _connector_status(self) -> dict:
         out = {}
-        for name in CONNECTOR_NAMES:
+        for name in ("slack", "notion"):
             mod = _conn(self.connectors, name)
             if not self._configured(name):
                 continue      # never set up: not a problem to report every day
             if mod is not None and callable(getattr(mod, "status", None)):
-                st = _safe(lambda: mod.status(deep=False) if name == "google" else mod.status(), None)
-                if st not in (None, "ok") and st != {}:
-                    if isinstance(st, dict):
-                        st = {k: v for k, v in st.items() if v != "ok"}
-                        if not st:
-                            continue
+                st = _safe(mod.status, None)
+                if st not in (None, "ok", {}):
                     out[name] = st
         return out
 
@@ -1112,7 +1095,7 @@ class Proactive:
             "open_tasks": active,
             "waiting_on_user": waiting,
             "held_overnight": [{"title": p.get("title"), "body": p.get("body")} for p in pending],
-            "connector_problems": self._connector_status(),
+            "could_not_read": {**self._connector_status(), **self.unread},
         }
         try:
             out = self.think("brief", digest) or {}
@@ -1178,7 +1161,7 @@ class Proactive:
         since = last or now - max(check_interval(now, cfg), timedelta(hours=2))
         items = self._collect_new(since, now, cfg)
         result = {"at": _iso(now), "since": _iso(since), "new_items": len(items), "decision": "nothing",
-                  "reason": "", "notices": [], "tasks_added": [], "drafts": []}
+                  "reason": "", "notices": [], "tasks_added": [], "drafts": [], "not_read": dict(self.unread)}
         if not items:
             self._set(K_LAST_CHECK, _iso(now))
             result["reason"] = "nothing new"
@@ -1264,14 +1247,13 @@ class Proactive:
         ref = a.get("reply_to_item") or next(iter(a.get("source_ids") or []), "")
         it = by_id.get(ref)
         body = str(a.get("draft_body") or "").strip()
-        g = _conn(self.connectors, "google")
-        if not it or it.get("type") != "email" or not body or g is None:
+        if not it or it.get("type") != "email" or not body:
             log.info("draft skipped (item %r not an email in this digest, or empty body)", ref)
             return None
         subj = it.get("subject") or ""
         subj = subj if subj.lower().startswith("re:") else f"Re: {subj}".strip()
         to = it.get("from") or ""
-        res = _safe(lambda: g.create_draft(it["account"], to, subj, body, in_reply_to=it.get("_raw_id")), None)
+        res = _safe(lambda: self.mailcal.draft(it["account"], to, subj, body, it.get("_raw_id")), None)
         if not isinstance(res, dict):
             return None
         draft_id = res.get("id") or res.get("draft_id") or (res.get("draft") or {}).get("id")
