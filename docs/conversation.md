@@ -1,3 +1,8 @@
+---
+title: How a conversation works
+description: How Nova listens, works and talks at the same time, with the time each part takes, measured on one Mac.
+---
+
 # How Nova holds a conversation
 
 How Nova listens, works and talks at the same time, for readers who want to know what happens inside.

@@ -1,11 +1,11 @@
-# The website, https://abdulmunimjemal.github.io/nova/ : docs/ and mkdocs.yml. A pull request only checks that it builds.
+# The website, https://abdulmunimjemal.github.io/nova/ : docs/, website/ and mkdocs.yml. A pull request only checks that it builds.
 name: Docs
 on:
   push:
     branches: [main]
-    paths: [docs/**, mkdocs.yml, .github/workflows/docs.yml]
+    paths: [docs/**, website/**, mkdocs.yml, CHANGELOG.md, .github/workflows/docs.yml]
   pull_request:
-    paths: [docs/**, mkdocs.yml, .github/workflows/docs.yml]
+    paths: [docs/**, website/**, mkdocs.yml, CHANGELOG.md, .github/workflows/docs.yml]
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build the pages, and stop at a link that leads nowhere
         run: uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.0 mkdocs build --strict -d site
+      - name: Check every link and file of the finished pages, and that nothing comes from another host
+        run: python3 website/check.py site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name != 'pull_request'
         with:

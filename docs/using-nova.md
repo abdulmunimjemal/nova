@@ -1,3 +1,8 @@
+---
+title: What you can say
+description: Examples of what to say to Nova on a Mac, for the screen, your day, schedules and memory, and every way to stop it.
+---
+
 # What you can say
 
 Talk as you would to a person. There are no commands to learn: the lines on this page are examples, in any words and in 25
@@ -38,7 +43,10 @@ one again. To be asked every time, say "be careful with everything" (`safety.lev
 - "Remind me on Tuesday at quarter to three."
 - "When the market closes, tell me how it went."
 
-It is either something Nova says or something it does with all its tools. The window's Tasks page lists them.
+It is either something Nova says or something it does with all its tools. The window's Tasks page lists them:
+
+![The list of scheduled things on the Tasks page](pictures/app/schedules-light.webp#only-light){ width=1860 height=480 loading=lazy }
+![The list of scheduled things on the Tasks page](pictures/app/schedules-dark.webp#only-dark){ width=1860 height=480 loading=lazy }
 
 ## Your day
 

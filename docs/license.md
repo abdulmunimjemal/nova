@@ -1,3 +1,8 @@
+---
+title: Licence
+description: What you may do with Nova under the PolyForm Noncommercial licence, in plain words.
+---
+
 # Licence
 
 Nova's source is open for everyone to read, change and share. It is free for noncommercial use. Commercial use is not allowed.

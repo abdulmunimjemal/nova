@@ -1,3 +1,8 @@
+---
+title: When something is wrong
+description: What to check when Nova does not hear you, does nothing on the screen or stays silent, and how to report a problem.
+---
+
 # When something is wrong
 
 Start with this. It checks the permissions, your key, the models and Nova's own parts, and says what to do:

@@ -1,6 +1,8 @@
 ---
+title: Roadmap
 description: What comes next for Nova, the voice assistant for macOS.
 ---
+
 # Roadmap
 
 What is being worked on, in about this order. These are plans, not promises. Something missing?

@@ -1,24 +1,30 @@
-# The website: https://abdulmunimjemal.github.io/nova/ , made from docs/ by .github/workflows/docs.yml.
+# The website: https://abdulmunimjemal.github.io/nova/ , made by .github/workflows/docs.yml.
 #   uvx --from mkdocs==1.6.1 --with mkdocs-material==9.7.0 mkdocs serve
+# The pages are docs/*.md. The home page is website/theme/home.html. Then: python3 website/check.py site
 site_name: Nova
 site_url: https://abdulmunimjemal.github.io/nova/
-site_description: A voice assistant for the Mac that hears, speaks and works on your own computer. Free for personal use.
+site_description: A voice assistant that works your Mac for you. It hears, speaks and decides on your own computer. Free for noncommercial use.
 repo_url: https://github.com/abdulmunimjemal/nova
-repo_name: Nova on GitHub
-edit_uri: ""
-copyright: Free for noncommercial use. <a href="/nova/license/">What that means</a>
+repo_name: GitHub
+edit_uri: edit/main/docs/
+copyright: Source available, free for noncommercial use. <a href="/nova/license/">What that means</a>
 theme:
   name: material
+  custom_dir: website/theme
   font: false                 # no outside fonts: the pages load nothing from anybody else
   logo: pictures/mascot.svg
-  favicon: pictures/nova.png
+  favicon: pictures/favicon.png
+  icon:
+    edit: material/pencil-outline
   features:
     - navigation.sections
     - navigation.footer
     - navigation.top
     - toc.follow
     - content.code.copy
+    - content.action.edit
     - search.suggest
+    - search.highlight
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -34,6 +40,7 @@ extra:
   generator: false
 extra_css: [stylesheets/nova.css]
 plugins: [search]
+hooks: [website/hooks.py]
 validation:
   links: {not_found: warn, anchors: warn, unrecognized_links: warn}
 markdown_extensions:
@@ -41,11 +48,14 @@ markdown_extensions:
   - attr_list
   - md_in_html
   - tables
-  - toc: {permalink: true}
+  - toc: {title: On this page, permalink: true, permalink_title: Link to this part}
+  - pymdownx.highlight
   - pymdownx.superfences
   - pymdownx.details
+  - pymdownx.snippets: {check_paths: true}
 nav:
   - Home: index.md
+  - Documentation: overview.md
   - Start:
       - Getting started: getting-started.md
       - Choosing a model: models.md
@@ -58,5 +68,6 @@ nav:
   - Know:
       - Privacy: privacy.md
       - How a conversation works: conversation.md
-      - Roadmap: roadmap.md
       - Licence: license.md
+      - Roadmap: roadmap.md
+      - What is new: changelog.md

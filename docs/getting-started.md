@@ -1,3 +1,8 @@
+---
+title: Getting started
+description: From nothing to your first spoken request - what you need, the installer, the setup film, accounts, updating and removing Nova.
+---
+
 # Getting started
 
 From nothing to your first spoken request. Most of the time goes into downloads: about 2.3 GB of models, which arrive while you
@@ -51,7 +56,7 @@ The installer:
 
 ## 4. First-run setup
 
-<video controls preload="none" poster="../media/setup.jpg" aria-label="Nova's setup, step by step">
+<video controls preload="none" playsinline width="1040" height="720" poster="../media/setup.jpg" aria-label="Film of the setup, one minute and nine seconds, with captions">
   <source src="../media/setup.mp4" type="video/mp4">
   <track kind="captions" src="../media/setup.vtt" srclang="en" label="English" default>
 </video>
@@ -123,8 +128,8 @@ nova uninstall           take Nova off this Mac
 ## Mail, calendar and other services
 
 Nothing to set up when Claude Code is on your Mac: Nova looks once at what its accounts are connected to (Gmail, Calendar,
-Slack, Notion, Jira, GitHub and so on) and uses that. Ask "what can you reach?" to hear the list. These other ways are
-optional:
+Slack, Notion, Jira, GitHub and so on) and uses that. Ask "what can you reach?" to hear the list. When you only ask
+something, Nova gets only the tools that read, so a question cannot change anything. These other ways are optional:
 
 - **Gmail and Google Calendar, faster.** Install the Google Workspace command line tool (`gws`, from
   github.com/googleworkspace/cli) and sign in with `gws auth login`. Nova then reads mail and the calendar directly and

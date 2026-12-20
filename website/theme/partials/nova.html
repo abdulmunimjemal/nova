@@ -1,0 +1,54 @@
+{#- Nova's own drawings, as macros. The mascot is docs/pictures/mascot.svg, part for part; each copy on a page needs its own id. -#}
+{% macro mascot(id, class="") -%}
+<svg class="mascot {{ class }}" viewBox="0 0 64 64" aria-hidden="true">
+  <defs>
+    <radialGradient id="{{ id }}-body" cx="36%" cy="28%" r="80%">
+      <stop offset="0%" stop-color="#fbf8ff"/><stop offset="30%" stop-color="#d4c8ff"/>
+      <stop offset="64%" stop-color="#9d8cfb"/><stop offset="100%" stop-color="#6a57e6"/>
+    </radialGradient>
+    <radialGradient id="{{ id }}-glow"><stop offset="0%" stop-color="#fff3b0"/><stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <path class="m-antenna" d="M32 20 C32 15 33.5 11.5 35.5 8.6" fill="none" stroke="#8a77f2" stroke-width="1.8" stroke-linecap="round"/>
+  <circle class="m-glow" cx="36" cy="7.6" r="6" fill="url(#{{ id }}-glow)"/>
+  <path class="m-star" d="M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z" fill="#ffe27a"/>
+  <path d="M32 19 C46 19 52 30 52 40 C52 51 43.5 57 32 57 C20.5 57 12 51 12 40 C12 30 18 19 32 19 Z" fill="url(#{{ id }}-body)"/>
+  <ellipse cx="24.5" cy="27" rx="5" ry="2.8" fill="#fff" opacity=".55" transform="rotate(-24 24.5 27)"/>
+  <g class="m-eyes" fill="#1b1540"><ellipse cx="25.6" cy="40" rx="2.6" ry="3.4"/><ellipse cx="38.4" cy="40" rx="2.6" ry="3.4"/></g>
+  <ellipse cx="20.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+  <ellipse cx="43.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+  <path class="m-mouth" d="M29.2 46.4 Q32 48.6 34.8 46.4" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+</svg>
+{%- endmacro %}
+
+{#- The pointer Nova works with: the outline, colours and face of novakit/ui/overlay/cursor_art.py. -#}
+{% macro pointer(id, class="") -%}
+<svg class="pointer {{ class }}" viewBox="-5 -5 30 36" aria-hidden="true">
+  <defs><linearGradient id="{{ id }}-fill" x1=".1" y1="0" x2=".75" y2="1"><stop offset="0" stop-color="#fbf8ff"/><stop offset=".25" stop-color="#cec2ff"/><stop offset=".65" stop-color="#9684fa"/><stop offset="1" stop-color="#705ce8"/></linearGradient></defs>
+  <path d="M0 0V21L5.6 16.4 9.2 24.2 12.6 22.7 9.1 15.2 16 15Z" fill="#fff" stroke="#fff" stroke-width="4.2" stroke-linejoin="round"/>
+  <path d="M0 0V21L5.6 16.4 9.2 24.2 12.6 22.7 9.1 15.2 16 15Z" fill="url(#{{ id }}-fill)" stroke="url(#{{ id }}-fill)" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M2 4.5V11" stroke="#fff" stroke-opacity=".85" stroke-width="1.6" stroke-linecap="round"/>
+  <g fill="#241a5a"><rect x="3" y="10.1" width="2.4" height="3" rx="1.2"/><rect x="7.1" y="10.5" width="2.4" height="3" rx="1.2"/></g>
+  <g fill="#ff8cb6" fill-opacity=".75"><rect x="1.3" y="13.8" width="2.6" height="1.6" rx=".8"/><rect x="8.9" y="14.1" width="2.6" height="1.6" rx=".8"/></g>
+  <path d="M15.5 1.4Q16.4 4.1 19.1 5 16.4 5.9 15.5 8.6 14.6 5.9 11.9 5 14.6 4.1 15.5 1.4Z" fill="#ffe27a" stroke="#fff6cf" stroke-width=".5"/>
+</svg>
+{%- endmacro %}
+
+{#- One picture of the real app, light and dark. The theme shows one of them; the other is never downloaded. -#}
+{% macro shot(name, alt, w, h, sizes="100vw", small=true, phone=none, phone_w=0, phone_h=0) -%}
+{% for mode in ["light", "dark"] %}
+<picture class="only-{{ mode }}">
+  {% if phone %}<source media="(max-width: 40rem)" type="image/avif" srcset="{{ ('pictures/app/' ~ phone ~ '-' ~ mode ~ '.avif') | url }}" width="{{ phone_w }}" height="{{ phone_h }}">
+  <source media="(max-width: 40rem)" type="image/webp" srcset="{{ ('pictures/app/' ~ phone ~ '-' ~ mode ~ '.webp') | url }}" width="{{ phone_w }}" height="{{ phone_h }}">{% endif %}
+  <source type="image/avif" sizes="{{ sizes }}" srcset="{% if small %}{{ ('pictures/app/' ~ name ~ '-' ~ mode ~ '-s.avif') | url }} {{ (w / 2) | int }}w, {% endif %}{{ ('pictures/app/' ~ name ~ '-' ~ mode ~ '.avif') | url }} {{ w }}w">
+  <img src="{{ ('pictures/app/' ~ name ~ '-' ~ mode ~ '.webp') | url }}" width="{{ w }}" height="{{ h }}" alt="{{ alt }}" loading="lazy" decoding="async">
+</picture>
+{% endfor %}
+{%- endmacro %}
+
+{% macro play() -%}
+<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6.5 4.2v11.6a.8.8 0 0 0 1.2.7l9.2-5.8a.8.8 0 0 0 0-1.4L7.7 3.5a.8.8 0 0 0-1.2.7Z"/></svg>
+{%- endmacro %}
+
+{% macro copy(id) -%}
+<button class="copy" type="button" data-copy="{{ id }}" aria-label="Copy the command"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9.5" height="9.5" rx="2.4"/><path d="M13 7V5.9a2.4 2.4 0 0 0-2.4-2.4H5.9a2.4 2.4 0 0 0-2.4 2.4v4.7A2.4 2.4 0 0 0 5.9 13H7"/></svg><span>Copy</span></button>
+{%- endmacro %}

@@ -1,0 +1,16 @@
+{% extends "main.html" %}
+{% import "partials/nova.html" as nova %}
+{% block site_nav %}{% endblock %}
+{% block content %}
+<div class="lost">
+  {{ nova.mascot("lost", "asleep") }}
+  <h1>Nova looked on every screen. This page is not there.</h1>
+  <p>The address may be old, or have a typing mistake. Try one of these, or search with the field above.</p>
+  <ul>
+    <li><a href="{{ config.site_url }}">The front page</a></li>
+    <li><a href="{{ config.site_url }}getting-started/">Getting started</a></li>
+    <li><a href="{{ config.site_url }}using-nova/">What you can say</a></li>
+    <li><a href="{{ config.site_url }}troubleshooting/">When something is wrong</a></li>
+  </ul>
+</div>
+{% endblock %}
