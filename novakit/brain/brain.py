@@ -32,7 +32,7 @@ from novakit.brain.prompts import SYSTEM
 from novakit.brain.safety_glue import SafetyGlueMixin
 from novakit.brain.tools import BrainToolsMixin, TOOLS
 from novakit.brain import tools as tools_mod
-from novakit.brain import parallel
+from novakit.brain import mail_tools, parallel
 from novakit.brain import providers
 from novakit.brain.providers import runtime_errors
 from novakit.brain.providers import wire
@@ -499,13 +499,18 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
         if agents_cfg.get("delegate", True) and agents_cfg.get("actions", True):
             try:
                 d = tools_mod.delegate_tool
-                action = d.action_tool() if d is not None else None   # None when Claude Code has no MCP servers
+                action = d.action_tool(self) if d is not None else None   # None when nothing is connected
             except Exception:
                 action = None
         if action is None:
             off.add("agent_action")  # off (agents.actions), or no service to act in
-        return [action if (t["name"] == "agent_action" and action is not None) else t
-                for t in TOOLS if t["name"] not in off]
+        # What is not connected is not offered: the model works in the app on the screen instead.
+        off |= mail_tools.missing(self)
+        engine = getattr(getattr(self, "nova", None), "proactive", None)
+        if engine is not None and not engine.has_connector():
+            off |= {"check_now", "morning_brief"}
+        instead = {"agent_action": action, "meeting": tools_mod.meeting_mod.tool("calendar" not in off)}
+        return [instead.get(t["name"]) or t for t in TOOLS if t["name"] not in off]
     # -------------------------------------------------------- one model call, streamed
     def account_error(self, e, result: dict, network: bool = False) -> bool:
         """A refused key, no credit, offline...: one plain sentence with the fix goes to result["problem"] (said

@@ -25,6 +25,17 @@ def test_return_in_a_message_box_when_asked_to_reply():
     assert v["verdict"] == "allow"
 
 
+def test_the_judge_hears_the_step_in_plain_words():
+    heard = []
+    relaxed.apply(ASK_SEND, "left_click", {}, {"task": "write Maya back", "target": SEND_BTN, "front_app": "Mail",
+                                                  "window_title": "To Maya", "last_typed": "Two works."},
+                  "relaxed", asked=lambda task, step: heard.append(step))
+    relaxed.apply({"verdict": "ask", "reason": "Return sends the message"}, "key", {"key": "return"}, {"task": "x"}, "relaxed",
+                  asked=lambda task, step: heard.append(step))
+    assert heard == ['click the button "Send" in Mail, window "To Maya", with the words: Two works.',
+                     "Return sends the message; return; key"]
+
+
 def test_unrequested_send_still_asks():
     v = relaxed.apply(ASK_SEND, "left_click", {}, {"task": "open my messages", "target": SEND_BTN}, "relaxed")
     assert v["verdict"] == "ask"

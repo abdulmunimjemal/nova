@@ -77,7 +77,7 @@ def text(client=None, settings: dict | None = None) -> str:
                      "and notes, with pictures of shared screens unless you turn that off. Text and notes are kept on this Mac; "
                      "sound and pictures are not.")
     if checks.get("enabled", True) and checks.get("services"):
-        lines.append("- Every hour or so your Claude Code looks for news in the services you connected to it, under your account; what it "
+        lines.append("- Every hour or so Nova looks for news in the services you connected in other programs, under your accounts; what it "
                      f"finds goes to {dest} (checks.services).")
     if (s.get("agents") or {}).get("delegate", True):
         lines.append("- When Nova hands a job to your own Claude Code or Codex, the question goes to that tool's "

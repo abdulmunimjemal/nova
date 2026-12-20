@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>The film of Nova at work</title><style>
+@font-face{font-family:"Google Sans Flex";src:url("../../docs/fonts/google-sans-flex-round.woff2") format("woff2");font-weight:400 700}
+[hidden]{display:none!important}
+*{box-sizing:border-box;margin:0}body{width:1600px;height:1000px;overflow:hidden;font-family:-apple-system,system-ui;color:#1c1535;
+background:radial-gradient(1200px 620px at 78% 8%,#ffe9cf 0,#ffe9cf00 70%),linear-gradient(#e6dffb 0,#f3e4f1 38%,#d9c9f6 66%,#9c87ec 100%)}
+#win{position:absolute;left:210px;top:36px;width:1180px;height:783px;border-radius:14px;overflow:hidden;background:#fff;box-shadow:0 30px 80px #3a2a8a55,0 0 0 1px #3a2a8a22;transition:none}
+#bar{height:32px;background:#f1eef8;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:#5d5678;position:relative}
+#bar i{position:absolute;top:10px;width:12px;height:12px;border-radius:50%}#shot{display:block;width:1180px;height:751px}
+#ptr{position:absolute;width:30px;height:30px;margin:-15px;border-radius:50%;background:#6250de44;border:2.5px solid #6250de}
+#ring{position:absolute;width:30px;height:30px;margin:-15px;border-radius:50%;border:3px solid #6250de}
+#say{position:absolute;left:210px;right:210px;bottom:34px;height:112px;border-radius:30px;background:#ffffffd9;box-shadow:0 14px 44px #3a2a8a33;display:flex;align-items:center;padding:0 168px 0 158px}
+#say p{font:600 29px/1.24 "Google Sans Flex",sans-serif;letter-spacing:-.01em;text-wrap:balance}#say.nova p{color:#4a36c4}#say .soon{opacity:.16}
+#clock{position:absolute;right:34px;text-align:right;font:600 26px/1 "Google Sans Flex",sans-serif;font-variant-numeric:tabular-nums;color:#4a36c4}#clock small{display:block;font:500 13px/1.3 system-ui;color:#6c6488;margin-top:5px}
+#mascot{position:absolute;left:214px;bottom:38px;width:138px}#mascot svg{display:block;width:100%;overflow:visible}
+#end{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:20px;background:linear-gradient(#2a2160,#17122e);color:#fff}#end svg{width:210px}#end h1{font:700 74px/1 "Google Sans Flex",sans-serif;letter-spacing:-.03em}#end p{font-size:27px;color:#cfc6f5}
+</style></head><body><div id="win"><div id="bar"><i style="left:14px;background:#ee6a5f"></i><i style="left:34px;background:#f5bd4f"></i><i style="left:54px;background:#61c454"></i><span id="title"></span></div>
+<img id="shot" alt=""><div id="ring"></div><div id="ptr"></div></div>
+<div id="say"><p id="words"></p><div id="clock"><span></span><small>since you<br>finished</small></div></div><div id="mascot"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+          <defs>
+            <radialGradient id="mBody" cx="36%" cy="28%" r="80%">
+              <stop offset="0%" stop-color="#fbf8ff"/><stop offset="30%" stop-color="#d4c8ff"/>
+              <stop offset="64%" stop-color="#9d8cfb"/><stop offset="100%" stop-color="#6a57e6"/>
+            </radialGradient>
+            <radialGradient id="mGlow"><stop offset="0%" stop-color="#fff3b0"/><stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+          </defs>
+          <path class="m-antenna" d="M32 20 C32 15 33.5 11.5 35.5 8.6" fill="none" stroke="#8a77f2" stroke-width="1.8" stroke-linecap="round"/>
+          <circle class="m-glow" cx="36" cy="7.6" r="6" fill="url(#mGlow)"/>
+          <path class="m-star" d="M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z" fill="#ffe27a"/>
+          <path d="M32 19 C46 19 52 30 52 40 C52 51 43.5 57 32 57 C20.5 57 12 51 12 40 C12 30 18 19 32 19 Z" fill="url(#mBody)"/>
+          <ellipse cx="24.5" cy="27" rx="5" ry="2.8" fill="#fff" opacity=".55" transform="rotate(-24 24.5 27)"/>
+          <g class="m-eyes" fill="#1b1540">
+            <ellipse cx="25.6" cy="40" rx="2.6" ry="3.4"/><ellipse cx="38.4" cy="40" rx="2.6" ry="3.4"/>
+          </g>
+          <ellipse cx="20.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+          <ellipse cx="43.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+          <path class="m-mouth" d="M29.2 46.4 Q32 48.6 34.8 46.4" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+</div>
+<div id="end" hidden><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+          <defs>
+            <radialGradient id="eBody" cx="36%" cy="28%" r="80%">
+              <stop offset="0%" stop-color="#fbf8ff"/><stop offset="30%" stop-color="#d4c8ff"/>
+              <stop offset="64%" stop-color="#9d8cfb"/><stop offset="100%" stop-color="#6a57e6"/>
+            </radialGradient>
+            <radialGradient id="eGlow"><stop offset="0%" stop-color="#fff3b0"/><stop offset="100%" stop-color="#ffd76a" stop-opacity="0"/></radialGradient>
+          </defs>
+          <path class="m-antenna" d="M32 20 C32 15 33.5 11.5 35.5 8.6" fill="none" stroke="#8a77f2" stroke-width="1.8" stroke-linecap="round"/>
+          <circle class="m-glow" cx="36" cy="7.6" r="6" fill="url(#eGlow)"/>
+          <path class="m-star" d="M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z" fill="#ffe27a"/>
+          <path d="M32 19 C46 19 52 30 52 40 C52 51 43.5 57 32 57 C20.5 57 12 51 12 40 C12 30 18 19 32 19 Z" fill="url(#eBody)"/>
+          <ellipse cx="24.5" cy="27" rx="5" ry="2.8" fill="#fff" opacity=".55" transform="rotate(-24 24.5 27)"/>
+          <g class="m-eyes" fill="#1b1540">
+            <ellipse cx="25.6" cy="40" rx="2.6" ry="3.4"/><ellipse cx="38.4" cy="40" rx="2.6" ry="3.4"/>
+          </g>
+          <ellipse cx="20.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+          <ellipse cx="43.5" cy="45.5" rx="3" ry="1.8" fill="#ff8cb6" opacity=".55"/>
+          <path class="m-mouth" d="M29.2 46.4 Q32 48.6 34.8 46.4" fill="none" stroke="#1b1540" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+<h1>Say it, and your Mac does it.</h1><p>Nova, for macOS</p></div>
+<script>
+const $=s=>document.querySelector(s),ease=x=>1-Math.pow(1-x,3),K=1180/1100;let last='';
+// One picture of the film: {shot, title, who, words, spoken (how many are said), clock, pointer, press (0..1), t, fade, end}
+window.show=async f=>{$('#end').hidden=!f.end;if(f.end){$('#end').style.opacity=f.fade;return}
+ if(f.shot!==last){const i=$('#shot');i.src=f.shot;await i.decode();last=f.shot}
+ $('#title').textContent=f.title;$('#win').style.opacity=$('#say').style.opacity=f.fade;$('#win').style.transform=`translateY(${(1-f.fade)*14}px)`;
+ $('#say').className=f.who;const w=f.words.split(' ');$('#words').replaceChildren(...w.flatMap((x,i)=>{const s=document.createElement('span');s.textContent=x;s.className=i<f.spoken?'':'soon';return[s,' ']}));
+ $('#clock').style.visibility=f.clock===null?'hidden':'';if(f.clock!==null)$('#clock span').textContent=f.clock.toFixed(1)+' s';
+ const p=f.pointer;$('#ptr').hidden=$('#ring').hidden=!p;if(p){for(const e of[$('#ptr'),$('#ring')]){e.style.left=p[0]*K+'px';e.style.top=p[1]*K+32+'px'}
+  $('#ptr').style.transform=`scale(${f.press===null?1:.72+.28*f.press})`;$('#ring').style.opacity=f.press===null?0:1-f.press;$('#ring').style.transform=`scale(${1+(f.press||0)*1.8})`}
+ const b=f.t%4.2,open=b>4.05?.12:1;$('#mascot .m-eyes').style.cssText=`transform-origin:32px 40px;transform:scaleY(${open})`;
+ $('#mascot').style.transform=`translateY(${Math.sin(f.t*1.5)*3}px)`;
+ $('#mascot .m-mouth').style.cssText=`transform-origin:32px 47px;transform:scaleY(${f.talk?1+1.5*Math.abs(Math.sin(f.t*11)):1})`;$('#mascot .m-glow').style.opacity=f.who==='you'&&f.talk?1:.55}
+</script></body></html>

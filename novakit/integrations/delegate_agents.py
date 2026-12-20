@@ -36,7 +36,7 @@ import threading
 from pathlib import Path
 from novakit.safety import redact
 from novakit.setup import doctor
-from novakit.integrations import agent_mcp
+from novakit.integrations import mcp_find
 try:
     from novakit.integrations import agents_bridge             # Hermes and OpenClaw: found and asked through it
 except Exception:                                              # Nova runs without it
@@ -86,11 +86,11 @@ def _action_command(agent: dict, servers: tuple[str, ...], others: tuple[str, ..
                     deny: tuple[str, ...]) -> list[str]:
     """Claude Code with the tools of these MCP servers (with allow: only the tools in it) and every other one denied."""
     allowed = list(READ_TOOLS) + (list(allow) if allow is not None
-                                  else [agent_mcp.tool_prefix(s) + "*" for s in servers])
+                                  else [mcp_find.tool_prefix(s) + "*" for s in servers])
     denied = list(DENY_READ_ONLY) + list(deny)
     for o in others:
         if o not in servers:
-            denied += [agent_mcp.tool_prefix(o)[:-2], agent_mcp.tool_prefix(o) + "*"]
+            denied += [mcp_find.tool_prefix(o)[:-2], mcp_find.tool_prefix(o) + "*"]
     cmd = [agent["exe"], "-p", "--output-format", "json", "--allowedTools", ",".join(allowed),
            "--disallowedTools", ",".join(denied)]
     if "--permission-prompts" in _flags(agent):

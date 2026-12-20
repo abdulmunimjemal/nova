@@ -51,7 +51,7 @@ Keys are written as `group.name`. The defaults below are the values a new instal
 |---|---|
 | `brief.*` | The morning brief: `enabled` (on), `time` (08:30). It runs once a day, the first time the Mac is in use after that time. |
 | `quiet_hours` | When Nova stays silent (22:00 to 07:00). `urgent_breaks_quiet_hours` (on) lets truly urgent items through. |
-| `checks.*` | Background checks of mail, calendar, Slack and Notion: `enabled`, `busy_days`, `busy_start`, `busy_end`, `busy_every_min` (30), `other_every_min` (120), `style` (quiet, balanced, eager). `services` (off): also look for news in the services you connected to Claude Code (Jira, Slack, Notion and so on), in every account, with look-up tools only, at most every `services_every_min` (60); `services_skip` leaves some out. |
+| `checks.*` | Background checks of mail, calendar, Slack and Notion: `enabled`, `busy_days`, `busy_start`, `busy_end`, `busy_every_min` (30), `other_every_min` (120), `style` (quiet, balanced, eager). `services` (off): also look for news in the services you connected in other programs (Jira, Slack, Notion and so on), in every account, with look-up tools only, at most every `services_every_min` (60); `services_skip` names services Nova leaves alone everywhere: it does not start them, read them or act in them. |
 | `rules` | Your standing rules, in your own words ("Anything from Sam counts as important"). Add and remove them by voice. |
 | `speak_policy` | When Nova speaks on its own versus showing a notification. |
 | `catch_up.*` | The "while you were away" summary after a sleep or restart: `enabled`, `grace_min`. |
@@ -110,8 +110,8 @@ is done. Change, pause or remove any of them by voice; the window's Tasks page l
 
 | Group or key | What it controls |
 |---|---|
-| `accounts.*` | Google accounts (through the `gws` tool's config folders), `slack` and `notion` (token files), each with `enabled`. |
-| `agents.*` | Coding agents and other assistants: `delegate` (on), `delegate_prefer` (auto, claude, codex), `delegate_timeout_s`, `delegate_can_edit` (off), `actions` (act or look things up in the services connected there), and the read-only memory bridge to Hermes and OpenClaw (`hermes`, `openclaw`, `share`, `never_share`). |
+| `accounts.*` | All optional: mail, calendar and other services you connected in another program work without them. Google accounts (through the `gws` tool's config folders, a quicker way), `slack` and `notion` (token files), each with `enabled`. |
+| `agents.*` | Coding agents and other assistants: `delegate` (on), `delegate_prefer` (auto, claude, codex), `delegate_timeout_s`, `delegate_can_edit` (off), `actions` (act or look things up in the services you connected in any program), and the read-only memory bridge to Hermes and OpenClaw (`hermes`, `openclaw`, `share`, `never_share`). |
 | `meetings.*` | Calls. Before: `brief` (on), `brief_minutes` (5), `look_up` (on: briefs and answers may look in your mail, files and messages). How help starts: `assist` (ask, always, notes_only, off), `auto_help` (off, few, many), `length`, `about_me`, `web_search`, `screen`, `read_shared_screen`, `names`, `code_agent`, `max_cost_usd`. What stays: `notes`, `store` (keep, notes_only, nothing), `keep_transcript_days` (30), `my_words` (always, when_unmuted, never), `remember`. Also `enabled`, `speak` (off), `hide_when_sharing`, `apps` (always a call), `ignore_apps` (never one). |
 | `hotkeys.meeting_*` | In a call: `meeting_say` (words to say now), `meeting_catch_up`, `meeting_panel` (show or hide the meeting window). |
 | `mcp.*` | Nova's MCP server for other agents: `enabled` (off), `port` (8766), `mode` (dry-run, guide, drive), `drive_consent` (only you can set it). |

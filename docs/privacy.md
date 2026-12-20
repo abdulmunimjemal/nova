@@ -53,10 +53,11 @@ a local server.
 | Reply text | your cloud voice provider | only with a cloud voice (`voice.engine`) |
 | City, region, country, time zone (never coordinates) | your model provider's web search | when `location.share_city_with_search` is on (default) |
 | A location point | Apple's geocoder | when `location.geocoder` is `apple` (default); `offline` uses a built-in city list |
-| Mail and calendar requests | Google, through your own `gws` sign-in | when a Google account is set up |
+| Mail and calendar requests | the mail or calendar service you connected in another program (or Google, through your own `gws` sign-in); what is found goes to your model provider | when you ask, before meetings, for the brief, and with the regular checks (`checks.enabled`) |
 | Slack and Notion requests | Slack, Notion, with your tokens | when those accounts are on |
 | A question or job | your coding agent's own provider, under your account | when Nova hands a job to Claude Code or Codex |
-| What is new in the services you connected to Claude Code | Claude Code's provider, under your account, with look-up tools only; what it found goes to your model provider | when you ask what is new, and every hour with `checks.services` on (off by default). To know what is there, Nova once looks through the accounts of Claude Code on this Mac and lists their services |
+| A look or an action in a service you connected in another program (Codex, Claude Code or any program that keeps MCP servers in its settings) | that service, under your account there; the names of its tools and what they return go to your model provider. What only Claude Code reaches runs through Claude Code, with its provider | when you ask, and every hour with `checks.services` on (off by default), then with look-up tools only |
+| The names of those services and their tools | your model provider (for Claude Code: its provider) | once when they are found, never before you agreed in setup, to learn what they are called and which tools only look |
 | What a schedule needs to know (like "sunset", with your city) | your model provider's web search | when you schedule something whose times have to be looked up, and again before they run out |
 | Model downloads | Hugging Face, GitHub | during setup, and when you pick another local model |
 | Update checks | the feed you set in `updates.source` | only when `updates.check_daily` is on (off by default) |
@@ -92,6 +93,10 @@ from your Google account is written as a draft and sent only when you say so.
 - **Coding agents:** `agents.delegate` (on). Questions about your folders are read-only unless `agents.delegate_can_edit` is on.
   `agents.build_jobs` (on): when you ask for something to be made, the agent works in a new folder under `Documents/Nova Work`,
   with permission to write files, run commands and use the web, without asking about each. Only you can start that, by asking.
+- **Services from other programs:** Nova looks in the settings files of programs on this Mac for services you connected there
+  and uses them as they are (`agents.actions`, on). It keeps their names and the names of their tools, never a key, token or
+  header: those are read from the program's own file when a service is started and given only to that service. Sign-ins of
+  Codex and Claude Code stay inside those programs. Leave a service out in Settings, or with `checks.services_skip`.
 - **Other assistants:** if Hermes or OpenClaw is installed, Nova imports what they know about you and re-reads it
   when it changes, read-only. Writing back into their memory is opt-in (`agents.share` set to `both`). Turn the
   import off with `agents.hermes.enabled` and `agents.openclaw.enabled`.

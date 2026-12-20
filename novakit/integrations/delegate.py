@@ -33,12 +33,13 @@ from typing import Callable
 from novakit.core import paths, store
 from novakit.core.log import log as nova_log
 from novakit.settings import background_model
-from novakit.setup import doctor
-from novakit.integrations import delegate_folders, services as services_mod     # what the user connected to their agents
+from novakit.setup import doctor, flow
+from novakit.integrations import delegate_folders, service_accounts, service_links, services as services_mod     # what the user connected
 from novakit.integrations.delegate_agents import CODERS, AgentsMixin, norm_agent
 from novakit.integrations.delegate_memory import MODEL_RE, LastRunMixin
 from novakit.integrations.delegate_run import Job, RunMixin, Started
 from novakit.integrations.delegate_services import ServicesMixin
+from novakit.brain.decide.decide import quiet_thinking, thinking_from_error
 from novakit.brain.providers import wire
 
 DEFAULT_TIMEOUT, MAX_TIMEOUT = 3600, 4 * 3600   # one job: an hour by default, at most four
@@ -85,10 +86,11 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         self._seq = 0
         self.job: Job | None = None      # the last job started
         self.last: Job | None = None     # the last job finished
-        self.memory = None               # Nova's long-term memory (get() sets it): how each agent is to be run
         self.advise: Callable[..., dict] | None = None    # (system, what, schema) -> dict: the background model
+        self.memory = None               # Nova's long-term memory (get() sets it): how each agent is to be run
         self.services = services_mod.Services(settings, run=self.service_run, status=self.account_status,
-                                              home=home, log=self.log)
+                                              links=service_links.Links(home, self.codex_run, self.log), home=home, log=self.log)
+        self.services.claude_here = lambda: bool(self.finder("claude", self.env, self.home))
         self._raise_old_timeout_once()
         atexit.register(self.shutdown)
 
@@ -173,16 +175,16 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         if model and not MODEL_RE.match(model):
             return f"Not started: '{model[:80]}' is not a model name."
         if str(account or "").strip() and not agent:     # the account says which agent
-            agent = next((c for c in CODERS if services_mod.find_account(account, c, self.home)), "")
+            agent = next((c for c in CODERS if service_accounts.find_account(account, c, self.home)), "")
         pick, why = self.choose(agent)
         if pick is None:
             return why
         acct = None
         if str(account or "").strip():
-            acct = services_mod.find_account(account, pick["id"], self.home)
+            acct = service_accounts.find_account(account, pick["id"], self.home)
             if acct is None:
                 return (f"Not started: {pick['label']} has no one account called {account}. It has: "
-                        + ", ".join(a["name"] for a in services_mod.accounts(pick["id"], self.home)) + ".")
+                        + ", ".join(a["name"] for a in service_accounts.accounts(pick["id"], self.home)) + ".")
         jid, num = self._next_id(pick["id"])
         build = mode == "build"
         can_edit = build or c["can_edit"]
@@ -315,7 +317,7 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         words = {"ready": "signed in", "unknown": "found (sign-in state unknown)", "signed_out": "not signed in",
                  "found": "found (asked through the agents bridge, only when the user names it)"}
         c = self.cfg()
-        accounts = {k: [a["name"] for a in services_mod.accounts(k, self.home)] for k in found if k in CODERS}
+        accounts = {k: [a["name"] for a in service_accounts.accounts(k, self.home)] for k in found if k in CODERS}
         return ("Agents I can ask: " + "; ".join(
             f"{v['label']}: {words[v['state']]}" + (f", accounts {', '.join(accounts[k])}" if len(accounts.get(k, ())) > 1
                                                     else "") for k, v in found.items())
@@ -331,20 +333,37 @@ def get(brain) -> Delegator:
         d = Delegator(brain.settings, log=nova_log)
         d.memory = getattr(brain, "memory", None)
         d.services.state = getattr(brain, "store", None)
-        d.advise = _adviser(brain)
+        d.services.agreed = lambda: bool(flow.SetupStore(paths.data_dir() / "onboarding.json").load().get("consent"))
+        d.services.ask = _asker(brain)
+        d.advise = d.services.advise = _adviser(d.services.ask)
         brain.delegator = d
     return d
 
 
-def _adviser(brain) -> Callable[..., dict]:
+def _asker(brain) -> Callable:
+    """One request to the background model, on whatever provider Nova uses. quiet: with the least thinking it takes."""
+    def ask(quiet: bool = False, **kw):
+        model = background_model(brain.settings.get())
+        how = quiet_thinking(model) if quiet else {"thinking": {"type": "adaptive"}}
+
+        def send(how: dict):
+            return brain.keys.client.beta.messages.create(model=model, betas=["server-side-fallback-2026-07-01"], fallbacks="default", **{
+                **kw, **how, "output_config": {"effort": "low", **how.get("output_config", {}), **kw.get("output_config", {})}})
+        try:
+            return send(how)
+        except Exception as e:
+            other = thinking_from_error(model, e, how)
+            if other is None:
+                raise
+            return send(other)
+    return ask
+
+
+def _adviser(ask: Callable) -> Callable[..., dict]:
     """One small question to the background model, answered as the schema says."""
-    def ask(system: str, what: dict, schema: dict) -> dict:
-        resp = brain.keys.client.beta.messages.create(
-            model=background_model(brain.settings.get()), max_tokens=4000, system=system,
-            messages=[{"role": "user", "content": json.dumps(what, ensure_ascii=False)}],
-            thinking={"type": "adaptive"},
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}},
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+    def advise(system: str, what: dict, schema: dict) -> dict:
+        resp = ask(max_tokens=8000, system=system, messages=[{"role": "user", "content": json.dumps(what, ensure_ascii=False)}],
+                   output_config={"format": {"type": "json_schema", "schema": schema}})
         text = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
         return wire.loads_json(text) if text else {}
-    return ask
+    return advise

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from novakit.brain.memory import history as history_mod
 from novakit.setup import doctor
-from novakit.ui import meetings_api, setup_api
+from novakit.ui import connections, meetings_api, setup_api
 from novakit.ui.api_errors import BadRequest, NotFound
 
 CONTROL_COMMANDS = {"brief_now", "pause_listening", "resume_listening", "status", "stop", "listen", "retry", "live"}
@@ -120,6 +120,14 @@ def _app(b, method, parts, _q, body):
             return b.permissions()
         case ("POST", ["permissions", "open"]):
             return b.open_permission(str(body.get("name", "")))
+        case ("GET", ["connections"]):
+            return connections.view(b, b.control)
+        case ("POST", ["connections"]):
+            return connections.view(b, b.control, str(body.get("do") or "status"))
+        case ("PATCH", ["connections"]):
+            if not isinstance(body.get("use"), bool) or not body.get("name"):
+                raise BadRequest("Say which service, and use true or false.")
+            return connections.use(b, str(body["name"]), body["use"])
         case ("GET", ["login"]):
             return b.login()
         case ("PATCH", ["login"]):

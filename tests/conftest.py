@@ -81,10 +81,12 @@ def _no_live_mac_state(request, monkeypatch):
 def _no_real_agent_configs(monkeypatch, tmp_path):
     """No test reads the real ~/.claude.json or ~/.codex: the MCP server list looks in an empty tmp home."""
     try:
-        from novakit.integrations import agent_mcp
-        monkeypatch.setattr(agent_mcp, "HOME", tmp_path / "no-agent-home")    # never created: nothing there
-        monkeypatch.setattr(agent_mcp, "KNOWN", tmp_path / "claude-mcp.json")
-        agent_mcp.clear_cache()
+        from novakit.integrations import mcp_find
+        monkeypatch.setattr(mcp_find, "HOME", tmp_path / "no-agent-home")    # never created: nothing there
+        monkeypatch.setattr(mcp_find, "KNOWN", tmp_path / "claude-mcp.json")
+        mcp_find.clear_cache()
+        from novakit.integrations.connectors import google
+        monkeypatch.setattr(google, "CONFIG_ROOT", tmp_path / "no-gws-accounts")
     except Exception:
         pass
     yield

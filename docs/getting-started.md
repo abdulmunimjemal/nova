@@ -127,16 +127,21 @@ nova uninstall           take Nova off this Mac
 
 ## Mail, calendar and other services
 
-Nothing to set up when Claude Code is on your Mac: Nova looks once at what its accounts are connected to (Gmail, Calendar,
-Slack, Notion, Jira, GitHub and so on) and uses that. Ask "what can you reach?" to hear the list. When you only ask
-something, Nova gets only the tools that read, so a question cannot change anything. These other ways are optional:
+There is nothing to set up. If you connected Gmail, a calendar, Notion, GitHub, Slack or anything else to Codex, Claude Code or
+another program that keeps MCP servers on your Mac, Nova finds it after you agree in setup and uses it as it is. Your sign-ins
+stay in those programs. Setup shows what was found and what still needs a sign-in there.
+
+Ask "what's on my calendar tomorrow?" or "any mail from Sam?". When you only ask something, Nova gets only the tools that read,
+so a question cannot change anything. In Settings, under Connected services, you can look again or switch a service off.
+
+Nothing connected yet? Connect a service in one of those programs, then choose "Look again". Until then Nova works with mail and
+calendars in the app on your screen. These other ways are optional:
 
 - **Gmail and Google Calendar, faster.** Install the Google Workspace command line tool (`gws`, from
-  github.com/googleworkspace/cli) and sign in with `gws auth login`. Nova then reads mail and the calendar directly and
-  writes drafts. Each gws config folder is one account: `~/.config/gws` is "default", and a second account signed
-  in with `GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-school gws auth login` is "school". Rename accounts or set
-  a quota project in `~/.config/voice-assistant/connectors.json`. The regular checks of mail and calendar, and the brief before
-  a meeting, use this way for now.
+  github.com/googleworkspace/cli) and sign in with `gws auth login`. Nova then reads mail and the calendar directly. Each gws
+  config folder is one account: `~/.config/gws` is "default", and a second account signed in with
+  `GOOGLE_WORKSPACE_CLI_CONFIG_DIR=~/.config/gws-school gws auth login` is "school". Rename accounts or set a quota project in
+  `~/.config/voice-assistant/connectors.json`.
 - **Slack and Notion with your own token.** Put it in `~/.config/voice-assistant/keys/slack` or `.../notion` and turn on
   `accounts.slack.enabled` or `accounts.notion.enabled`.
 - **Coding agents.** If Claude Code (`claude`) or Codex (`codex`) is installed and signed in, Nova finds it. Ask

@@ -51,9 +51,9 @@ from novakit.brain.decide import local as local_decider  # the local decision mo
 from novakit.settings import meetings as meetings_settings
 from novakit.assistant import todo as todo_mod
 from novakit.assistant import catchup  # while you were away: what came due during a sleep or while Nova was off
-from novakit.integrations import delegate  # the user's own Claude Code and Codex
+from novakit.integrations import delegate, mailcal  # the user's own Claude Code and Codex; their mail and calendar
 from novakit.integrations import mcp_server  # other agents use Nova's screen (off unless mcp.enabled)
-from novakit.integrations import services as services_mod  # what the user connected to their own agents
+from novakit.integrations import service_accounts  # what the user connected to programs of theirs
 try:
     from novakit.integrations import agents_bridge    # Hermes and OpenClaw share memory with Nova, jobs handed to them
 except Exception:                       # Nova runs without it
@@ -151,7 +151,8 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
                     on_success=lambda: runtime_errors.TRACKER.succeeded(getattr(self.keys, "vendor", "") or "anthropic"))
                 services = delegate.get(self.brain).services
                 services.read_elsewhere = self._mail_read_here
-                self.proactive = proactive.Proactive(self.brain.store, st, connectors, think, self.deliver, services=services)
+                self.proactive = proactive.Proactive(self.brain.store, st, connectors, think, self.deliver, services=services,
+                                                     mailcal=mailcal.get(self.brain))
             except Exception as e:
                 log(f"(proactive engine unavailable: {e})")
         threading.Thread(target=self._catch_up_reflection, daemon=True).start()
@@ -621,15 +622,23 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
         """The addresses whose mail and calendar Nova reads itself, so the look at the services leaves them out."""
         return connectors.google.signed_in_emails()
 
+    def _connections(self, do: str) -> dict:
+        services = delegate.get(self.brain).services
+        if do == "look":
+            services.look_again()
+        elif do == "due" and not services.scanning:
+            threading.Thread(target=self._learn_services, daemon=True, name="nova-services-scan").start()
+        return {"ok": True, "looking": do != "status" or services.scanning}
+
     def _learn_services(self):
-        """Which services the user connected to their Claude Code accounts, so Nova uses those and asks for no sign-in of
-        its own. Looked at once and kept; only an account that changed is looked at again."""
+        """Which services the user connected to a program of theirs, so Nova uses those and asks for no sign-in of its own.
+        Looked at once and kept; only a place that changed is looked at again."""
         try:
             rows = delegate.get(self.brain).services.scan()
             if rows:
-                log(f"  (services through Claude Code: {services_mod.summary(rows)})")
+                log(f"  (their services: {service_accounts.summary(rows)})")
         except Exception as e:
-            log(f"  (services through Claude Code unknown: {type(e).__name__})")
+            log(f"  (their services are unknown: {type(e).__name__})")
 
     def _overlay_event(self, ev: dict):
         """Mascot events (background thread): double-click opens the Nova window."""
@@ -705,6 +714,8 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
             return {"ok": True}
         if c == "setup_check":       # setup's last page: does everything work?
             return self.setup_check(bool(cmd.get("ask")))
+        if c == "connections":       # what they connected in other programs: status | due (what was not looked at) | look (all)
+            return self._connections(str(cmd.get("do") or "status"))
         if c == "voice_lesson":      # setup's voice page: start | status | stop | forget
             return self.voice_lesson(str(cmd.get("do") or "status"))
         if c == "first_talk":

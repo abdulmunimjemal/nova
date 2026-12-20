@@ -95,6 +95,18 @@ def accounts() -> list[str]:
     return list(_account_table())
 
 
+def signed_in() -> list[str]:
+    """The accounts with a sign-in on this Mac (gws keeps it in the account's folder). Local, no gws call; an expired one
+    still counts, and reading it says so."""
+    if not _gws_path():
+        return []
+    try:
+        return [n for n, cfg in _account_table().items()
+                if cfg.get("config_dir") and any(Path(os.path.expanduser(cfg["config_dir"])).glob("credentials*"))]
+    except OSError:
+        return []
+
+
 def _resolve(account: str) -> tuple[str, dict]:
     name = account[len("google_"):] if str(account).startswith("google_") else account
     table = _account_table()
@@ -218,12 +230,9 @@ def _mail_meta(m: dict) -> dict:
     }
 
 
-def new_mail(account: str, since_iso, limit: int = MAX_LIST, query: str = "",
-             raise_errors: bool = False) -> list[dict]:
-    """Mail that arrived since `since_iso` (not sent by me, no drafts or chats). Newest first.
-
-    Returns [] when the account can't be reached (status() says why), unless raise_errors=True.
-    """
+def new_mail(account: str, since_iso, limit: int = MAX_LIST, query: str = "") -> list[dict]:
+    """Mail that arrived since `since_iso` (not sent by me, no drafts or chats). Newest first. Raises GwsError when the
+    account can't be read: that is never the same as no mail."""
     limit = max(1, min(int(limit), MAX_LIST))
     try:
         since = int(to_epoch(since_iso))
@@ -234,9 +243,7 @@ def new_mail(account: str, since_iso, limit: int = MAX_LIST, query: str = "",
                                  *_params(userId="me", maxResults=limit, q=q)])
     except (GwsError, ValueError) as e:
         log.warning("new_mail(%s) failed: %s", account, e)
-        if raise_errors:
-            raise GwsError(str(e)) from None
-        return []
+        raise GwsError(str(e)) from None
     ids = [m["id"] for m in (listing.get("messages") or [])[:limit] if m.get("id")]
 
     def fetch(mid):
@@ -470,7 +477,7 @@ def _reads_files(account: str) -> bool:
 
 def lookups() -> list[Lookup]:
     out = []
-    for a in accounts():
+    for a in signed_in():
         out.append(Lookup("mail", f"Gmail ({a})", "the person's mail. Words as in a Gmail search: names, subject words, newer_than:60d",
                           functools.partial(search_mail, a)))
         try:
@@ -519,10 +526,9 @@ def _event(ev: dict) -> dict:
     }
 
 
-def events(account: str, start_iso, end_iso, limit: int = MAX_EVENTS,
-           raise_errors: bool = False) -> list[dict]:
-    """Events on the primary calendar between two times, in start order. Skips cancelled
-    events and working-location markers. Returns [] when the account can't be reached."""
+def events(account: str, start_iso, end_iso, limit: int = MAX_EVENTS) -> list[dict]:
+    """Events on the primary calendar between two times, in start order. Skips cancelled events and working-location
+    markers. Raises GwsError when the account can't be read: that is never the same as a free day."""
     try:
         res = _run(account, ["calendar", "events", "list", *_params(
             calendarId="primary",
@@ -532,9 +538,7 @@ def events(account: str, start_iso, end_iso, limit: int = MAX_EVENTS,
             maxResults=max(1, min(int(limit), MAX_EVENTS)))])
     except (GwsError, ValueError) as e:
         log.warning("events(%s) failed: %s", account, e)
-        if raise_errors:
-            raise GwsError(str(e)) from None
-        return []
+        raise GwsError(str(e)) from None
     out = []
     for ev in res.get("items") or []:
         if ev.get("status") == "cancelled" or ev.get("eventType") in _SKIP_EVENT_TYPES:
@@ -546,60 +550,23 @@ def events(account: str, start_iso, end_iso, limit: int = MAX_EVENTS,
 # ---------------------------------------------------------------- status
 
 def configured() -> bool:
-    """Cheap and local, no network and no gws call: gws is installed and at least one account folder exists.
-    The proactive engine reads nothing from Google (and reports no problem about it) when this is False."""
-    if not _gws_path():
-        return False
-    try:
-        return any(Path(os.path.expanduser(cfg.get("config_dir") or "")).is_dir()
-                   for cfg in _account_table().values() if cfg.get("config_dir"))
-    except Exception:
-        return False
+    """Cheap and local, no network and no gws call: gws is installed and at least one account is signed in."""
+    return bool(signed_in())
 
 
-def account_status(account: str, deep: bool = True) -> str:
-    """'ok' or a plain-English problem. deep=True also makes one tiny read call (Gmail profile)
-    to catch quota-project and API problems that the local auth check can't see."""
-    try:
-        name, cfg = _resolve(account)
-    except GwsError as e:
-        return str(e)
-    if not Path(os.path.expanduser(cfg["config_dir"])).is_dir():
-        return f"The {name} Google account is not set up on this Mac. {_login_hint(name, cfg)}"
-    try:
-        st = _run(account, ["auth", "status"], timeout=20)
-    except GwsError as e:
-        return str(e)
-    if st.get("token_valid") is False or st.get("token_error"):
-        return f"Google sign-in for the {name} account has expired. {_login_hint(name, cfg)}"
-    if not st.get("has_refresh_token", True):
-        return f"The {name} Google account is not signed in. {_login_hint(name, cfg)}"
-    scopes = " ".join(st.get("scopes") or [])
-    if scopes and ("gmail" not in scopes or "calendar" not in scopes):
-        return f"The {name} Google account is missing Gmail or Calendar permission. {_login_hint(name, cfg)}"
-    if deep:
-        try:
-            _run(account, ["gmail", "users", "getProfile", *_params(userId="me")], timeout=20)
-        except GwsError as e:
-            return str(e)
-    return "ok"
-
-
-def status(deep: bool = True) -> dict:
-    names = accounts()
-    with cf.ThreadPoolExecutor(max_workers=len(names) or 1) as pool:
-        results = list(pool.map(lambda n: account_status(n, deep), names))
-    return dict(zip(names, results))
-
-
-def signed_in_emails() -> list[str]:
-    """Email addresses of the signed-in Google accounts (used to find the user in Notion)."""
-    out = []
-    for n in accounts():
+def emails() -> dict[str, str]:
+    """{account: its address} for the signed-in Google accounts."""
+    out = {}
+    for n in signed_in():
         try:
             u = _run(n, ["auth", "status"], timeout=20).get("user")
         except GwsError:
             continue
         if u and "@" in u:
-            out.append(email.utils.parseaddr(u)[1].lower() or u.lower())
+            out[n] = email.utils.parseaddr(u)[1].lower() or u.lower()
     return out
+
+
+def signed_in_emails() -> list[str]:
+    """The addresses alone (used to find the user in Notion)."""
+    return list(emails().values())

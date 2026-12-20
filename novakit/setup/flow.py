@@ -33,10 +33,10 @@ from pathlib import Path
 from novakit import settings as settings_mod
 from novakit.brain import providers         # the default model per provider
 
-STEPS = ("name", "download", "provider", "key", "model", "permissions", "voice", "ready")
+STEPS = ("name", "download", "provider", "key", "model", "connections", "permissions", "voice", "ready")
 NAMES = {"name": "Hello", "download": "Download", "provider": "Provider", "key": "API key", "model": "Model",
-         "permissions": "Permissions", "voice": "Your voice", "ready": "Ready"}
-SKIPPABLE = {"download", "key", "permissions", "voice"}
+         "connections": "Your services", "permissions": "Permissions", "voice": "Your voice", "ready": "Ready"}
+SKIPPABLE = {"download", "key", "connections", "permissions", "voice"}
 GATE = "model"                       # "Agree and continue": nothing is sent before this yes
 PROVIDERS = ("openrouter", "anthropic", "openai", "gemini")                  # the four big cards
 MORE = ("chatgpt", "openai-compatible")                                      # "More providers"
@@ -44,9 +44,9 @@ MORE = ("chatgpt", "openai-compatible")                                      # "
 
 # ------------------------------------------------------------------------------------------- the flow
 def applies(step: str, facts: dict) -> bool:
-    """Whether a step is shown. facts: provider, demo (the Demo model: no key, no model to pick), needs_download (a model
+    """Whether a step is shown. facts: provider, demo (the Demo model: no key, no model to pick or to use their services with), needs_download (a model
     that runs on this Mac was missing when setup began)."""
-    if step in ("key", "model"):
+    if step in ("key", "model", "connections"):
         return not facts.get("demo")
     if step == "download":
         return bool(facts.get("needs_download"))

@@ -19,6 +19,11 @@ model from the provider you choose, with your own key.
 > Free for personal and other noncommercial use. Commercial use is not allowed ([what that means](docs/license.md)).
 > This is an early version, for Macs with Apple silicon. Expect rough edges.
 
+<a href="https://abdulmunimjemal.github.io/nova/#demo"><img src="docs/media/walk.webp" alt="Nova at work: asked for the walk from the Louvre to the Eiffel Tower, it fills in the directions on a map and says how long it takes"></a>
+
+Nova on a real website, in real time. [Watch the film with sound](https://abdulmunimjemal.github.io/nova/#demo): a budget, then a
+meeting moved and a reply sent.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app/thread-dark.webp">
   <img src="docs/pictures/app/thread-light.webp" alt="Nova's window: the conversation, with what Nova did for each request">
@@ -45,8 +50,8 @@ model from the provider you choose, with your own key.
 - **Day helpers.** To-dos, reminders and timers, a morning brief, background checks with quiet hours, and a short
   "while you were away" summary after the Mac sleeps. Schedule anything by
   saying it: a reminder, a routine or a whole request, at fixed times or times Nova looks up.
-- **The services you already connected.** Gmail, Calendar, Slack, Notion, Jira, GitHub: what your Claude Code accounts are
-  connected to, Nova uses too, with no new sign-in. Looking something up changes nothing; sending or changing happens when you
+- **The services you already connected.** Gmail, Calendar, Slack, Notion, Jira, GitHub: what you connected in Codex, Claude
+  Code, OpenCode or any other program that keeps MCP servers on your Mac, Nova finds in setup and uses as it is. Looking something up changes nothing; sending or changing happens when you
   ask for it. Faster for Google: the optional `gws` command line tool. Slack and Notion also work with your own tokens.
 - **Hand off to a coding agent.** If you have Claude Code or Codex installed and signed in, Nova can hand them a
   question about your code, which they answer read-only unless you allow edits. When you ask for something to be made (a deck, a
@@ -65,8 +70,8 @@ model from the provider you choose, with your own key.
 
 ## Roadmap
 
-- **Every connection you already have.** Today Nova uses the services connected in Claude Code. Next are those in Codex,
-  OpenCode and any other app that keeps MCP servers on your Mac, found during setup and used without a new sign-in.
+- **More of what you connected.** Nova uses the services you connected in other programs. Next: the sign-ins some of those
+  programs keep for themselves, and older kinds of MCP servers.
 - **More done on your Mac.** Training the small decision model for everyday clicks and keystrokes, so that fewer simple steps
   need a cloud model.
 - **Sooner.** Starting work on less of your sentence, and taking it back cleanly when you change your mind.
@@ -102,7 +107,7 @@ There is also a disk image under [Releases](https://github.com/abdulmunimjemal/n
 same installer, so it needs the Command Line Tools and uv too.
 
 Nova then opens a setup window: your name, the model downloads, a model provider and key, a model, the
-permissions and, if you like, your voice. Then Nova starts a short talk about what it can do for you. After that, say "Hey Nova".
+services you already connected, the permissions and, if you like, your voice. Then Nova starts a short talk about what it can do for you. After that, say "Hey Nova".
 
 More detail, including how to uninstall: [docs/getting-started.md](docs/getting-started.md).
 

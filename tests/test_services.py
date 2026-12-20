@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from novakit.assistant import proactive as P  # noqa: E402
 from novakit.brain.memory.memory import Memory  # noqa: E402
 from novakit.integrations import delegate_tool  # noqa: E402
+from novakit.integrations import mcp_find as F  # noqa: E402
+from novakit.integrations import service_accounts as A  # noqa: E402
 from novakit.integrations import services as S  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
 from tests.test_delegate import make, script  # noqa: E402
@@ -22,14 +24,14 @@ def folder(home: Path, name: str, agent="claude", signed=True, servers=()) -> Pa
     d = home / name
     d.mkdir(parents=True, exist_ok=True)
     if signed:
-        (d / S.SIGNED[agent]).write_text(json.dumps({"mcpServers": {n: {"url": "https://x?key=hunter2"} for n in servers}}))
+        (d / A.SIGNED[agent]).write_text(json.dumps({"mcpServers": {n: {"url": "https://x?key=hunter2"} for n in servers}}))
     return d
 
 
 TOOLS = {"claude.ai Chat": ["read_channel", "search", "send_message"], "tickets": ["get_ticket", "edit_ticket"],
          "painter": ["get_canvas", "paint"]}
 SORTED = [
-    {"name": "claude.ai Chat", "label": "Chat", "read": ["read_channel", "search", "made_up"], "watch": True, "look_for": "mentions"},
+    {"name": "claude.ai Chat", "label": "Chat", "read": ["read_channel", "search", "made_up"], "holds": ["other"], "watch": True, "look_for": "mentions"},
     {"name": "tickets", "label": "Ticket Desk", "read": ["get_ticket"], "watch": True, "look_for": "tickets for them"},
     {"name": "painter", "label": "Painter", "read": ["get_canvas"], "watch": False, "look_for": ""}]
 
@@ -47,7 +49,7 @@ class FakeRun:
             mine = self.tools.get(name, TOOLS)
             init = {"type": "system", "subtype": "init",
                     "mcp_servers": [{"name": n, "status": "needs-auth" if n in self.down else "connected"} for n in mine],
-                    "tools": ["Read"] + [S.agent_mcp.tool_prefix(n) + t for n, ts in mine.items() if n not in self.down for t in ts]}
+                    "tools": ["Read"] + [F.tool_prefix(n) + t for n, ts in mine.items() if n not in self.down for t in ts]}
             return "noise\n" + json.dumps(init) + "\n" + json.dumps({"type": "result", "result": "ok"})
         if "--allowedTools" not in args:
             return json.dumps({"type": "result", "structured_output": {"services": SORTED}})
@@ -92,16 +94,16 @@ def test_accounts_are_found_in_aliases_and_beside_the_normal_one(tmp_path):
         "alias other=\"CLAUDE_CONFIG_DIR=~/elsewhere claude --verbose\"\n"
         "alias same='CLAUDE_CONFIG_DIR=~/.claude claude'\n"
         "function lab() { CODEX_HOME=$HOME/.codex-lab codex \"$@\"; }\n")
-    assert [(a["name"], a["dir"] and Path(a["dir"]).name) for a in S.accounts("claude", home)] == [
+    assert [(a["name"], a["dir"] and Path(a["dir"]).name) for a in A.accounts("claude", home)] == [
         ("claude", ""), ("team", ".claude-team"), ("other", "elsewhere"), ("claude-old", ".claude-old")]
-    assert [a["name"] for a in S.accounts("codex", home)] == ["codex", "codex-lab"]
-    assert S.find_account("Team", "claude", home)["name"] == "team" and S.find_account("nobody", "claude", home) is None
+    assert [a["name"] for a in A.accounts("codex", home)] == ["codex", "codex-lab"]
+    assert A.find_account("Team", "claude", home)["name"] == "team" and A.find_account("nobody", "claude", home) is None
 
 
 def test_a_run_gets_the_folder_of_its_account_and_never_another_ones():
     env = {"CLAUDE_CONFIG_DIR": "/other", "PATH": "/bin"}
-    assert S.env_for({"agent": "claude", "dir": ""}, env) == {"PATH": "/bin"}
-    assert S.env_for({"agent": "codex", "dir": "/lab"}, env)["CODEX_HOME"] == "/lab" and S.env_for(None, env) is env
+    assert A.env_for({"agent": "claude", "dir": ""}, env) == {"PATH": "/bin"}
+    assert A.env_for({"agent": "codex", "dir": "/lab"}, env)["CODEX_HOME"] == "/lab" and A.env_for(None, env) is env
 
 
 # ---- the scan ------------------------------------------------------------------------------------------------------
@@ -112,11 +114,11 @@ def test_every_account_is_looked_at_once_and_kept(tmp_path):
     assert [(r["account"]["name"], r["label"]) for r in rows] == [
         (a, n) for a in ("claude", "team") for n in ("Chat", "Painter", "Ticket Desk")]
     assert rows[0]["read"] == ["read_channel", "search"]                 # a tool that does not exist is not taken over
-    assert "Account team (team@x.org): Chat, Painter, Ticket Desk" in S.summary(rows)
+    assert "Account team (Claude Code, team@x.org): Chat, Painter, Ticket Desk" in A.summary(rows)
     assert len(run.of("scan")) == len(run.of("sort")) == 2
     s.scan()
     assert len(run.calls) == 4                                           # nothing changed: nothing is asked again
-    assert "hunter2" not in S.store_path().read_text() and S.store_path().stat().st_mode & 0o077 == 0
+    assert "hunter2" not in A.store_path().read_text() and A.store_path().stat().st_mode & 0o077 == 0
     folder(home, ".claude-team", servers=["tickets"])                    # this account's configuration changed
     s.scan()
     assert [c[0] for c in run.calls[4:]] == ["claude:team"]              # only it, and the same tools need no new sorting
@@ -142,7 +144,7 @@ def test_words_for_a_service(tmp_path):
     s, _, _ = world(tmp_path, FakeRun())
     mine = [r for r in s.scan() if r["account"]["name"] == "team"]
     def names(words):
-        picked, unknown = S.pick(words, mine)
+        picked, unknown = A.pick(words, mine)
         return [p["name"] for p in picked], unknown
     assert names(["chat"]) == (["claude.ai Chat"], []) and names("ticket desk and Painter") == (["tickets", "painter"], [])
     assert names(["mail"]) == ([], ["mail"])
@@ -311,7 +313,7 @@ def test_a_change_goes_to_one_account(tmp_path):
 def test_a_service_that_is_not_there_starts_a_new_look(tmp_path):
     d, _ = acting(tmp_path)
     before = len(d.services.run.calls)
-    assert "no MCP server for mail" in d.do("Any mail?", ["mail"], changes=False, wait=True)
+    assert "nothing they connected has mail" in d.do("Any mail?", ["mail"], changes=False, wait=True)
     end = time.monotonic() + 5
     while len(d.services.run.calls) < before + 2 and time.monotonic() < end:
         time.sleep(0.01)

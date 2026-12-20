@@ -51,6 +51,7 @@ def isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(google, "CONFIG_ROOT", tmp_path / "config")     # never the real ~/.config
     for folder in ("gws-personal", "gws-work"):
         (tmp_path / "config" / folder).mkdir(parents=True)
+        (tmp_path / "config" / folder / "credentials.enc").touch()
     (tmp_path / "keys").mkdir()
     yield tmp_path
 
@@ -86,7 +87,9 @@ def test_accounts_and_env(monkeypatch):
 def test_accounts_found_named_and_default(isolate):
     cfg = isolate / "config"
     for folder in ("gws-personal", "gws-work"):
+        (cfg / folder / "credentials.enc").unlink()
         (cfg / folder).rmdir()
+    assert google.signed_in() == [] and not google.configured()
     assert google.accounts() == ["default"]                     # nothing set up: the status can still explain
     (cfg / "gws").mkdir()
     (cfg / "gws-School").mkdir()
@@ -132,12 +135,11 @@ def test_list_is_capped(monkeypatch):
     assert fake.params(0)["maxResults"] == google.MAX_LIST
 
 
-def test_errors_are_friendly_and_never_raise(monkeypatch):
+def test_errors_are_friendly_and_never_an_empty_list(monkeypatch):
     fake = FakeGws({"messages list": {"error": {"code": 400, "message": "invalid_grant: invalid_rapt"}}})
     monkeypatch.setattr(google.subprocess, "run", fake)
-    assert google.new_mail("work", "2026-12-16T08:00:00Z") == []
     with pytest.raises(google.GwsError) as e:
-        google.new_mail("work", "2026-12-16T08:00:00Z", raise_errors=True)
+        google.new_mail("work", "2026-12-16T08:00:00Z")
     assert "gws auth login" in str(e.value) and "expired" in str(e.value)
 
 
@@ -145,12 +147,13 @@ def test_timeout_is_handled(monkeypatch):
     def boom(*a, **k):
         raise subprocess.TimeoutExpired("gws", 40)
     monkeypatch.setattr(google.subprocess, "run", boom)
-    assert google.events("work", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z") == []
-    assert "longer than" in google.account_status("work") or "not set up" in google.account_status("work")
+    with pytest.raises(google.GwsError, match="longer than"):
+        google.events("work", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z")
 
 
 def test_unknown_account_and_missing_gws(monkeypatch):
-    assert google.new_mail("nope", "2026-12-16T08:00:00Z") == []
+    with pytest.raises(google.GwsError, match="don't know"):
+        google.new_mail("nope", "2026-12-16T08:00:00Z")
     monkeypatch.setattr(google, "_gws_path", lambda: None)
     with pytest.raises(google.GwsError, match="not installed"):
         google._run("work", ["auth", "status"])
@@ -241,25 +244,6 @@ def test_events_parse(monkeypatch):
     assert out[1]["all_day"] and out[1]["start"] == "2026-12-16"
     p = fake.params(0)
     assert p["singleEvents"] is True and p["calendarId"] == "primary" and p["maxResults"] <= google.MAX_EVENTS
-
-
-def test_status_ok_and_expired(monkeypatch, tmp_path):
-    for name in ("personal", "work"):
-        (tmp_path / name).mkdir()
-    (tmp_path / "connectors.json").write_text(json.dumps({"google": {"accounts": {
-        "personal": {"config_dir": str(tmp_path / "personal")}, "work": {"config_dir": str(tmp_path / "work")}}}}))
-
-    def auth(argv):
-        return {"token_valid": True, "has_refresh_token": True, "user": "x@y.com",
-                "scopes": ["https://www.googleapis.com/auth/gmail.modify", "https://www.googleapis.com/auth/calendar"]}
-    monkeypatch.setattr(google.subprocess, "run", FakeGws({"auth status": auth, "getProfile": {"emailAddress": "x"}}))
-    assert google.status() == {"personal": "ok", "work": "ok"}
-    monkeypatch.setattr(google.subprocess, "run", FakeGws({"auth status": {"token_valid": False}}))
-    st = google.status()
-    assert "expired" in st["work"] and "gws auth login" in st["work"] and str(tmp_path / "work") in st["work"]
-    monkeypatch.setattr(google.subprocess, "run", FakeGws({"auth status": auth, "getProfile": {"error": {
-        "message": "Caller does not have required permission to use project p. serviceusage"}}}))
-    assert "quota_project" in google.status()["personal"]
 
 
 def test_redact():
@@ -412,39 +396,6 @@ def test_notion_status_messages(isolate, monkeypatch):
 
 
 # ------------------------------------------------------------------ package
-
-def test_all_status_and_digest(monkeypatch):
-    monkeypatch.setattr(google, "status", lambda deep=True: {"personal": "ok", "work": "ok"})
-    st = connectors.all_status()
-    assert st["google"] == {"personal": "ok", "work": "ok"}
-    assert "Slack is not connected" in st["slack"] and "Notion is not connected" in st["notion"]
-
-    now = dt.datetime.now(dt.timezone.utc)
-
-    def fake_mail(account, since_iso, raise_errors=False):
-        if account == "work":
-            raise google.GwsError("Google sign-in for the work account has expired.")
-        return [{"id": "m1", "thread_id": "t1", "from": "Sam", "subject": "Lunch", "snippet": "tomorrow?",
-                 "date": now.isoformat(), "unread": True, "labels": ["IMPORTANT", "CATEGORY_PERSONAL"]}]
-
-    def fake_events(account, start, end, raise_errors=False):
-        assert parse(end) - parse(start) == dt.timedelta(hours=24)
-        later = (now + dt.timedelta(hours=2 if account == "work" else 1)).isoformat()
-        return [{"id": "e-" + account, "title": "Call", "start": later, "end": later, "all_day": False,
-                 "attendees": ["Ann"], "link": "", "my_response": "accepted"}]
-
-    parse = _common.parse_iso
-    monkeypatch.setattr(google, "new_mail", fake_mail)
-    monkeypatch.setattr(google, "events", fake_events)
-    d = connectors.digest_since((now - dt.timedelta(hours=1)).isoformat())
-    assert d["skipped"] == {"slack": "not connected", "notion": "not connected"}
-    assert list(d["errors"]) == ["gmail:work"] and "expired" in d["errors"]["gmail:work"]
-    m = d["mail"][0]
-    assert m["source"] == "gmail" and m["account"] == "personal" and m["important"] and m["category"] == "personal"
-    assert "Lunch" in m["text"] and len(m["text"]) <= 280
-    assert [e["id"] for e in d["events"]] == ["e-personal", "e-work"]
-    assert all({"source", "account", "id", "text"} <= set(i) for i in d["mail"] + d["events"])
-
 
 def test_no_em_dashes_in_connectors():
     root = Path(__file__).resolve().parents[1]

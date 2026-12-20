@@ -197,7 +197,7 @@ def test_new_user_with_content_gets_a_brief_without_connector_complaints():
     p, calls = _engine(store, {"google": _Off, "slack": _Off, "notion": _Off})
     p.tick()
     assert [k for k, _ in calls] == ["brief"]
-    assert calls[0][1]["connector_problems"] == {} and calls[0][1]["open_tasks"][0]["title"] == "Call the bank"
+    assert calls[0][1]["could_not_read"] == {} and calls[0][1]["open_tasks"][0]["title"] == "Call the bank"
 
 
 def test_owner_with_a_connector_keeps_his_brief():

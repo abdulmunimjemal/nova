@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from novakit.integrations import agent_mcp  # noqa: E402
+from novakit.integrations import mcp_find  # noqa: E402
 from novakit.integrations import delegate as D  # noqa: E402
 from novakit.integrations import delegate_deliver, delegate_tool  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
@@ -72,7 +72,7 @@ class FakeStatus:
 def make(tmp_path, exe="/fake/bin/claude", claude=CLAUDE_CFG, codex=CODEX_CFG, signed=True):
     home = tmp_path / "home"
     write_configs(home, claude, codex)
-    agent_mcp.clear_cache()
+    mcp_find.clear_cache()
     s = Settings(tmp_path / "settings.json")
     d = D.Delegator(s, env={"PATH": "/usr/bin:/bin"}, home=home, data_dir=tmp_path / "nova",
                     finder=lambda b, e, h: exe if b == "claude" else None, status=FakeStatus(signed), poll=0.05)
@@ -83,45 +83,6 @@ def script(path: Path, body: str) -> str:
     path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return str(path)
-
-
-# ---- the server list ---------------------------------------------------------------------------------------------
-def test_server_names_only_never_secrets(tmp_path):
-    home = tmp_path / "home"
-    write_configs(home, CLAUDE_CFG, CODEX_CFG)
-    found = agent_mcp.list_servers(home, force=True)
-    assert found["claude"] == [{"name": "github", "transport": "stdio"}, {"name": "notion", "transport": "http"},
-                               {"name": "slack", "transport": "stdio"}]
-    assert found["codex"] == [{"name": "figma", "transport": "http"}, {"name": "github", "transport": "stdio"}]
-    text = json.dumps(found) + agent_mcp.summary(home)
-    for secret in SECRETS + ("npx", "gh-mcp", "Authorization", "env", "project-only", "off-one", "rm -rf"):
-        assert secret not in text
-    assert "Claude Code has: github, notion, slack" in agent_mcp.summary(home)
-    assert "Codex also has figma" in agent_mcp.summary(home)
-
-
-def test_server_list_missing_or_broken_files(tmp_path):
-    home = tmp_path / "home"
-    home.mkdir()
-    assert agent_mcp.list_servers(home, force=True) == {"claude": [], "codex": []}
-    (home / ".claude.json").write_text("{not json", encoding="utf-8")
-    (home / ".codex").mkdir()
-    (home / ".codex" / "config.toml").write_text("[[[", encoding="utf-8")
-    assert agent_mcp.list_servers(home, force=True) == {"claude": [], "codex": []}
-    assert "No MCP servers" in agent_mcp.summary(home)
-
-
-def test_server_list_is_cached_and_rereads_a_changed_file(tmp_path):
-    home = tmp_path / "home"
-    write_configs(home, {"mcpServers": {"notion": {"type": "http", "url": "https://x"}}})
-    assert agent_mcp.names("claude", home) == ["notion"]
-    write_configs(home, {"mcpServers": {"notion": {"type": "http"}, "linear-server": {"type": "sse"}}})
-    assert agent_mcp.names("claude", home) == ["linear-server", "notion"]
-
-
-def test_tool_prefixes_are_the_agents_own():
-    assert agent_mcp.tool_prefix("claude.ai Slack") == "mcp__claude_ai_Slack__"
-    assert agent_mcp.tool_prefix("plugin:watch-mcp:watch") == "mcp__plugin_watch-mcp_watch__"
 
 
 # ---- the command line --------------------------------------------------------------------------------------------
@@ -178,15 +139,13 @@ def test_unknown_server_is_refused_with_the_known_ones(tmp_path):
     d, s, _ = make(tmp_path, exe="/nonexistent/claude")
     brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
     out = delegate_tool.run_action_tool(brain, {"instruction": "Make a Jira ticket", "services": ["jira"]})
-    assert out.startswith("Not started") and "jira" in out and "github, notion, slack" in out and d.job is None
-    out = delegate_tool.run_action_tool(brain, {"instruction": "Comment on the Figma file", "services": ["figma"]})
-    assert "Codex has figma" in out and "only through Claude Code" in out and d.job is None
+    assert out.startswith("Not started") and "jira" in out and "notion, github, slack" in out and d.job is None
 
 
 def test_no_servers_and_claude_missing(tmp_path):
     d, s, _ = make(tmp_path, claude={"mcpServers": {}}, codex=None)
     brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
-    assert "no MCP servers" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})
+    assert "No service is connected" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})
     d2, s2, _ = make(tmp_path / "b", exe=None)
     brain2 = SimpleNamespace(settings=s2, delegator=d2, turn_from_user=True, nova=None)
     assert "not installed" in delegate_tool.run_action_tool(brain2, {"instruction": "x", "services": ["notion"]})
@@ -194,11 +153,11 @@ def test_no_servers_and_claude_missing(tmp_path):
 
 def test_setting_off(tmp_path, monkeypatch):
     d, s, home = make(tmp_path, exe="/nonexistent/claude")
-    monkeypatch.setattr(agent_mcp, "HOME", home)
+    monkeypatch.setattr(mcp_find, "HOME", home)
     brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
     tools = {t["name"]: t for t in Brain.tools(brain)}
     assert "agent_action" in tools
-    assert "github, notion, slack" in tools["agent_action"]["description"]
+    assert "notion, github, slack" in tools["agent_action"]["description"]
     assert "agent_action" in [t["name"] for t in nova_tools.TOOLS]
     s.update({"agents.actions": "off"})
     assert "off in my settings" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})

@@ -25,10 +25,10 @@ def facts(**kw):
 # ------------------------------------------------------------------------------------------------ flow
 def test_steps_in_order_and_conditional():
     f = sf.Flow()
-    assert f.visible(facts()) == ["name", "provider", "key", "model", "permissions", "voice", "ready"]
+    assert f.visible(facts()) == ["name", "provider", "key", "model", "connections", "permissions", "voice", "ready"]
     assert f.visible(facts(needs_download=True))[1] == "download"
     demo = f.visible(facts(demo=True))
-    assert "key" not in demo and "model" not in demo
+    assert not {"key", "model", "connections"} & set(demo)
 
 
 def test_provider_needs_a_pick_and_model_is_the_gate():
@@ -37,7 +37,7 @@ def test_provider_needs_a_pick_and_model_is_the_gate():
     assert f.next(facts()) and f.step == "key"
     assert f.next(facts()) and f.step == "model" and f.to_dict(facts())["gate"]
     assert not f.next(facts())                             # no yes, no way on
-    assert f.next(facts(consent=True)) and f.step == "permissions"
+    assert f.next(facts(consent=True)) and f.step == "connections" and f.can_skip()
 
 
 def test_skip_and_back_and_finish():
@@ -65,7 +65,7 @@ def test_resume():
     r = sf.Flow.resume("download", [], facts())
     assert r.step == "name"                               # nothing left to download
     assert sf.Flow.resume("voiceid", ["welcome"], facts()).step == "name"        # a step of an older Nova
-    assert sf.Flow.resume("permissions", [], facts(consent=True)).to_dict(facts(consent=True))["position"] == "Step 5 of 7"
+    assert sf.Flow.resume("permissions", [], facts(consent=True)).to_dict(facts(consent=True))["position"] == "Step 6 of 8"
 
 
 # ------------------------------------------------------------------------------------- when it shows
@@ -402,6 +402,8 @@ def test_sample_walkthrough(srv):
     _, v = call(srv, "POST", "setup", {"action": "next"})
     assert v["step"] == "model" and v["moved"] is False                  # Continue alone does not pass the gate
     _, v = call(srv, "POST", "setup", {"action": "agree"})
+    assert v["step"] == "connections" and [g["via"] for g in v["connections"]["groups"]] == ["Codex", "Claude Code", "Opencode"]
+    _, v = call(srv, "POST", "setup", {"action": "skip"})
     assert v["step"] == "permissions" and v["consent"] and len(v["permissions"]["cards"]) == 3
     assert "Input Monitoring" not in [c["name"] for c in v["permissions"]["cards"]]
     assert srv.backend._prefs_store().get()["provider"]["name"] == "anthropic"           # throwaway copy
@@ -524,7 +526,7 @@ def test_more_providers(srv):
     call(srv, "POST", "setup", {"action": "choose", "model": "sample-large"})
     _, v = call(srv, "POST", "setup", {"action": "agree"})
     prov = srv.backend._prefs_store().get()["provider"]
-    assert v["step"] == "permissions" and (prov["name"], prov["model"]) == ("openai-compatible", "sample-large")
+    assert v["step"] == "connections" and (prov["name"], prov["model"]) == ("openai-compatible", "sample-large")
     assert prov["base_url"] == "http://localhost:8000/v1"
     su.store().update(step="model", choices={"provider": "anthropic", "model": "claude-haiku-5-5"})
     call(srv, "POST", "setup", {"action": "agree"})

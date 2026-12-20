@@ -16,7 +16,7 @@ from novakit.brain.providers import runtime_errors
 from novakit.core import user as user_profile
 from novakit.core.log import log
 from novakit.hands import apps, axread, capture
-from novakit.integrations import connectors, delegate
+from novakit.integrations import connectors, delegate, mailcal
 from novakit.settings import meetings as meetings_settings
 
 
@@ -80,19 +80,10 @@ def build(nova) -> Meetings:
         kept = brain.store.get_state(proactive.K_CALENDAR) or {}
         return (kept.get("events") or []) if kept.get("date") == date.today().isoformat() else []
 
-    def upcoming() -> list[dict]:
+    def upcoming() -> mailcal.Reading:
         """The next days, read now: the kept calendar ends at midnight."""
         now = datetime.now().astimezone()
-        days = (now - timedelta(hours=12)).isoformat(), (now + timedelta(days=7)).isoformat()
-        out, problem = [], None
-        for a in connectors.google.accounts() if connectors.google.configured() else []:
-            try:
-                out += connectors.google.events(a, *days, raise_errors=True)
-            except connectors.google.GwsError as e:
-                problem = e
-        if problem and not out:
-            raise problem
-        return out
+        return mailcal.get(brain).events((now - timedelta(hours=12)).isoformat(), (now + timedelta(days=7)).isoformat(), asked=False)
 
     def quiet() -> bool:
         return proactive.is_quiet(datetime.now(), proactive.read_config(brain.settings))
