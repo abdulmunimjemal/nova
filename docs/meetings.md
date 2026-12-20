@@ -8,7 +8,7 @@ your screen.
 ## Before
 
 A few minutes before a meeting in your calendar you get a short brief: who comes, where it was left, what is open. Each point says
-where it comes from. This needs your [calendar](getting-started.md#optional-accounts).
+where it comes from. This needs your [calendar](getting-started.md#mail-calendar-and-other-services).
 
 ## During
 

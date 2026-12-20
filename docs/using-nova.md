@@ -44,7 +44,7 @@ It is either something Nova says or something it does with all its tools. The wi
 
 - "What is on today?" "Any mail I have to answer?" "Draft a reply to Maya: Thursday works." Nova writes drafts. Sending needs
   your yes.
-- Mail and calendar need [one more step](getting-started.md#optional-accounts).
+- Mail and calendar need [one more step](getting-started.md#mail-calendar-and-other-services).
 
 ## What it remembers
 
