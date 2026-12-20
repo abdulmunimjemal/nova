@@ -110,6 +110,14 @@ SOFTWARE.
 The Anthropic, Google Gemini and OpenRouter marks in `novakit/ui/web/logos` use the paths of Simple Icons
 (https://simpleicons.org), CC0 1.0. The marks stay trademarks of their owners and only name each provider in setup.
 
+### Google Sans Flex
+
+- Source: https://github.com/googlefonts/googlesans-flex
+- Licence: SIL Open Font License 1.1, Copyright 2015 The Google Sans Flex Authors; the whole text is in
+  [docs/fonts/OFL.txt](docs/fonts/OFL.txt)
+- What Nova uses: the headings of the website (`docs/fonts/google-sans-flex-round.woff2`), reduced to Latin letters, the round
+  shape and the weights 400 to 700. The app does not use it.
+
 ## Software and models Nova uses but does not include
 
 These are installed from `requirements.txt` or downloaded during setup. They are not part of

@@ -1,3 +1,8 @@
+---
+title: Skills
+description: What a Nova skill is, how Nova writes its own, and how to teach it an app or a website with a short Markdown file.
+---
+
 # Skills
 
 A skill is a folder with a `SKILL.md` file: YAML front matter, then Markdown text for the model to read. Nova uses

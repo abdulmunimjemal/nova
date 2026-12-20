@@ -1,3 +1,8 @@
+---
+title: Settings
+description: Every setting of Nova with its default, what it does and how to change it by voice, in the window or in the file.
+---
+
 # Configuration
 
 Every rule, schedule and switch in Nova is a setting with a safe default. Settings live in one file:

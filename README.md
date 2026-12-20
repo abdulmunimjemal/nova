@@ -19,7 +19,10 @@ model from the provider you choose, with your own key.
 > Free for personal and other noncommercial use. Commercial use is not allowed ([what that means](docs/license.md)).
 > This is an early version, for Macs with Apple silicon. Expect rough edges.
 
-![Nova's window: the conversation, with what Nova did for each request](docs/pictures/thread.webp)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/app/thread-dark.webp">
+  <img src="docs/pictures/app/thread-light.webp" alt="Nova's window: the conversation, with what Nova did for each request">
+</picture>
 
 ## What it does today
 

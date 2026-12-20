@@ -1,3 +1,8 @@
+---
+title: Choosing a model
+description: Which model companies Nova works with, where to get a key, what a task costs and how to use a model on your own Mac.
+---
+
 # Choosing a model
 
 Three small models run on your Mac: one hears, one speaks, one makes quick decisions. For everything else Nova needs a bigger

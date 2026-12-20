@@ -1,3 +1,8 @@
+---
+title: Privacy
+description: What stays on your Mac, what leaves it, when and to whom, and the settings that change that.
+---
+
 # Privacy
 
 Nova runs on your Mac. It has no server of its own and sends no telemetry. What leaves the Mac goes to services

@@ -1,0 +1,369 @@
+{#- The home page. It stands alone: nothing of the documentation theme is loaded here. Styles: docs/stylesheets/home.css,
+    the scene: docs/javascripts/home.js. Every fact on it comes from docs/*.md; change both together. -#}
+{% import "partials/nova.html" as nova with context %}
+{% set repo = config.repo_url %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nova: say it, and your Mac does it</title>
+<meta name="description" content="{{ page.meta.description }}">
+<link rel="canonical" href="{{ config.site_url }}">
+<meta name="theme-color" content="#e3ddfb">
+{% include "partials/head.html" %}
+<script>
+/* Before the first paint: the colours chosen here or in the documentation (they share one choice), else the Mac's own. */
+(function (d, w) {
+  var key = new URL("{{ base_url }}/", location).pathname + ".__palette", saved;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch (e) {}
+  var dark = saved && saved.color ? saved.color.scheme === "slate" : w.matchMedia("(prefers-color-scheme: dark)").matches;
+  d.dataset.theme = dark ? "dark" : "light"; d.dataset.key = key; d.classList.add("js");
+  document.querySelector("meta[name=theme-color]").content = dark ? "#14121f" : "#e3ddfb";
+})(document.documentElement, window);
+</script>
+<link rel="stylesheet" href="{{ 'stylesheets/home.css' | url }}">
+<script src="{{ 'javascripts/home.js' | url }}" defer></script>
+<script type="application/ld+json">
+{{ {"@context": "https://schema.org", "@graph": [
+  {"@type": "WebSite", "name": "Nova", "url": config.site_url},
+  {"@type": "SoftwareApplication", "name": "Nova", "description": page.meta.description, "url": config.site_url,
+   "applicationCategory": "UtilitiesApplication", "operatingSystem": "macOS 14 or newer, Apple silicon",
+   "image": config.site_url ~ "pictures/card.png", "screenshot": config.site_url ~ "pictures/app/thread-light.webp",
+   "downloadUrl": repo ~ "/releases", "license": "https://polyformproject.org/licenses/noncommercial/1.0.0",
+   "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}}]} | tojson }}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="{{ '.' | url }}" aria-label="Nova, front page">{{ nova.mascot("bar") }}<span>Nova</span></a>
+    <nav aria-label="Main">
+      <a href="{{ 'overview/' | url }}">Docs</a>
+      <a class="wide" href="{{ 'using-nova/' | url }}">What you can say</a>
+      <a class="wide" href="{{ 'privacy/' | url }}">Privacy</a>
+      <a class="wide" href="{{ 'roadmap/' | url }}">Roadmap</a>
+      <a class="wide" href="{{ repo }}">GitHub</a>
+    </nav>
+    <button class="theme" type="button" aria-label="Use dark colours">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 3.4a6.6 6.6 0 0 1 0 13.2Z" fill="currentColor"/></svg>
+    </button>
+    <a class="bar-install" href="#install">Install</a>
+  </div>
+</header>
+
+<main id="main">
+
+<section class="desk" aria-labelledby="say-it">
+  <div class="desk-in">
+    <div class="pitch">
+      <h1 id="say-it">Say it, and your Mac does it.</h1>
+      <p>Nova is a voice assistant that works your Mac for you. It reads the app in front, clicks, types and answers out loud. It
+        hears, speaks and makes quick decisions on the Mac itself.</p>
+      <div class="doors"><a class="button" href="#install">Install Nova</a>{% if config.extra.demo %}<a class="button quiet" href="#demo">Watch it work</a>{% else %}<a class="button quiet" href="#film">Watch the setup</a>{% endif %}</div>
+      <p class="fine">Free for personal and other noncommercial use. For Macs with Apple silicon, macOS 14 or newer.</p>
+    </div>
+
+    <div class="scene" id="scene" role="group" aria-label="An example with sample data">
+      <p class="sr">Somebody says: Open my budget, add internet, 60, under rent, and send Maya the total. The budget opens while they
+        are still talking, then the row is added and the total becomes 1,240. The message to Maya waits until they have finished.
+        Then Nova sends it and says: Done. The total is 1,240, and Maya has it.</p>
+
+      <div class="stage" aria-hidden="true">
+        <div class="win sheet" data-at="1750">
+          <div class="win-top"><i></i><i></i><i></i><b>Budget</b></div>
+          <table>
+            <tr class="cols"><td></td><td>A</td><td>B</td><td class="c">C</td></tr>
+            <tr><td>1</td><td><b>Every month</b></td><td></td><td class="c"></td></tr>
+            <tr><td>2</td><td>Rent</td><td>850</td><td class="c"></td></tr>
+            <tr class="new"><td>3</td><td><span class="typed" data-at="3700">Internet</span></td><td><span class="typed" data-at="4250">60</span></td><td class="c"></td></tr>
+            <tr class="down" data-at="3350"><td>4</td><td>Food</td><td>240</td><td class="c"></td></tr>
+            <tr class="down" data-at="3350"><td>5</td><td>Transport</td><td>90</td><td class="c"></td></tr>
+            <tr class="down total" data-at="3350"><td>6</td><td><b>Total</b></td><td><b class="was" data-until="4500">1,180</b><b class="now" data-at="4500">1,240</b></td><td class="c"></td></tr>
+            <tr class="down" data-at="3350"><td>7</td><td></td><td></td><td class="c"></td></tr>
+          </table>
+        </div>
+        <div class="win chat">
+          <div class="win-top"><i></i><i></i><i></i><b>Maya</b></div>
+          <p class="them">What do we pay for the flat each month now?</p>
+          <p class="me" data-at="6500">It is 1,240 a month now.</p>
+          <div class="field"><span data-at="5900" data-until="6500">It is 1,240 a month now.</span></div>
+        </div>
+        {{ nova.pointer("hand", "hand") }}
+      </div>
+
+      <div class="here" aria-hidden="true">{{ nova.mascot("hero") }}<p class="answer" data-at="7000">Done. The total is 1,240, and Maya has it.</p></div>
+
+      <div class="talk">
+        <div class="clauses" aria-hidden="true">
+          <div class="clause"><p><span data-at="500">Open</span> <span data-at="760">my</span> <span data-at="1020">budget,</span></p></div>
+          <div class="clause"><p><span data-at="1600">add</span> <span data-at="1900">internet,</span> <span data-at="2350">60,</span> <span data-at="2750">under</span> <span data-at="3000">rent,</span></p>
+            <em class="work" data-at="1500">Opens Budget</em></div>
+          <div class="clause"><p><span data-at="3500">and</span> <span data-at="3700">send</span> <span data-at="3950">Maya</span> <span data-at="4250">the</span> <span data-at="4450">total.</span></p>
+            <em class="work" data-at="3250">Adds the row</em></div>
+          <div class="clause after"><em class="hold" data-at="4750" data-until="5500">Waits: are you done?</em><em class="work" data-at="5500">Sends the message</em></div>
+        </div>
+        <button class="replay" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path class="i-again" d="M15.8 10a5.8 5.8 0 1 1-1.8-4.2M14.4 2.6v3.5h-3.5"/><path class="i-pause" d="M7.4 5v10M12.6 5v10"/></svg><span>Play again</span></button>
+      </div>
+      <p class="fine under">Nova starts while you are still talking. What cannot be undone waits until you have finished. A drawing with
+        sample data; on your Mac the steps take longer.</p>
+    </div>
+  </div>
+</section>
+
+{% if config.extra.demo %}
+{#- docs/media/demo.mp4 with demo.jpg and demo.vtt. Without the film the drawing above stands alone (website/hooks.py). -#}
+<section class="row demo" id="demo" aria-labelledby="demo-title">
+  <div class="words across">
+    <h2 id="demo-title">Watch it work</h2>
+    <p>Nova at work in a browser, on sample pages. Real time, nothing sped up.</p>
+  </div>
+  <div class="scape"><div class="screen"><video controls preload="none" playsinline width="1600" height="1000" poster="{{ 'media/demo.jpg' | url }}" aria-label="Nova at work in a browser, on sample pages. Real time, nothing sped up.">
+      <source src="{{ 'media/demo.mp4' | url }}" type="video/mp4">
+      <track kind="captions" src="{{ 'media/demo.vtt' | url }}" srclang="en" label="English" default>
+    </video>
+    <button class="start" type="button" hidden>{{ nova.play() }}Play with sound</button></div></div>
+</section>
+{% endif %}
+
+<section class="row window" aria-labelledby="window">
+  <div class="words across">
+    <h2 id="window">Every step is written down</h2>
+    <p>Here is the budget again, in Nova's own window: what you said, each thing Nova did on your screen, and its answer. Search it,
+      look at your day and your tasks, and correct what Nova remembers about you.</p>
+  </div>
+  <div class="scape{% if config.extra.demo %} bare{% endif %}">{{ nova.shot("thread", "Nova's window. The thread shows the request about the budget, the three steps Nova took on the screen, and its answer: Done. The total is 1,240, and Maya has it.", 2360, 1560, "(max-width: 80rem) 90vw, 74rem", true, "thread-phone", 940, 896) }}</div>
+</section>
+
+<section class="row apps" aria-labelledby="apps">
+  <div class="words">
+    <h2 id="apps">It works in the app you have open</h2>
+    <p>The budget was a spreadsheet. The next thing is a form. Nova reads both the same way, as buttons, fields and text, and looks at
+      the screen when it has to. There is no list of commands, and there are no rules for single apps.</p>
+    <p><a href="{{ 'using-nova/' | url }}">What you can say</a></p>
+  </div>
+  <div class="reading" id="reading">
+    <p class="you">Put my details in this form, a table for four on Saturday at seven. Do not send it.</p>
+    <div class="reading-pair">
+      <div class="win form" aria-hidden="true">
+        <div class="win-top"><i></i><i></i><i></i><b>Book a table</b></div>
+        <div class="form-in">
+          <div data-e="1"><label>Name</label><span>Sam</span></div>
+          <div data-e="2"><label>Email</label><span>sam@example.com</span></div>
+          <div data-e="3"><label>People</label><span>4</span></div>
+          <div data-e="4"><label>When</label><span>Saturday, 19:00</span></div>
+          <div class="form-end"><b data-e="5">Cancel</b><b class="main" data-e="6">Reserve</b></div>
+        </div>
+      </div>
+      <div class="list">
+        <h3>The same form, as Nova reads it</h3>
+        <ol>
+          <li data-e="1">e1 TextField 'Name' value='Sam'</li>
+          <li data-e="2">e2 TextField 'Email' value='sam@example.com'</li>
+          <li data-e="3">e3 TextField 'People' value='4'</li>
+          <li data-e="4">e4 TextField 'When' value='Saturday, 19:00'</li>
+          <li data-e="5">e5 Button 'Cancel'</li>
+          <li data-e="6">e6 Button 'Reserve'</li>
+        </ol>
+      </div>
+    </div>
+    <p class="nova">{{ nova.mascot("form") }}<span>It is filled in, and I have not sent it.</span></p>
+  </div>
+</section>
+
+<section class="row hold-on" aria-labelledby="control">
+  <h2 id="control">You can always take the mouse back</h2>
+  <dl>
+    <div><dt>Say “stop”</dt><dd>Or “wait”, or “not that”, in any words. It acts on that before you finish the sentence.</dd></div>
+    <div><dt>Move the mouse</dt><dd>You and Nova share one pointer. Take it, and Nova lets go.</dd></div>
+    <div><dt>Press <kbd>esc</kbd> <kbd>esc</kbd></dt><dd>Twice ends what it is doing on the screen.</dd></div>
+    <div><dt>Let it ask you</dt><dd>Before a risky step you did not ask for, like sending, deleting, paying or signing in, Nova asks. It
+      never types a password without asking.</dd></div>
+  </dl>
+</section>
+
+<section class="row local" aria-labelledby="local">
+  <div class="words">
+    <h2 id="local">The quick parts run on your Mac</h2>
+    <p>It knows you said stop after a tenth of a second, because the sound does not have to travel. Three small models live on the Mac.
+      One hears you, in 25 languages. One speaks. One decides whether you have finished, and does simple steps by itself. Those cost
+      nothing.</p>
+    <p>For everything else Nova asks a bigger model, and you choose whose: OpenRouter, Anthropic, OpenAI, Google Gemini, a ChatGPT plan,
+      or any server that speaks the OpenAI API, also one on your own Mac. You pay that company with your own key. Nova adds nothing.</p>
+    <p><a href="{{ 'models/' | url }}">Choosing a model, and what it costs</a></p>
+  </div>
+  <figure class="times" id="times">
+    <table>
+      <caption>How long each part takes</caption>
+      <thead class="sr"><tr><th scope="col">Part</th><th scope="col">Time</th></tr></thead>
+      <tbody>
+        <tr style="--t:10"><th scope="row">The voice starts a sentence</th><td><i></i><span>under 10 ms</span></td></tr>
+        <tr style="--t:86"><th scope="row">Eight seconds of speech become text</th><td><i></i><span>86 ms</span></td></tr>
+        <tr style="--t:110"><th scope="row">It knows that you said stop</th><td><i></i><span>110 ms</span></td></tr>
+        <tr style="--t:326"><th scope="row">It picks one simple step</th><td><i></i><span>326 ms</span></td></tr>
+        <tr class="cloud" style="--t:1230"><th scope="row">The bigger model says its first words</th><td><i></i><span>1.23 s</span></td></tr>
+      </tbody>
+    </table>
+    <figcaption><span class="key"><i></i>on the Mac</span> <span class="key cloud"><i></i>at the company you chose</span>
+      <span class="source">Measured on one M4 Pro in December 2026. From your last word to Nova's answer it took 2.3 seconds, at the median.
+      <a href="{{ 'conversation/' | url }}">How a conversation works</a></span>
+      <button class="replay" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M15.8 10a5.8 5.8 0 1 1-1.8-4.2M14.4 2.6v3.5h-3.5"/></svg><span>Run the bars in real time</span></button></figcaption>
+  </figure>
+</section>
+
+<section class="row meetings" aria-labelledby="meetings">
+  <div class="words across">
+    <h2 id="meetings">In a call, it helps you and nobody hears it</h2>
+    <p>Then comes the call about the website. Nova asks before each one. Until you say yes, nothing is written down, kept or sent. It
+      never speaks, types or touches your microphone there. What it has to say is on your screen, and it hides when you share that.</p>
+  </div>
+  <div class="call">
+    <div class="before">
+      <h3>Before</h3>
+      <p>Who comes, where it was left, what is open. Each point says where it comes from.</p>
+      <div class="frame">{{ nova.shot("brief", "The brief before the meeting Website launch: what is still open, what to have ready and who is there.", 922, 605, "(max-width: 60rem) 94vw, 30rem", false) }}</div>
+    </div>
+    <div class="during">
+      <h3>During</h3>
+      <p>One press gives you words to say, or what you missed. A card comes by itself when you are asked something.</p>
+    </div>
+    <div class="frame beside">{{ nova.shot("panel", "Nova's panel beside a call. Asked how long the payment page takes, it suggests: About three days.", 802, 985, "(max-width: 60rem) 94vw, 30rem", false) }}</div>
+    <div class="afterwards">
+      <h3>After</h3>
+      <p>Decisions, who does what, open questions. Every point quotes the words it comes from, and your own actions wait for your yes.</p>
+    </div>
+  </div>
+  <div class="scape noon">{{ nova.shot("notes", "The notes of the meeting Website launch: two decisions with the minute they were made, two actions for you and one for Alex.", 2360, 1480, "(max-width: 80rem) 88vw, 68rem", true, "notes-phone", 940, 1150) }}</div>
+  <p class="aside">In many places everybody in a call has to agree before you turn what they say into text. Nova has a sentence for that,
+    which you can paste into the chat. <a href="{{ 'meetings/' | url }}">How meetings work</a></p>
+</section>
+
+<section class="row follow" aria-labelledby="follow">
+  <h2 id="follow">After the call, it does what you agreed</h2>
+  <div class="turn">
+    <div class="note"><h3>Ask your mail, or Slack, or Jira</h3>
+      <p>The services you connected to your coding agent work in Nova too, in all your accounts. When you only ask, Nova gets only the
+        tools that read. So a question cannot change anything. <a href="{{ 'getting-started/#mail-calendar-and-other-services' | url }}">How accounts work</a></p></div>
+    <div class="said"><p class="you">Did the bank write back?</p>
+      <p class="nova">{{ nova.mascot("say1") }}<span>Yes, an hour ago. Your test account is ready.</span></p></div>
+  </div>
+  <div class="turn">
+    <div class="note"><h3>Change something there</h3>
+      <p>Claude Code makes the change, with the accounts it already has. There is nothing to sign in to again.</p></div>
+    <div class="said"><p class="you">Good. Tell Maya and Alex in Slack that Thursday works, and put it on our launch page in Notion.</p>
+      <p class="nova">{{ nova.mascot("say2") }}<span>I'll have Claude Code do both.</span></p></div>
+  </div>
+  <div class="turn">
+    <div class="note"><h3>Hand over a long job</h3>
+      <p>Claude Code or Codex works on it while you go on with yours. What it makes goes into a new folder in Documents, under Nova Work.
+        Questions about your code are read-only, unless you allow changes.</p></div>
+    <div class="said"><p class="you">And make three slides about the launch.</p>
+      <p class="nova late">{{ nova.mascot("say3") }}<span>Done. Maya and Alex know, and the slides are in Nova Work. I have opened them for you.</span></p></div>
+  </div>
+</section>
+
+<section class="row later" aria-label="Later, and every day">
+  <div>
+    <h2 id="later">Say when, and it happens</h2>
+    <p>A reminder, a routine or a whole request. At a fixed time, in any pattern, or at a time Nova has to look up, like sunset.</p>
+    <p class="you">Every weekday at half past eight, read me my day.</p>
+    <p class="you">Twenty minutes before sunset, tell me to go for a walk.</p>
+    <div class="frame">{{ nova.shot("schedules-cards", "The list of scheduled things: read me my day on weekdays at 8:30, walk before sunset with its time looked up, and a paused call.", 888, 332, "(max-width: 60rem) 94vw, 37rem", false) }}</div>
+  </div>
+  <div>
+    <h2>It learns how you do things</h2>
+    <p>When a task worked, Nova can write down how it was done and use that the next time. After a yes to a harmless step, like
+      closing a window, it does not ask about that one again. <a href="{{ 'skills/' | url }}">Skills, and writing your own</a></p>
+    <div class="frame">{{ nova.shot("skills-cards", "Three of the skills Nova has learned: morning brief, weekly planning, export figma icons.", 888, 626, "(max-width: 60rem) 94vw, 37rem", false) }}</div>
+  </div>
+</section>
+
+<section class="row leaves" aria-labelledby="leaves">
+  <div class="words">
+    <h2 id="leaves">What stays, and what leaves</h2>
+    <p>The day is over. Nova has no server and sends no reports. This is how it starts out; ask,
+      and it answers from your own settings.</p>
+  </div>
+  <p class="you">Hey Nova, what leaves my Mac?</p>
+  <div class="sides">
+    <div class="stays">
+      <h3>Stays on your Mac</h3>
+      <ul>
+        <li>The sound of your voice</li>
+        <li>What is said near it while Nova sleeps, unless its name is in it</li>
+        <li>Your history, settings and voiceprint</li>
+        <li>Your keys, in the Keychain</li>
+      </ul>
+    </div>
+    <div class="goes">
+      <h3>Goes to the model you chose</h3>
+      <ul>
+        <li>What you asked, as text, unless your Mac can do the step alone</li>
+        <li>For a few minutes after an answer, what else is said, to tell whether it was for Nova</li>
+        <li>The text of the app in front and pictures of the screen, when a request needs them</li>
+        <li>The lines of Nova's memory that a request needs</li>
+      </ul>
+    </div>
+  </div>
+  <p class="aside">Two more things go out until you change it: your city, to the web search of that company, and a location point to Apple,
+    to find the name of the place. Your coding agent and the services you connected get what you ask of them. You can
+    hide apps from Nova, or let it see only one. <a href="{{ 'privacy/' | url }}">Everything about privacy</a></p>
+</section>
+
+<section class="row install" id="install" aria-labelledby="install-title">
+  <div class="words across">
+    <h2 id="install-title">Install Nova</h2>
+    <p>You need a Mac with Apple silicon, macOS 14 or newer, about 5 GB of space and a key from one model company. Nova is built and
+      tested on macOS 27. This is an early version, so expect rough edges. <a href="{{ 'roadmap/' | url }}">What comes next</a></p>
+  </div>
+  <ol class="steps">
+    <li><h3>Get the two tools it is built with</h3>
+      <p>Apple's command line tools, and uv, which brings Python.</p>
+      <div class="cmd"><pre id="cmd-1" tabindex="0"><code>xcode-select --install
+curl -LsSf https://astral.sh/uv/install.sh | sh</code></pre>{{ nova.copy("cmd-1") }}</div></li>
+    <li><h3>Get Nova</h3>
+      <p>It runs from this folder, so put it where it can stay.</p>
+      <div class="cmd"><pre id="cmd-2" tabindex="0"><code>git clone {{ repo }}
+cd nova</code></pre>{{ nova.copy("cmd-2") }}</div></li>
+    <li><h3>Run the installer</h3>
+      <p>With <code>--check</code> it only says what it would do. It never uses sudo.</p>
+      <div class="cmd"><pre id="cmd-3" tabindex="0"><code>./install.sh --check
+./install.sh</code></pre>{{ nova.copy("cmd-3") }}</div></li>
+    <li><h3>Follow Nova</h3>
+      <p>A window opens and leads you through the downloads (2.3 GB), your key and the permissions. Then say “Hey Nova”.</p></li>
+  </ol>
+  <div class="film" id="film">
+    <div class="screen"><video controls preload="none" playsinline width="1040" height="720" poster="{{ 'media/setup.jpg' | url }}" aria-label="Film of the setup, one minute and nine seconds, with captions">
+      <source src="{{ 'media/setup.mp4' | url }}" type="video/mp4">
+      <track kind="captions" src="{{ 'media/setup.vtt' | url }}" srclang="en" label="English" default>
+    </video>
+      <button class="start" type="button" hidden>{{ nova.play() }}Play the film, 1:09</button></div>
+    <p class="fine">The real setup with sample data, told by Nova's own voice, with captions.</p>
+    <div class="dmg">
+      <h3>Rather have a disk image?</h3>
+      <p>There is one with each release. It holds the same code and the same installer, so it needs the two tools as well. Apple has not
+        signed it yet, and macOS may refuse to open it.</p>
+      <p><a class="button quiet" href="{{ repo }}/releases">Download from GitHub</a> <a href="{{ 'getting-started/' | url }}">The whole guide</a></p>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer class="night">
+  <div class="dusk" aria-hidden="true"><div class="sleeper">{{ nova.mascot("night", "asleep") }}</div></div>
+  <div class="night-in">
+    <p class="goodnight">When you are done, say “go to sleep”.</p>
+    <nav aria-label="Footer">
+      <div><h2>Use it</h2><a href="{{ 'getting-started/' | url }}">Getting started</a><a href="{{ 'using-nova/' | url }}">What you can say</a><a href="{{ 'meetings/' | url }}">Meetings</a><a href="{{ 'troubleshooting/' | url }}">When something is wrong</a></div>
+      <div><h2>Know it</h2><a href="{{ 'privacy/' | url }}">Privacy</a><a href="{{ 'models/' | url }}">Models and cost</a><a href="{{ 'conversation/' | url }}">How a conversation works</a><a href="{{ 'roadmap/' | url }}">Roadmap</a><a href="{{ 'license/' | url }}">Licence</a></div>
+      <div><h2>Build on it</h2><a href="{{ repo }}">Source on GitHub</a><a href="{{ repo }}/releases">Releases</a><a href="{{ 'changelog/' | url }}">What is new</a><a href="{{ 'skills/' | url }}">Write a skill</a><a href="{{ repo }}/blob/main/CONTRIBUTING.md">Contribute</a></div>
+    </nav>
+    <p class="fine">Source available, free for noncommercial use under the PolyForm Noncommercial licence. This page sets no cookies, counts
+      nobody and loads nothing from anyone else.</p>
+  </div>
+</footer>
+</body>
+</html>
