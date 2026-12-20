@@ -1,0 +1,57 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Mail and calendar</title><style>
+*{box-sizing:border-box;margin:0}body{font:15px/1.5 -apple-system,system-ui;color:#1d2530;background:#fff;height:100vh;display:grid;grid-template-columns:176px 1fr;overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:0;background:none;text-align:left}
+nav{background:#f3f5f7;border-right:1px solid #e3e7eb;padding:18px 10px;display:flex;flex-direction:column;gap:2px}
+nav button{padding:8px 12px;border-radius:8px;color:#55606d;font-weight:500}nav button[aria-current=page]{background:#dfe8ea;color:#12454c}
+main{overflow:hidden;height:100vh}[hidden]{display:none!important}
+#mail{display:grid;grid-template-columns:300px 1fr;height:100%}.list{border-right:1px solid #e3e7eb;overflow:hidden}
+.list button{display:block;width:100%;padding:13px 18px;border-bottom:1px solid #eef1f3}.list button[aria-current=true]{background:#eaf2f3}
+.list b{display:flex;justify-content:space-between;font-weight:600}.list time{font-weight:400;color:#7c8793;font-size:13px}.list span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#66717d;font-size:14px}
+.open{padding:26px 34px;display:flex;flex-direction:column;gap:16px;overflow:auto}.open h1{font-size:23px;line-height:1.25;font-weight:650}.who{color:#66717d;font-size:14px}
+.msg{max-width:58ch;white-space:pre-line}.sent{border-left:3px solid #2f7f89;padding-left:16px}.sent .who{margin-bottom:4px}
+textarea{width:100%;max-width:560px;height:132px;padding:12px 14px;border:1px solid #c5ced6;border-radius:10px;resize:none;outline:none}textarea:focus{border-color:#2f7f89;box-shadow:0 0 0 3px #2f7f8926}
+.go{background:#1f6670;color:#fff;border-radius:8px;padding:8px 18px;font-weight:600;align-self:flex-start}
+#cal{height:100%;padding:20px 24px;display:flex;flex-direction:column;position:relative}#cal h1{font-size:21px;font-weight:650;margin-bottom:10px}
+.week{flex:1;display:grid;grid-template-columns:46px repeat(5,1fr);grid-template-rows:30px 1fr}.week h2{font-size:14px;font-weight:600;color:#55606d;padding-left:8px}
+.hours,.day{position:relative;border-top:1px solid #e3e7eb}.day{border-left:1px solid #e9edf0;background:repeating-linear-gradient(#0000 0 calc(12.5% - 1px),#edf0f2 calc(12.5% - 1px) 12.5%)}
+.hours i{position:absolute;right:8px;font-style:normal;font-size:12px;color:#8a949e;transform:translateY(-1px)}
+.ev{position:absolute;left:4px;right:4px;border-radius:7px;padding:4px 9px;font-size:13px;line-height:1.3;background:#e6ebef;color:#36424e;overflow:hidden;transition:all .45s cubic-bezier(.3,0,.2,1)}
+.ev b{display:block;font-weight:600}.ev.call{background:#1f6670;color:#fff}
+.edit{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:372px;background:#fff;border:1px solid #d5dce2;border-radius:14px;box-shadow:0 18px 50px #1d253030;padding:20px;display:grid;gap:14px}
+.edit h2{font-size:17px}.days{display:flex;gap:6px}.days button{flex:1;text-align:center;border:1px solid #c5ced6;border-radius:8px;padding:6px 0}.days button[aria-pressed=true]{background:#1f6670;color:#fff;border-color:#1f6670}
+.edit label{display:grid;gap:4px;color:#55606d;font-size:14px}.edit input{padding:8px 12px;border:1px solid #c5ced6;border-radius:8px;font-size:15px;color:#1d2530;outline:none}.edit input:focus{border-color:#2f7f89;box-shadow:0 0 0 3px #2f7f8926}
+</style></head><body>
+<nav aria-label="Pages"><button data-p="mail" aria-current="page">Mail</button><button data-p="cal">Calendar</button></nav><main>
+<section id="mail"><div class="list" aria-label="Inbox">
+<button aria-current="true"><b>Maya Lindqvist <time>09:12</time></b><span>Can we move our call?</span></button>
+<button><b>City Library <time>08:40</time></b><span>Your book is ready to collect</span></button>
+<button><b>Alex Moreau <time>Mon</time></b><span>Photos from the weekend</span></button>
+<button><b>Northside Dental <time>Mon</time></b><span>See you on Friday at 10:00</span></button>
+<button><b>Ines Okafor <time>Sun</time></b><span>Reading list for the spring</span></button></div>
+<div class="open"><h1>Can we move our call?</h1><div><div class="who">Maya Lindqvist, today at 09:12</div></div>
+<p class="msg">Hi Sam,
+
+Something came up on Wednesday and I can't make our website call. Could we do it on Thursday instead? Any time after 2 works for me.
+
+Thanks, and sorry for the trouble!
+Maya</p>
+<div id="thread"></div><button class="go" id="reply">Reply</button>
+<form id="compose" hidden><textarea aria-label="Reply to Maya" placeholder="Write a reply"></textarea><br><br><button class="go" type="submit">Send</button></form></div></section>
+<section id="cal" hidden><h1>This week</h1><div class="week" id="week"></div>
+<form class="edit" id="edit" hidden aria-label="Edit event"><h2 id="et"></h2><div class="days" role="group" aria-label="Day"></div>
+<label>Start<input id="start" aria-label="Start time" autocomplete="off"></label><button class="go" type="submit">Save</button></form></section></main>
+<script>
+const D=['Mon','Tue','Wed','Thu','Fri'],E=[['Team meeting',0,9,1],['Gym',0,16.5,1],['Dentist',4,10,1],['Budget review',1,11,1],['Lunch with Alex',1,13,1],
+['Website call with Maya',2,14,1,1],['Design review',2,10,1.5],['Project planning',3,10,1.5],['Team lunch',3,13,1],['Interview: Ines',3,15,1],['Week notes',4,15,1]];
+const $=s=>document.querySelector(s),t=h=>String(Math.floor(h)).padStart(2,'0')+':'+String(Math.round(h%1*60)).padStart(2,'0');let now=null,day=0;
+$('#week').innerHTML='<span></span>'+D.map(d=>`<h2>${d}</h2>`).join('')+'<div class="hours">'+[...Array(8)].map((_,i)=>`<i style="top:${i*12.5}%">${t(9+i)}</i>`).join('')+'</div>'+D.map(d=>`<div class="day" aria-label="${d}"></div>`).join('');
+const days=[...document.querySelectorAll('.day')];
+E.forEach(e=>{e.el=document.createElement('button');e.el.className='ev'+(e[4]?' call':'');e.el.onclick=()=>{now=e;day=e[1];$('#et').textContent=e[0];$('#start').value=t(e[2]);$('#edit').hidden=false;pick()}});
+function draw(){E.forEach(e=>{e.el.innerHTML=`<b>${e[0]}</b>${t(e[2])} to ${t(e[2]+e[3])}`;e.el.setAttribute('aria-label',`${e[0]}, ${D[e[1]]} ${t(e[2])} to ${t(e[2]+e[3])}`);e.el.style.top=(e[2]-9)*12.5+'%';e.el.style.height=`calc(${e[3]*12.5}% - 2px)`;days[e[1]].append(e.el)})}
+$('.days').innerHTML=D.map(d=>`<button type="button">${d}</button>`).join('');const chips=[...$('.days').children];
+function pick(){chips.forEach((b,i)=>b.setAttribute('aria-pressed',i==day))}chips.forEach((b,i)=>b.onclick=()=>{day=i;pick()});
+$('#edit').onsubmit=ev=>{ev.preventDefault();const m=$('#start').value.trim().match(/^(\d{1,2})(?:[:.](\d\d))?\s*(pm)?/i);if(!m)return;let h=+m[1]+(+(m[2]||0))/60;if(m[3]&&h<12||h<8)h+=12;now[1]=day;now[2]=h;$('#edit').hidden=true;draw()};
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x===b?x.setAttribute('aria-current','page'):x.removeAttribute('aria-current'));$('#mail').hidden=b.dataset.p!='mail';$('#cal').hidden=b.dataset.p!='cal'});
+$('#reply').onclick=()=>{$('#reply').hidden=true;$('#compose').hidden=false;$('textarea').focus()};
+$('#compose').onsubmit=ev=>{ev.preventDefault();const d=document.createElement('div');d.className='sent';d.innerHTML='<div class="who">You, just now</div><p class="msg"></p>';d.querySelector('p').textContent=$('textarea').value;$('#thread').append(d);$('#compose').hidden=true;window.sent=$('textarea').value};
+window.done=()=>E[5][1]==3&&(E[5][2]==14||E[5][2]>=16)&&!!window.sent;draw()</script></body></html>

@@ -138,7 +138,7 @@ class Services(ScanMixin):
         try:
             tools = self.offer(rows)
         except Exception as e:
-            raise Failed(str(e) if isinstance(e, McpError) else f"it could not be asked ({type(e).__name__})") from None
+            raise Failed(str(e) if isinstance(e, McpError) else f"it could not be asked ({type(e).__name__})") from e
         loop = Loop(self.ask, lambda t, args: self.links.call(t["place"], t["server"], t["tool"], args), tools, changes=changes, stop=stop,
                     deadline=t0 + timeout, person=user_profile.name(), now=self.now)
         try:

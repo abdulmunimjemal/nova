@@ -88,12 +88,11 @@ Know-how for one app or site belongs in a user's own skill or a skill pack, see 
 https://abdulmunimjemal.github.io/nova/ is made from this repository by `.github/workflows/docs.yml`.
 
 - The documentation is `docs/*.md`. Every page starts with a `title` and a `description`; a new page also goes into `nav` in
-  `mkdocs.yml` and into `docs/overview.md`.
-- The front page is `website/theme/home.html`, with `docs/stylesheets/home.css` and `docs/javascripts/home.js`. What it says has to
-  be in the documentation too, numbers above all.
+  `mkdocs.yml`.
+- The front page is `website/home`. Its Nova is the app's own, read from `novakit/ui/overlay/nova.html`. The windows on it are
+  drawings, and what it says has to be in the documentation too.
 - `docs/stylesheets/nova.css` gives the documentation its look. `website/hooks.py` makes tables readable on a phone.
-- The pictures in `docs/pictures/app` are the real app with its sample data (`python -m novakit.ui.server --fake`), in light and
-  dark. Nobody's own data belongs in a picture.
+- Pictures of the app show sample data (`python -m novakit.ui.server --fake`), in light and dark. Nobody's own data belongs in one.
 - The pages set no cookies and load nothing from other hosts, fonts included.
 
 See your change at http://127.0.0.1:8000/nova/ with the first line. The other two are what the pull request checks:
