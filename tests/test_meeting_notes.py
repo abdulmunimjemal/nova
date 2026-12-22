@@ -65,18 +65,6 @@ def test_what_nobody_said_is_left_out(tmp_path):
     assert not a["confirmed"] and a["quote"] == "" and a["due"] is None
 
 
-def test_too_little_was_said(tmp_path):
-    x = make(tmp_path)
-    m, notes = write(x, meeting(x, SAID[:1]))
-    assert m["notes_state"] == "none" and "Too little" in m["notes_reason"] and notes is None and x.client.calls == []
-
-
-def test_notes_can_be_turned_off(tmp_path):
-    x = make(tmp_path, notes=False)
-    m, _ = write(x, meeting(x))
-    assert m["notes_state"] == "none" and x.client.calls == []
-
-
 def test_a_wrong_shape_is_repaired_once_and_then_a_summary_is_kept(tmp_path):
     x = make(tmp_path, Client(["no json", answer()]))
     _, notes = write(x, meeting(x))

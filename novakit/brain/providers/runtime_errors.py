@@ -6,7 +6,7 @@ into one spoken sentence with the fix:
 
     "My OpenRouter key was refused. Open Settings to fix it"
     "Your OpenAI account is out of credit. Add credit at platform.openai.com/settings/organization/billing"
-    "I'm offline. I'll answer when the connection is back"
+    "I'm offline. Ask me again when the internet is back"
 
 The sentence has no final period: nova.problem() adds it when it speaks.
 
@@ -181,7 +181,7 @@ def sentence(d: kd.Diagnosis) -> str:
     if d.code == kd.RATE_LIMIT:
         return f"{name} is limiting how fast I can ask. Give me a minute"
     if d.code == kd.OFFLINE:
-        return "I'm offline. I'll answer when the connection is back"
+        return "I'm offline. Ask me again when the internet is back"
     if d.code == kd.DOWN:
         return f"{name} is having trouble right now. Try again in a few minutes"
     return d.say.rstrip(".") if d.say else f"Something is wrong with {name}"

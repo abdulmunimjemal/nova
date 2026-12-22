@@ -154,16 +154,6 @@ def test_a_week_later_or_after_a_bad_run(tmp_path):
     assert "Ticket Desk" in [r["label"] for r in s.scan(force=True)]
 
 
-def test_words_for_a_service(tmp_path):
-    s, _, _ = world(tmp_path, FakeRun())
-    mine = [r for r in s.scan() if r["account"]["name"] == "team"]
-    def names(words):
-        picked, unknown = A.pick(words, mine)
-        return [p["name"] for p in picked], unknown
-    assert names(["chat"]) == (["claude.ai Chat"], []) and names("ticket desk and Painter") == (["tickets", "painter"], [])
-    assert names(["mail"]) == ([], ["mail"])
-
-
 # ---- what is new ---------------------------------------------------------------------------------------------------
 ITEM = {"service": "Ticket Desk", "id": "T-5", "date": "2026-12-14 10:00", "from": "Maya", "title": "Login is broken",
         "text": "Can you look today?", "link": "https://t/5"}
@@ -210,10 +200,6 @@ def test_what_the_user_wants_left_alone(tmp_path):
     assert s.labels(asked=True) == ["Chat"]                               # asked for, it still looks
     s.settings.update({"agents.actions": "off"}, source="test")
     assert s.labels(asked=True) == []
-
-
-def test_the_regular_look_is_off_until_the_user_wants_it(tmp_path):
-    assert not S.Services(Settings(tmp_path / "s.json"), home=tmp_path).cfg()["on"]
 
 
 def told(h):

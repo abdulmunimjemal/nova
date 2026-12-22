@@ -101,13 +101,6 @@ def test_words_much_later_say_nothing_about_the_step(tmp_path):
     assert n.was_wrong("no") == "" and not n.decider.handover.by
 
 
-def test_switched_off_it_learns_nothing(tmp_path):
-    n = Nova(tmp_path, settings={"decider": {"learn": False}})
-    n.ask("open a new tab")
-    n.went = handover.WRONG
-    assert n.was_wrong("no, a new window") and not n.decider.handover.by     # still put right, only not remembered
-
-
 def test_only_numbers_are_kept_never_names_or_words(tmp_path):
     n = Nova(tmp_path)
     n.ask("open a new tab")

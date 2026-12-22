@@ -1,7 +1,9 @@
 """Settings for everyday conversation and the model's built-in web search (merged into settings.DEFAULTS).
 
 chat.*        how Nova talks when the user is just chatting (style, a short description they can change by voice),
-              and whether plain conversation skips the heavy screen context (faster replies)
+              whether plain conversation skips the heavy screen context (faster replies), and how often plain
+              conversation still gets a picture of the screen (chat.screen_every_s: seconds since the model last saw
+              it; 0 sends one only when the words are about the screen, decider.see_cut)
 web_search.*  the model API's own web search, run on the provider's side (Anthropic's web_search_20260318,
               OpenRouter's web search tool, OpenAI's web_search, Gemini's Google Search grounding): on, on or off
               per provider, how many searches per request, allowed or blocked sites, and where the user is (city level)
@@ -16,7 +18,7 @@ DEFAULT_STYLE = ("Warm, natural and brief, like a friend who works for them: sho
                  "question when it fits, their name now and then, never a list or a lecture.")
 
 DEFAULTS: dict[str, Any] = {
-    "chat": {"style": DEFAULT_STYLE, "light_context": True},
+    "chat": {"style": DEFAULT_STYLE, "light_context": True, "screen_every_s": 30},
     "web_search": {"enabled": True, "max_uses": 3, "allowed_domains": [], "blocked_domains": [],
                    # Empty until the location module (novakit/assistant/location.py) fills it from the Mac's
                    # location or time zone, or the user says where they are. country stays empty: the API refuses
@@ -62,6 +64,12 @@ def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, st
         return s, None
     if key in ("chat.light_context", "web_search.enabled") or key.startswith("web_search.providers."):
         return on_off(key, value)
+    if key == "chat.screen_every_s":
+        try:
+            n = int(float(str(value).lower().replace("seconds", "").replace("s", "").strip() or "x"))
+        except (TypeError, ValueError):
+            return None, "chat.screen_every_s must be a number of seconds (0 for only when the words are about the screen)."
+        return (n, None) if 0 <= n <= 3600 else (None, "chat.screen_every_s must be between 0 and 3600 seconds.")
     if key == "web_search.max_uses":
         try:
             n = int(float(value))

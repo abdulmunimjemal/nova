@@ -75,6 +75,7 @@ DEFAULTS: dict[str, Any] = {
         "level": "relaxed",           # relaxed (what the user asked for runs), careful (every risky step asks), off
         "confirmations": True,
         "remember_yes": True,         # a step they said yes to once runs next time (novakit/safety/remembered.py)
+        "go_ahead": True,             # "do it all, don't ask" covers the whole job (novakit/brain/go_ahead.py)
         "risk_check": "model",
         "risk_model": "",
         "risk_threshold": 0.6,
@@ -725,7 +726,8 @@ SETTINGS_TOOLS: list[dict] = [
             "as true/false, quiet_hours as '22:00 to 07:00', busy_days as 'Mon,Tue,Wed'. For rules use "
             "key 'rules.add' with the rule sentence, or 'rules.remove' with part of an existing rule. "
             "user.name is what Nova calls the user (\"call me Sam\"). "
-            "safety.remember_yes: a routine step they said yes to once runs next time without asking. Key "
+            "safety.level: relaxed, careful, or off (\"never ask me\": off). safety.go_ahead: \"do it all, don't ask\" "
+            "covers a whole job. safety.remember_yes: a routine step they said yes to once runs next time without asking. Key "
             "'safety.ask_again' makes Nova ask again: value part of the step (app, site, button), 'all', or empty to "
             "list what they said yes to. "
             "decider.* is the local decision model on this Mac (\"turn the local decider off\": decider.mode, "

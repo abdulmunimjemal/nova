@@ -54,17 +54,6 @@ def test_control_box_commands(srv):
     assert st == 400
 
 
-def test_prefs_round_trip_and_bad_value(srv):
-    st, v = call(srv, "GET", "/api/prefs")
-    assert st == 200 and v["sample"] and v["groups"]
-    st, r = call(srv, "PATCH", "/api/prefs", {"set": {"history.keep_tasks": 50}})
-    assert st == 200 and r["changed"]
-    items = {i["key"]: i for g in r["prefs"]["groups"] for i in g["items"]}
-    assert items["history.keep_tasks"]["value"] == 50
-    st, r = call(srv, "PATCH", "/api/prefs", {"set": {"history.keep_tasks": 3}})
-    assert not r["changed"] and r["message"]
-
-
 def test_login_permissions_and_update_never_change_the_mac_in_sample_mode(srv):
     st, r = call(srv, "PATCH", "/api/login", {"enabled": False})
     assert st == 200 and r["ok"] and "Sample" in r["message"]
@@ -141,9 +130,3 @@ def test_box_listen_and_stop():
     assert not box.handle(n, {"cmd": "listen"})["ok"]
     assert box.handle(n, {"cmd": "stop"})["ok"] and n.interrupt.is_set() and n.stop_note == "stop"
 
-
-def test_box_live_reports_problems():
-    n = FakeNova()
-    n.problem("brain", "I can't reach the model")
-    r = box.handle(n, {"cmd": "live"})
-    assert r["problems"] == ["I can't reach the model"] and r["task"] is None

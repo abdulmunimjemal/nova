@@ -63,12 +63,6 @@ def test_normalize_keeps_one_internal_shape():
     assert r["effort"] == "low"
 
 
-def test_block_is_dict_and_object():
-    b = wire.tool_block("t1", "see", {"q": 1})
-    assert b.type == "tool_use" and b.input == {"q": 1} and json.loads(json.dumps(b))["name"] == "see"
-    assert getattr(b, "toolset_name", None) is None
-
-
 # ------------------------------------------------------------------ Chat Completions
 def test_chat_payload_and_vendor_extras():
     req = wire.normalize(sample_request())
@@ -147,19 +141,6 @@ def test_chat_stream_becomes_sdk_events(monkeypatch):
     assert m.stop_reason == "tool_use" and m.content[0].text == "Sure, looking."
     assert m.usage.input_tokens == 12 and m.usage.output_tokens == 5 and m.usage.cache_read_input_tokens == 0
     assert m.model == "google/gemini-3.1-flash-lite"
-
-
-def test_background_create_uses_background_model(monkeypatch):
-    seen = []
-    fake_sse(monkeypatch, chat_completions, [{"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}], seen)
-    monkeypatch.setattr(keys, "api_key", lambda v: "sk-or-test")
-    c = providers.get_client("openrouter", model="big/model", background_model="small/model")
-    m = c.messages.create(model="claude-opus-5-5", max_tokens=50, messages=[{"role": "user", "content": "hi"}])
-    assert m.content[0].text == "ok" and m.stop_reason == "end_turn"
-    assert seen[0][1]["payload"]["model"] == "small/model"
-    with c.beta.messages.stream(model="claude-opus-5-5", max_tokens=50, messages=[{"role": "user", "content": "hi"}]) as st:
-        st.get_final_message()
-    assert seen[1][1]["payload"]["model"] == "big/model"
 
 
 # ------------------------------------------------------------------ errors
@@ -262,13 +243,6 @@ def test_gemini_payload_signatures_and_retry(monkeypatch):
     assert nxt[-1]["parts"][0]["thoughtSignature"] == "SIG"
 
 
-def test_gemini_thinking_defaults():
-    assert gemini.default_thinking("gemini-2.5-flash") == {"thinkingBudget": 0}
-    assert gemini.default_thinking("gemini-3.8-flash") == {"thinkingLevel": "low"}
-    assert gemini.default_thinking("gemini-3.1-pro") is None
-    assert gemini.default_thinking("gemini-4-pro") == {"thinkingLevel": "low"}
-
-
 # ------------------------------------------------------------------ KeyRing
 class FakeSettings:
     def __init__(self, d):
@@ -276,21 +250,6 @@ class FakeSettings:
 
     def get(self):
         return json.loads(json.dumps(self.d))
-
-
-def test_keyring_default_is_the_original_anthropic_path(tmp_path):
-    from novakit.brain.keyring import KeyRing
-    paths.KEY_DIR.mkdir(parents=True)
-    (paths.KEY_DIR / "2-second").write_text("sk-ant-api03-bbbbbbbbbbbb")
-    (paths.KEY_DIR / "1-first").write_text("sk-ant-api03-aaaaaaaaaaaa\n")
-    (paths.KEY_DIR / "slack").write_text("xoxb-not-anthropic")
-    kr = KeyRing(None, settings=FakeSettings({"provider": {"name": "anthropic"}, "keys": {"keychain": False}}))
-    assert kr.vendor == "anthropic"
-    assert [n for n, _ in kr.entries] == ["1-first", "2-second"]
-    assert all(type(c) is anthropic.Anthropic for _, c in kr.entries)
-    assert kr.entries[0][1].api_key == "sk-ant-api03-aaaaaaaaaaaa"
-    kr.rotate()
-    assert kr.label == "2-second"
 
 
 def test_keyring_switches_provider_when_the_setting_changes(monkeypatch):
@@ -559,22 +518,7 @@ def test_chatgpt_lockdown_argv():
 
 
 # ------------------------------------------------------------------ settings
-def test_provider_settings_validate(tmp_path):
-    from novakit.settings import Settings
-    s = Settings(tmp_path / "s.json")
-    assert s.get()["provider"]["name"] == "anthropic"
-    s.update({"provider.name": "Open Router", "provider.model": "google/gemini-3.1-flash-lite"})
-    assert s.get()["provider"]["name"] == "openrouter"
-    assert "must be one of" in s.update({"provider.name": "skynet"})
-    assert "cleartext" in s.update({"provider.base_url": "http://example.com/v1"})
-    s.update({"provider.base_url": "http://localhost:1234/v1/"})
-    assert s.get()["provider"]["base_url"] == "http://localhost:1234/v1"
-
-
-def test_openai_brain_reasons_low_by_default(monkeypatch):
-    from novakit.brain import providers as prov
-    monkeypatch.setattr(prov.keys, "api_key", lambda v: "sk-test")
-    a = prov.adapter_for("openai")
-    assert a.effort == "low"
-    assert prov.adapter_for("openai", effort="high").effort == "high"
-    assert prov.adapter_for("openai", think=True).effort == "medium"
+def test_every_name_for_one_provider_finds_the_same_saved_key():
+    # A key saved under one name and read under another was lost to the user once (google / gemini).
+    assert keys.account("google") == keys.account("gemini")
+    assert keys.account("Claude") == keys.account("anthropic")

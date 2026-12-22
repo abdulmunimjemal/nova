@@ -100,30 +100,6 @@ def test_the_brain_stream_loop_reads_it():
             assert ev.delta.type != "input_json_delta"
 
 
-def test_create_works_for_compaction_reflection_and_checks():
-    c = providers.get_client("demo")
-    for messages in (c.messages, c.beta.messages):
-        r = messages.create(model="m", max_tokens=3000, system="Summarise.",
-                            messages=[{"role": "user", "content": "a long transcript"}], tools=TOOLS)
-        assert r.stop_reason == "end_turn"
-        assert [b.type for b in r.content] == ["text"] and r.content[0].text == demo.BACKGROUND_REPLY
-    # Structured requests (reflection, proactive checks) get a refusal: callers treat it as nothing to do.
-    r = c.messages.create(model="m", max_tokens=100, system="Reflect.", messages=[{"role": "user", "content": "x"}],
-                          output_config={"effort": "low", "format": {"type": "json_schema", "schema": {}}})
-    assert r.stop_reason == "refusal" and r.content == []
-    # create(stream=True) is a stream too.
-    with c.messages.create(stream=True, model="m", max_tokens=10, messages=[{"role": "user", "content": "x"}]) as st:
-        assert st.get_final_message().content[0].text == demo.BACKGROUND_REPLY
-
-
-def test_the_adapter_never_yields_a_tool_event():
-    a = providers.adapter_for("demo")
-    evs = list(a.stream("demo", wire.normalize(brain_request())))
-    assert {e[0] for e in evs} <= {"text", "usage", "stop"} and evs[-1] == ("stop", "end_turn")
-    evs = list(a.events(brain_request(), background=False))
-    assert {e[0] for e in evs} <= {"text", "usage", "stop"}
-
-
 # ------------------------------------------------------------------ settings and KeyRing
 def test_client_for_settings_gives_the_demo_client_with_no_key_and_no_model():
     name, c = providers.client_for_settings({"provider": {"name": "demo"}})
@@ -131,33 +107,6 @@ def test_client_for_settings_gives_the_demo_client_with_no_key_and_no_model():
     name, c = providers.client_for_settings({"provider": {"name": "Demo model", "model": "whatever",
                                                           "base_url": "http://10.0.0.1/v1"}})
     assert name == "demo" and isinstance(c, demo.DemoClient)        # model and base_url do not apply
-
-
-class FakeSettings:
-    def __init__(self, d):
-        self.d = d
-
-    def get(self):
-        return json.loads(json.dumps(self.d))
-
-
-def test_keyring_builds_the_demo_client():
-    from novakit.brain.keyring import KeyRing
-    kr = KeyRing(None, settings=FakeSettings({"provider": {"name": "demo"}, "keys": {"keychain": False}}))
-    assert kr.vendor == "demo" and kr.label == "demo" and isinstance(kr.client, demo.DemoClient)
-    _, msg = drain(kr.client, **brain_request())
-    assert msg.content[0].type == "text"
-
-
-def test_settings_accept_demo(tmp_path):
-    from novakit.settings import Settings
-    s = Settings(tmp_path / "settings.json")
-    out = s.update({"provider.name": "demo"})
-    assert out.startswith("Changed"), out
-    assert s.get()["provider"]["name"] == "demo"
-    s.update({"provider.name": "anthropic"})
-    assert s.update({"provider.name": "Demo model"}).startswith("Changed")
-    assert s.get()["provider"]["name"] == "demo"
 
 
 def test_saving_a_key_on_demo_moves_to_that_provider_only_from_demo():

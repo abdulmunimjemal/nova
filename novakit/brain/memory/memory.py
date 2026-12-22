@@ -343,10 +343,14 @@ every time", record it with save_skill. Name skills by the kind of task (for exa
 Write rules with a short reason, not a story of what happened. Do not record dead ends that never \
 worked, or "this tool is broken" claims (a failure and its cause go in memory, section tools).
 
-3. Conversation history (search_history). Every conversation is stored and searchable. When {user} \
-refers to something from before ("what did we decide about...", "that email from last week", "like \
-last time"), search it before asking them to repeat themselves. History is not proof that something is \
-still true; when a live source exists (mail, calendar, the screen), check that too.
+3. Conversation history (search_history). Every conversation is stored and searchable, and you see only the \
+current one: what is not in front of you may well be there. When {user} refers to something from before (a \
+person, a thing, something you two did or decided), call search_history in the same reply, before a word \
+about it, unless your history was already searched for these words and what came back answers it: then answer \
+from that at once. Never say that you do not know or remember it, have no note of it, or ask who or what it is, until a \
+search came back empty; then search once more with other words (names are often misheard or spelled \
+differently). History is not proof that something is still true; when a live source exists (mail, calendar, \
+the screen), check that too.
 
 Memory holds who {user} is and the state of their world. Skills hold how to do things for them. History \
 holds what happened. Put each lesson in exactly one place.
@@ -579,16 +583,7 @@ def run_memory_tool(name: str, inp: dict, memory: Memory, skills, store) -> str 
                 return "Recent conversations:\n" + "\n".join(
                     f"- [session {s['id']}, {s['started_at'][:16].replace('T', ' ')}] "
                     f"{s.get('title') or 'untitled'}: {_clip(s.get('summary') or '', 200)}" for s in recent)
-            hits = store.search(query, limit=8, session_id=sid or None)
-            if not hits:
-                return f"Nothing in past conversations matches '{query}'."
-            for h in hits:  # ids for around_message_id, and how many more matches the conversation holds
-                h["session_title"] = ((h.get("session_title") or "untitled conversation")
-                                      + (f", message {h['message_id']}" if h.get("message_id") else "")
-                                      + (f", {h['matches']} matches" if (h.get("matches") or 1) > 1 else ""))
-            return (f"Past conversation matches for '{query}' (open one with session_id to read it, or "
-                    "around_message_id to read around one message):\n"
-                    + _format_hits(hits))
+            return history_matches(store, query, sid) or f"Nothing in past conversations matches '{query}'."
         if name == "use_skill":
             return skills.load(inp.get("name", ""))
         if name == "save_skill":
@@ -598,6 +593,27 @@ def run_memory_tool(name: str, inp: dict, memory: Memory, skills, store) -> str 
     except Exception as e:  # a tool result, never a crash in the voice loop
         return f"That did not work: {type(e).__name__}: {e}"
     return f"Unknown tool '{name}'."
+
+
+def history_matches(store, query: str, session_id: int = 0, skip: int | None = None, read_first: bool = False) -> str:
+    """What search_history returns for query, or "" when nothing matches. skip: a conversation (its whole chain) left out,
+    the one going on now, whose own words would match themselves. read_first: the messages around the best match follow,
+    as around_message_id reads them, since a match is one line and what came of it is in the next ones."""
+    hits = store.search(query, limit=8, session_id=session_id or None)
+    if skip:
+        here = store.lineage_root(skip)
+        hits = [h for h in hits if h.get("root_id") != here]
+    if not hits:
+        return ""
+    for h in hits:  # ids for around_message_id, and how many more matches the conversation holds
+        h["session_title"] = ((h.get("session_title") or "untitled conversation")
+                              + (f", message {h['message_id']}" if h.get("message_id") else "")
+                              + (f", {h['matches']} matches" if (h.get("matches") or 1) > 1 else ""))
+    found = (f"Past conversation matches for '{query}' (open one with session_id to read it, or "
+             "around_message_id to read around one message):\n" + _format_hits(hits))
+    if read_first and hits[0].get("message_id"):
+        found += "\n\n" + _read_session(store, 0, around=hits[0]["message_id"])
+    return found
 
 
 MEMORY_TOOL_NAMES = {t["name"] for t in MEMORY_TOOLS} | {t["name"] for t in SKILL_TOOLS}

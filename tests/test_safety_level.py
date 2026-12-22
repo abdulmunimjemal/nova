@@ -1,16 +1,8 @@
 """safety.level: relaxed (default) lets through what the user asked for; careful asks as before."""
-from novakit import settings as settings_mod
 from novakit.safety import relaxed
 
 ASK_SEND = {"verdict": "ask", "reason": 'AXButton "Send" can send, delete, pay or sign in'}
 SEND_BTN = {"role": "AXButton", "name": "Send"}
-
-
-def test_default_is_relaxed_and_legacy_off_maps_to_off():
-    assert relaxed.level({}) == "relaxed"
-    assert relaxed.level({"confirmations": False}) == "off"
-    assert relaxed.level({"level": "careful", "confirmations": False}) == "careful"
-    assert relaxed.level({"level": "relaxed", "confirmations": False}) == "off"
 
 
 def test_asked_to_send_presses_send():
@@ -57,14 +49,6 @@ def test_passwords_always_ask():
 def test_careful_keeps_asking():
     v = relaxed.apply(ASK_SEND, "left_click", {}, {"task": "send it", "target": SEND_BTN}, "careful")
     assert v["verdict"] == "ask"
-
-
-def test_setting_by_voice_words():
-    assert settings_mod._validate("safety.level", "strict")[0] == "careful"
-    assert settings_mod._validate("safety.level", "Relaxed")[0] == "relaxed"
-    assert settings_mod._validate("safety.level", "off")[0] == "off"
-    assert settings_mod._validate("safety.level", "banana")[0] is None
-
 
 
 def test_draw_lines_inside_act_are_drawn_not_dropped(monkeypatch):

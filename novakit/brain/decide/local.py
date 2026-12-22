@@ -279,6 +279,15 @@ def local_model_path(name: str) -> str:
         raise FileNotFoundError(f"{name} is not downloaded ({type(e).__name__})") from None
 
 
+LOOK_PICKS = 3                      # the most groups of the person's words kept from look
+
+
+def _ranked(probs: dict, secs: float) -> dict:
+    ranked = sorted(probs.items(), key=lambda kv: -kv[1])
+    return {"label": ranked[0][0], "p": round(ranked[0][1], 4), "gap": round(ranked[0][1] - ranked[1][1], 4),
+            "probs": {k: round(v, 4) for k, v in probs.items()}, "ms": round(secs * 1000, 1)}
+
+
 # ------------------------------------------------------------------------------------------------ the decider
 class _Yield(Exception):
     """Reading a window view stopped for a waiting intent question."""
@@ -596,8 +605,12 @@ class LocalDecider:
                     a, text, app = arg
                     try:
                         if self._ready():
-                            got = self._ask("road", text, app)
-                            a.answer({**got, "road": got["label"]})
+                            got = self._ask_many(("road", "past", "look", "see"), text, app)
+                            look = (got.get("look") or {}).get("probs", {})
+                            a.answer({**got["road"], "road": got["road"]["label"],
+                                      "past": (got.get("past") or {}).get("probs", {}).get("yes"),
+                                      "see": (got.get("see") or {}).get("probs", {}).get("yes"),
+                                      "look": sorted(look, key=lambda g: -look[g])[:LOOK_PICKS]})
                     finally:
                         a.answer(None)
                 elif kind == "step":
@@ -787,10 +800,14 @@ class LocalDecider:
     def _ask(self, question: str, text: str, context: str = "") -> dict:
         """{"label", "p", "gap", "probs", "ms"} for one question of novakit/brain/decide/questions.py."""
         t0 = self._clock()
-        probs = self.questions.answer(question, text, context)
-        ranked = sorted(probs.items(), key=lambda kv: -kv[1])
-        return {"label": ranked[0][0], "p": round(ranked[0][1], 4), "gap": round(ranked[0][1] - ranked[1][1], 4),
-                "probs": {k: round(v, 4) for k, v in probs.items()}, "ms": round((self._clock() - t0) * 1000, 1)}
+        return _ranked(self.questions.answer(question, text, context), self._clock() - t0)
+
+    def _ask_many(self, questions, text: str, context: str = "") -> dict:
+        """_ask for several questions about the same words, in one pass where the model can (the first is always answered)."""
+        t0 = self._clock()
+        many = getattr(self.questions, "answer_many", None)
+        got = many(questions, text, context) if many else {questions[0]: self.questions.answer(questions[0], text, context)}
+        return {q: _ranked(p, self._clock() - t0) for q, p in got.items()}
 
     def _run_intent(self, a: IntentAsk):
         if self.config()["intent"] == "off":

@@ -17,7 +17,7 @@ from novakit.brain import brain as nova_brain
 from novakit.brain.decide import decide
 from novakit.brain.providers import keydoctor as kd, runtime_errors as rt
 
-OFFLINE = "I'm offline. I'll answer when the connection is back"
+OFFLINE = "I'm offline. Ask me again when the internet is back"
 
 
 class Connect:
@@ -182,3 +182,24 @@ def test_no_connection_check_while_all_is_well(nova):
     assert nova.probe_connect.calls == []
     assert not nova.__dict__.get("_probing") and len(probe_threads()) == before
     nova.problem("voice", None)
+
+
+def spoken(n):
+    out = []
+    while not n.events.empty():
+        ev = n.events.get()
+        if ev[0] == "say":
+            out.append(ev[1])
+    return out
+
+
+def test_every_request_made_while_offline_hears_why(nova):
+    for _ in range(3):
+        nova.model_failed(OFFLINE, ("anthropic", kd.OFFLINE), asked=True)
+    assert spoken(nova) == [OFFLINE + "."] * 3
+
+
+def test_background_work_failing_offline_says_it_once(nova):
+    for _ in range(3):
+        nova.model_failed(OFFLINE, ("anthropic", kd.OFFLINE), asked=False)
+    assert len(spoken(nova)) <= 1

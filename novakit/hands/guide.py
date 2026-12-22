@@ -340,7 +340,7 @@ class Guide:
 GUIDE_REFUSAL = ("Refused: guide mode never acts. Show it with a draw line (point, box or arrow) and let the user "
                  "do it.")
 # point is the pointer lane (a grounding model clicks), not the draw tool's point line, which only shows.
-ACTING_TOOLS = {"act", "open_app", "open_url", "point", "hover", "copy_region"}
+ACTING_TOOLS = {"act", "open_app", "open_url", "point", "hover", "copy_region", "shell"}
 BROWSER_READS = {"list_tabs"}
 
 

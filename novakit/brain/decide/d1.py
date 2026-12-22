@@ -10,6 +10,7 @@ import importlib
 import importlib.machinery
 import importlib.util
 import json
+import re
 import sys
 import types
 from pathlib import Path
@@ -33,6 +34,21 @@ FILES = {   # name: (bytes, sha256)
 # Nova's questions in d1's form: the wording that did best on the tuning sets (bench/), 19 Dec 2026. Each list of options
 # is in the order of the answers it stands for.
 ENDED = ("What is this?", ["A whole request, question, answer or remark", "The beginning of a longer sentence"])
+# past: 21 Dec 2026, bench/context_bench.py, asked as Nova asks it (with road and look): at the cut of 0.5, 27 of 30 on the
+# tuning set and 24 of 24 held out. A lower cut was tried and dropped: history put before "undo that" or "who wrote War and
+# Peace" (0.40, 0.37) made the model talk about old conversations instead.
+PAST = ("Does the person refer to something said or done before?", ["Yes, to a past conversation, person or thing",
+                                                                     "No, it stands on its own"])
+# see: the words are about what the person sees, so a screenshot goes with them, chit chat included. 21 Dec 2026,
+# bench/context_bench.py, asked with road, past and look: 28 of 30 on the tuning set and 22 of 24 held out at 0.5, with no
+# false alarm held out. Asking whether the assistant "must look" missed most chit chat about the screen (5 of 15).
+SEE = ("Does \"this\", \"that\" or \"here\" in the words point at something on the screen, or is the person reacting to it?",
+       ["Yes, it is about what they see", "No, it is not about the screen"])
+# look: which of the person's own words to search the history for, picked from their own word groups; the thing meant was
+# among the first two picks in 25 of 27 requests (bench/context_bench.py). A Read question (the words read out of the sentence)
+# was faster, 56 ms, but found only 7 of 16: it often reads nothing for a thing ("the trip").
+LOOK = "Which words name the person, thing or event from before that it is about?"
+MAX_GROUPS = 40
 WORK = ("How much work is it?", ["One small step", "A few ordinary steps, or a short answer", "Real work that needs careful thinking"])
 INTENT = {
     "meant": ("What does the person mean?", [
@@ -109,6 +125,19 @@ def load(folder: str):
     return m
 
 
+def word_groups(text: str) -> list[str]:
+    """The person's own words, two at a time and one at a time, each once: the options of look."""
+    w = re.findall(r"[\w']+", text or "")
+    out, seen = [], set()
+    for n in (2, 1):
+        for i in range(len(w) - n + 1):
+            g = " ".join(w[i:i + n])
+            if g.lower() not in seen:
+                seen.add(g.lower())
+                out.append(g)
+    return out[:MAX_GROUPS]
+
+
 class D1:
     def __init__(self, folder: str):
         self.model = load(folder)
@@ -119,15 +148,39 @@ class D1:
         asked = {n: {"type": "choice", "instructions": q, "criteria": {o: "" for o in options}} for n, (q, options) in questions.items()}
         return {n: a["probabilities"] for n, a in self.model.system_one(state, asked)["answers"].items()}
 
+    def answer_many(self, questions, text: str, context: str = "") -> dict[str, dict[str, float]]:
+        """Several of Nova's questions about the same words, read together in one pass: road, the yes-or-no ones (past,
+        see), and look (which of their own words to search the history for: {words: probability})."""
+        out = {}
+        yesno = {"past": PAST, "see": SEE}
+        asked = {n: yesno[n] for n in questions if n in yesno}
+        if "road" in questions:
+            asked["work"] = WORK
+        groups = word_groups(text) if "look" in questions else []
+        if len(groups) >= 2:
+            asked["look"] = (LOOK, groups)
+        if asked:
+            got = self.choose(f'Program in front: {context or "none"}\nThe person said: "{text}"', asked)
+            if "work" in got:
+                out["road"] = dict(zip(road.ROADS, (got["work"][o] for o in WORK[1])))
+            for n in yesno:
+                if n in got:
+                    out[n] = {"yes": got[n][yesno[n][1][0]], "no": got[n][yesno[n][1][1]]}
+            if "look" in got:
+                out["look"] = dict(got["look"])
+        for q in questions:
+            if q not in out and q != "look":
+                out[q] = self.answer(q, text, context)
+        return out
+
     def answer(self, question: str, text: str, context: str = "") -> dict[str, float]:
         """One of Nova's own questions (questions.py): {answer: probability}."""
+        if question in ("road", "past", "see"):
+            return self.answer_many((question,), text, context)[question]
         if question == "ended":
             said = turn.sentence(text)
             p = self.choose(f'The person said: "{said[:1].upper() + said[1:]}"', {"is": ENDED})["is"]
             return {"yes": p[ENDED[1][0]], "no": p[ENDED[1][1]]}
-        if question == "road":
-            p = self.choose(f'Program in front: {context or "none"}\nThe person said: "{text}"', {"work": WORK})["work"]
-            return dict(zip(road.ROADS, (p[o] for o in WORK[1])))
         if question == "intent":
             got = self.choose(f'{context}\nSomebody said: "{text}"', INTENT)
             meant, kind, who = (list(got[n].values()) for n in INTENT)

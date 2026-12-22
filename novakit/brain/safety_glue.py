@@ -6,6 +6,7 @@ import time
 from novakit.settings import background_model
 from novakit.safety import loaded as safety
 from novakit.safety import relaxed
+from novakit.brain import go_ahead
 from novakit.brain.decide import decide as decide_mod
 from novakit.core.log import log
 from novakit import settings as settings_defaults
@@ -41,8 +42,29 @@ class SafetyGlueMixin:
         if self.approvals is not None:
             self.approvals.note(self.user_turns, bool(yes))
 
+    go_ahead_job = ""            # the job the user said to do in full without asking (novakit/brain/go_ahead.py)
+    go_ahead_until = 0.0
+
+    def give_go_ahead(self, job, now=None):
+        """The user said to do this whole job without asking: nothing in it waits for a yes until a stop or IDLE_S."""
+        self.go_ahead_job = str(job or "this job")[:120]
+        self.go_ahead_until = (now if now is not None else time.time()) + go_ahead.IDLE_S
+        log(f"  (go ahead for the whole job: {self.go_ahead_job})")
+
+    def _go_ahead(self, v, name, inp, ctx, now=None):
+        """An ask inside a job the user said to do in full runs, and keeps the go-ahead alive. Credentials still ask."""
+        now = now if now is not None else time.time()
+        if v.get("verdict") != "ask" or now >= self.go_ahead_until or relaxed.credential(v, name, inp, ctx):
+            return v
+        self.go_ahead_until = now + go_ahead.IDLE_S
+        return {**v, "verdict": "allow", "reason": f"{v.get('reason', '')} (go ahead for: {self.go_ahead_job})"}
+
     def drop_approval(self, why=""):
-        """A stop (or anything that ends the task) drops the action waiting for a yes: a yes after it sends nothing."""
+        """A stop (or anything that ends the task) drops the action waiting for a yes: a yes after it sends nothing.
+        It ends a go-ahead too."""
+        if self.go_ahead_until:
+            self.go_ahead_until = 0.0
+            log(f"  (go ahead ended{': ' + why if why else ''})")
         if self.approvals is not None and self.approvals.pending:
             self.approvals.drop()
             log(f"  (dropped the action waiting for a yes{': ' + why if why else ''})")
@@ -248,6 +270,7 @@ class SafetyGlueMixin:
             v = relaxed.apply(v, name, inp, ctx, lvl, asked=self._asked_for)
             if not self._yes_once and (self.turn_from_user or ctx.get("from_user")):
                 v = self._said_yes_before(v, name, inp, ctx)
+            v = self._go_ahead(v, name, inp, ctx)
             if lasting and self.still_talking() and (v.get("verdict") == "allow" or self._yes_once):
                 if pv:
                     w.preview_end("block")

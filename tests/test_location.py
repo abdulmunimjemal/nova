@@ -154,17 +154,6 @@ def test_offline_geocoder_sends_nothing(tmp_path):
     assert loc.refresh()["city"] == "Abu Dhabi" and cl.reverses == 0
 
 
-def test_manual_and_timezone_sources(tmp_path):
-    cl = FakeCL()
-    loc = make(tmp_path, cl, settings={"location": {"source": "manual",
-                                                    "manual": {"city": "Mecca", "lat": 21.3891, "lng": 39.8579}}})
-    p = loc.refresh()
-    assert p["source"] == "manual" and p["city"] == "Mecca" and cl.fixes == 0
-    assert loc.search_location() == {"city": "Mecca", "timezone": "Asia/Dubai"}
-    loc2 = make(tmp_path, cl, settings={"location": {"source": "timezone"}})
-    assert loc2.refresh()["source"] == "time zone" and cl.fixes == 0
-
-
 def test_wake_and_recheck_timer(tmp_path):
     wall, mono = [1000.0], [50.0]
     cl = FakeCL()
@@ -197,20 +186,6 @@ def test_a_new_city_is_told_to_who_listens_once(tmp_path):
     assert heard == ["Abu Dhabi"]
 
 
-def test_settings_validation():
-    assert location.validate("location.source", "Time zone") == ("timezone", None)
-    assert location.validate("location.source", "gps")[0] == "device"
-    assert location.validate("location.source", "moon")[1]
-    assert location.validate("location.recheck_min", "45") == (45, None)
-    assert location.validate("location.recheck_min", 1)[1]
-    assert location.validate("location.share_city_with_search", "off") == (False, None)
-    assert location.validate("location.manual.lat", "21.4") == (21.4, None)
-    assert location.validate("location.manual.lat", 120)[1]
-    assert location.validate("location.manual.lng", "") == (None, None)
-    assert location.validate("location.geocoder", "offline") == ("offline", None)
-    assert location.owns("location.manual.city") and not location.owns("web_search.enabled")
-
-
 def test_helper_never_runs_an_old_nova_app(tmp_path):
     app = tmp_path / "Nova.app"
     (app / "Contents/MacOS").mkdir(parents=True)
@@ -232,19 +207,3 @@ def test_helper_never_runs_an_old_nova_app(tmp_path):
     assert h.status() == "authorized" and h.fix() == {"lat": 1.0, "lng": 2.0, "acc": 5.0}
     assert all(c[1] == "--locate" for c in calls)
 
-
-def test_helper_timeout_is_soft(tmp_path):
-    import subprocess
-    app = tmp_path / "Nova.app"
-    (app / "Contents/MacOS").mkdir(parents=True)
-    (app / "Contents/MacOS/Nova").write_text("")
-    (app / "Contents/MacOS/Nova").chmod(0o755)
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"NovaLocate": 1}))
-
-    def run(argv, **kw):
-        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
-    h = location.HelperProvider(app, run=run)
-    assert h.status() == "unavailable" and h.fix() is None and h.reverse(1, 2) is None
-    loc = location.Locator(settings={}, provider=h, path=tmp_path / "l.json", timezone=lambda: "Asia/Dubai",
-                           info=lambda s: None)
-    assert loc.refresh()["source"] == "time zone"

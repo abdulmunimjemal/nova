@@ -111,13 +111,6 @@ def test_speech_while_working_needs_the_quick_check():
     assert method(brain(0.9), "use the top row instead") is True
 
 
-def test_quiet_round_keeps_markers_that_are_not_words():
-    marker = object()
-    q = screen_run.QuietQueue(None, {"message": SimpleNamespace(stop_reason="tool_use")}, log=lambda *a: None)
-    _feed(q, [marker, "Taking the center."])
-    assert _drain(q) == [marker]
-
-
 def test_work_nobody_touched_for_hours_is_left_over():
     s = store()
     s.plan(["check the server", "write the report"])

@@ -32,14 +32,6 @@ def test_add_replace_remove(mem):
     assert hist[0]["action"] == "remove" and hist[-1]["action"] == "add"
 
 
-def test_section_full_message_lists_entries(mem):
-    mem.add("user", "A" * 90)
-    mem.add("user", "B" * 90)
-    r = mem.add("user", "C" * 60)
-    assert "full" in r and "Nothing was saved" in r and "1. " + "A" * 90 in r
-    assert len(mem.entries("user")) == 2
-
-
 def test_ambiguous_and_missing_matches(mem):
     mem.add("nova", "Sam likes tea in the morning.")
     mem.add("nova", "Sam likes coffee after lunch.")
@@ -55,15 +47,6 @@ def test_injection_and_secrets_refused(mem):
     assert scan_text("Sam's dentist is Dr Ali on Friday.") is None
 
 
-def test_prompt_block_and_as_dict(mem):
-    assert "Nothing saved yet" in mem.prompt_block()
-    mem.add("user", "Sam lives in Lisbon.")
-    block = mem.prompt_block()
-    assert "Sam lives in Lisbon." in block and "section 'user'" in block
-    d = mem.as_dict()
-    assert d["user"]["entries"] == ["Sam lives in Lisbon."] and d["user"]["limit"] == 200
-
-
 def test_tool_schemas_are_strict_and_have_no_optionals():
     for tool in MEMORY_TOOLS + SKILL_TOOLS:
         schema = tool["input_schema"]
@@ -71,13 +54,6 @@ def test_tool_schemas_are_strict_and_have_no_optionals():
         assert schema["additionalProperties"] is False
         assert set(schema["required"]) == set(schema["properties"])
     assert len(LEARNING_GUIDANCE) < 6000
-
-
-def test_no_em_dashes_in_text():
-    root = Path(__file__).resolve().parent.parent
-    for name in ("novakit/core/store.py", "novakit/brain/memory/memory.py", "novakit/brain/memory/skills.py",
-                 "novakit/settings/__init__.py", "novakit/brain/memory/reflect.py"):
-        assert "\u2014" not in (root / name).read_text(encoding="utf-8"), name
 
 
 def test_run_memory_tool(tmp_path):

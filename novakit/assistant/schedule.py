@@ -198,6 +198,12 @@ def words(i: dict, now: datetime) -> str:
     if i.get("problem"):
         out.append(f"the times could not be found: {i['problem']}")
     out.append("next: " + ("; ".join(todo_mod.say_when(t, now) + (f" ({s})" if s else "") for t, s in nxt) or "none"))
+    passed = times(i, now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1), now)[-8:]
+    if passed:                  # what is due already and what is not yet, so nothing upcoming is called undone
+        got = {(d.get("for") or "")[:16] for d in i.get("done") or []}
+        out.append("due earlier today: " + "; ".join(f"{t:%H:%M}" + (f" ({s})" if s else "")
+                                                     + (" done" if t.isoformat()[:16] in got else " not done")
+                                                     for t, s in passed))
     if i.get("waiting"):
         out.append(f"waiting for them to say it is done, since {i['waiting']['at'][11:16]}")
     if i.get("done"):

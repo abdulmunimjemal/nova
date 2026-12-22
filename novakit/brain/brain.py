@@ -39,6 +39,8 @@ from novakit.brain.providers import wire
 
 
 WARM_AFTER_SPEECH_S = 600              # keep_warm runs within 10 minutes of speech (or while awake)
+LINE_FRESH_S = 25       # the model API closes an idle connection after 30 to 60 s (measured 21 Dec 2026): older than this,
+                        # it is opened again while the user is still talking
 
 
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"}
@@ -304,6 +306,26 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
             log(f"  (warmed in {time.perf_counter() - t0:.1f}s, {wire.usage_line(m.usage)})")
         except Exception as e:
             log(f"  (warm-up failed: {type(e).__name__})")
+    line_used_at = 0.0
+
+    def open_line(self, now: float | None = None) -> bool:
+        """Speech began: have the connection to the model open by the time the request goes. Reopening it (TCP and
+        TLS) cost about 0.25 s of the first word, and the server closes an idle one within a minute. A free call (the
+        model list) opens it when nothing went over it for LINE_FRESH_S. True when it was opened."""
+        now = time.time() if now is None else now
+        listing = getattr(getattr(getattr(self.keys, "client", None), "models", None), "list", None)
+        if listing is None or now - self.line_used_at < LINE_FRESH_S:
+            return False
+        self.line_used_at = now
+
+        def go():
+            try:
+                listing(limit=1)
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True).start()
+        return True
+
     def warm_wanted(self, now: float | None = None) -> bool:
         """Keep the cache warm only while Nova is awake or busy, or within WARM_AFTER_SPEECH_S of speech: never
         all night, and never on a Mac nobody is talking to."""
@@ -493,6 +515,10 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
         if str(((cfg.get("pointer") or {}).get("grounder") or "off")).lower() in ("", "off", "none"):
             off.add("point")
         agents_cfg = cfg.get("agents") or {}
+        if not (cfg.get("hands") or {}).get("shell", True):
+            off.add("shell")      # terminal commands are off (hands.shell)
+        if not (cfg.get("safety") or {}).get("go_ahead", True):
+            off.add("go_ahead")   # one yes for a whole job is off (safety.go_ahead)
         if not agents_cfg.get("delegate", True):
             off.add("ask_agent")  # handing jobs to Claude Code or Codex is off (agents.delegate)
         action = None
@@ -543,6 +569,7 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
                     break
                 try:
                     t_req = time.perf_counter()
+                    self.line_used_at = time.time()
                     result.setdefault("request_at", t_req)
                     result.pop("first_token_at", None)
                     with self.keys.client.beta.messages.stream(**kwargs) as stream:

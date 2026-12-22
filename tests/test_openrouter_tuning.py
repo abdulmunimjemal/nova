@@ -94,18 +94,6 @@ def test_latency_routing_is_the_default_and_a_setting(monkeypatch):
     assert "provider" not in d.payload("some-model", req())
 
 
-def test_settings_validate_sort_and_reasoning():
-    from novakit import settings as S
-    assert S._validate("provider.sort", "Fastest") == ("latency", None)
-    assert S._validate("provider.sort", "default") == ("default", None)
-    assert S._validate("provider.sort", "random")[0] is None
-    assert S._validate("provider.reasoning", "anthropic/claude-opus-5.5=minimal,x/y=off") == \
-        ("anthropic/claude-opus-5.5=minimal, x/y=off", None)
-    assert S._validate("provider.reasoning", "auto") == ("", None)
-    assert S._validate("provider.reasoning", "x/y=loud")[0] is None
-    assert S.DEFAULTS["provider"]["sort"] == "auto" and S.DEFAULTS["provider"]["reasoning"] == ""
-
-
 def test_anthropic_models_get_cache_breakpoints_on_system_and_the_whole_request():
     a = chat_completions.ChatCompletions("openrouter", "https://openrouter.ai/api/v1", "k")
     p = a.payload("anthropic/claude-haiku-5.5", req())

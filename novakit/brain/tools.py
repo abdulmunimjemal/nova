@@ -14,6 +14,10 @@ from novakit.assistant import schedule as schedule_mod
 from novakit.assistant import todo as todo_mod
 from novakit.app import instant
 from novakit.hands import spotlight
+from novakit.hands import shell as shell_mod
+from novakit.brain import go_ahead as go_ahead_mod
+from novakit.core.log import log
+from novakit.safety import redact
 from novakit.hands import draw as draw_mod  # the model's drawings and the answer card (novakit/hands/draw.py, novakit/ui/overlay/companion.py)
 from novakit.hands.screen_run import PORT_TOOLS
 from novakit.hands import computer
@@ -250,6 +254,8 @@ if delegate_tool is not None:
     TOOLS.append(delegate_tool.AGENT_ACTION_TOOL)  # act in the user's services through their Claude Code's MCP
 TOOLS.append(meeting_mod.TOOL)                 # the call the user is in: help on screen, notes, what was said
 TOOLS.append(think_mod.THINK_TOOL)             # a hard question to the smart model
+TOOLS.append(shell_mod.SHELL_TOOL)             # a terminal command (hands.shell)
+TOOLS.append(go_ahead_mod.GO_AHEAD_TOOL)       # one yes for a whole job (safety.go_ahead)
 TOOLS.append(packs_mod.SKILL_PACKS_TOOL)       # install skill packs (how to work in apps and sites)
 
 
@@ -330,6 +336,35 @@ class BrainToolsMixin:
             return "Pick one of the modes."
         nova.listen_mode.set(want, "by voice", source="voice")
         return f"Done. Say only: {listen_mode.LINES[want]}"
+
+    def run_shell_tool(self, inp):
+        """A terminal command, through the same safety check and spoken yes as a step on the screen."""
+        cmd = str(inp.get("command") or "").strip()
+        if not self.turn_from_user:
+            return f"Refused: this turn did not come from {user_profile.name()}."
+        mode = self._open_mode()
+        if mode == "guide":
+            return "Refused: guide mode never acts. Tell the user the command instead."
+        if mode == "dry_run":
+            return f"Dry run: would run {cmd}"
+        if safety.ok:
+            step = {"text": cmd}                          # the gate and the yes read the command as the step's words
+            key = safety.approvals.action_key("shell", step)
+            self._yes_once = bool(self._take_yes([key]))
+            try:
+                v = self._safety("shell", step, {"task": self.task_words(), "from_user": True})
+            finally:
+                self._yes_once = False
+            if v.get("verdict") == "block":
+                return f"Refused: {v.get('reason') or 'blocked by the safety rules'}."
+            if v.get("verdict") == "ask":
+                self._ask_yes(key, v.get("reason") or "it changes something")
+                return (f"Needs a spoken yes from {user_profile.name()}: {v.get('reason')}. Ask out loud in one short "
+                        "question that says what the command will do. A clear yes in their next words, within a "
+                        "minute, approves this one command once: then run exactly the same command again. Anything "
+                        "else, silence or a stop means no.")
+        log(f"  [shell] {redact.input_line('shell', inp)}")
+        return shell_mod.run(cmd, str(inp.get("folder") or ""), inp.get("timeout_s"))
 
     def run_mac_tool(self, inp):
         do, app = inp.get("do"), str(inp.get("app") or "").strip()
@@ -671,6 +706,13 @@ class BrainToolsMixin:
                 return first_talk.brief(self.nova.first_facts(), began=False) if self.nova else "Not available."
             if name == "mac":
                 return self.run_mac_tool(inp)
+            if name == "go_ahead":
+                if not self.turn_from_user:
+                    return f"Refused: only {user_profile.name()} can say to go ahead, in their own words."
+                self.give_go_ahead(inp.get("job"))
+                return "Go ahead given: nothing in this job waits for a yes now (passwords still do). Carry on with it."
+            if name == "shell":
+                return self.run_shell_tool(inp)
             if name == "point":
                 return pointer_mod.run_point_tool(self, inp, user_profile.name())
             if name in ("web_search", "google_search", "search"):

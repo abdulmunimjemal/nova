@@ -75,11 +75,11 @@ class KeyRing:
             files = sorted(p for p in paths.KEY_DIR.glob("*") if p.is_file() and not p.name.startswith("."))
             keys = [(f.name, f.read_text().strip()) for f in files]
             keys = [(n, k) for n, k in keys if k.startswith("sk-ant-")]
-        import anthropic        # lazy: a heavy library (about 0.7 s); the menu bar imports this module only for the doctor
-        self.entries = [(n, anthropic.Anthropic(api_key=k)) for n, k in keys]
+        # lazy: a heavy library (about 0.7 s); the menu bar imports this module only for the doctor
+        self.entries = [(n, providers.anthropic_client(api_key=k)) for n, k in keys]
         if not self.entries:  # fall back to ANTHROPIC_API_KEY or an `ant auth login` profile
             try:
-                self.entries = [("default", anthropic.Anthropic())]
+                self.entries = [("default", providers.anthropic_client())]
             except Exception:
                 self.entries = [("default", wire.MissingKeyClient(wire.MissingKey("anthropic", "ANTHROPIC_API_KEY", "Anthropic")))]
         self.i = min(self.i, len(self.entries) - 1)

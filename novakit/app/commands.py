@@ -7,6 +7,7 @@ from datetime import datetime
 from novakit.core import user as user_profile
 from novakit.assistant import proactive
 from novakit.hands import computer
+from novakit.hands.displays import image_block, smaller_jpeg
 from novakit.app import instant
 from novakit.safety import gate as safety_gate
 from novakit.hands import opener                # installed apps by name or translated name ("Rechner"), never a path
@@ -23,10 +24,27 @@ from novakit.hands import axtable
 from novakit.brain.decide import direct, handover
 from novakit.brain.decide import local as local_mod
 from novakit.brain.decide import road as road_mod
+from novakit.brain.memory.memory import history_matches
 from novakit.brain.decide import router as router_mod
 
 
 
+def look_words(picks: list[str], n: int = 2) -> list[str]:
+    """The first n picks, without one that is part of another ("Bear" in "Little Bear")."""
+    out: list[str] = []
+    for g in picks:
+        if len(out) >= n:
+            break
+        low = g.lower().replace('"', "")
+        if not any(low in o.lower() or o.lower() in low for o in out):
+            out.append(g.replace('"', ""))
+    return out
+
+
+GLANCE_W = 1024            # the picture plain conversation gets now and then: about half the tokens of a full one, so
+                           # about 0.1 s less before the first word (a picture cost about 0.2 s, 21 Dec 2026); words about
+                           # the screen get it whole
+PAST_WAIT_S = 0.15         # the most the request waits for the local answer (asked while they talked, it is usually in)
 # What act's first line says when a step broke off (fasthands): the quick action did not do what was asked.
 _CLOSE_KEYS = re.compile(r"^cmd\+(?:shift\+)?(?:w|q)$", re.I)
 
@@ -54,6 +72,7 @@ class CommandsMixin:
 
     _road: tuple | None = None          # (the words, the question asked about them)
     _step: tuple | None = None          # ((the words, the app in front), the same for the one step)
+    screen_shown_at: float = 0.0        # when a picture of the screen last went with a request
 
     def free_for_work(self) -> bool:
         """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet."""
@@ -245,6 +264,55 @@ class CommandsMixin:
                 log(f"  (no road: {type(e).__name__}; the usual model takes it)")
             self._road = (key, ask)
         return self._road[1] if self._road else None
+
+    def history_ahead(self, query: str) -> str:
+        """The local model says these words refer to something from before (decider.past_cut, asked with the road, in the
+        same pass as which of the words name it): the history is searched now for those words, and the matches go with the
+        request, so the model answers from them without a search of its own first (one round trip less). "" when not, or
+        nothing matched."""
+        try:
+            ask = self.ask_road(query)
+            got = ask.wait(PAST_WAIT_S) if ask is not None else None
+            p = (got or {}).get("past")
+            cut = float(((self.brain.settings.get().get("decider") or {}).get("past_cut", 0.5)))
+            if p is None or p < cut or cut >= 1:
+                return ""
+            words = " OR ".join(f'"{g}"' for g in look_words((got or {}).get("look") or []))
+            found = history_matches(self.brain.store, words, skip=self.brain.session_id, read_first=True) if words else ""
+            log(f"  (past: p={p:.2f}, history searched ahead for '{words}': {'found' if found else 'nothing'})")
+            return (f"[These words seem to refer to something from before, so your history was searched for them already. "
+                    f"If this is not it, search_history with other words; if they are about nothing from before, leave this be.]\n{found}") if found else ""
+        except Exception as e:                       # it never stands in the way of the request
+            log(f"  (no search ahead: {type(e).__name__})")
+            return ""
+
+    def screen_ahead(self, query: str, chatting: bool) -> list[dict]:
+        """A picture of the screen goes with the request when the local model says the words are about what is on it
+        (decider.see_cut, asked in the same pass as the road), or, in plain conversation, when the model has not been
+        shown the screen for chat.screen_every_s seconds, so it knows what they are looking at. Through the capture rules
+        (private mode, hidden apps); [] when neither, or when capture is not allowed."""
+        try:
+            s = self.brain.settings.get()
+            ask = self.ask_road(query)
+            got = ask.wait(PAST_WAIT_S) if ask is not None else None
+            p = (got or {}).get("see")
+            cut = float((s.get("decider") or {}).get("see_cut", 0.5))
+            about = p is not None and p >= cut and cut < 1
+            every = float((s.get("chat") or {}).get("screen_every_s", 30))
+            since = time.time() - self.screen_shown_at
+            if not (about or chatting and every > 0 and since >= every):
+                return []
+            jpeg = self.brain.computer.screenshot()
+            if not about:
+                jpeg = smaller_jpeg(jpeg, GLANCE_W)
+            self.screen_shown_at = time.time()
+            log(f"  (screen sent: {f'about it, p={p:.2f}' if about else f'not seen for {min(since, 3600):.0f} s'})")
+            note = ("these words seem to be about it." if about else
+                    "so you know what they are looking at; bring it up only if it matters to what they say.")
+            return [{"type": "text", "text": user_profile.fill("[The screen in front of {User} right now, ") + note + "]"},
+                    image_block(jpeg)]
+        except Exception:
+            return []
 
     def ask_step(self, text: str):
         """Ask the model on this Mac for the one step that does all of these words (novakit/brain/decide/direct.py): early, when

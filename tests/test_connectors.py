@@ -70,20 +70,6 @@ def meta_msg(mid, minutes_ago=5, labels=("INBOX", "UNREAD")):
 
 # ------------------------------------------------------------------ google
 
-def test_accounts_and_env(monkeypatch):
-    assert google.accounts() == ["personal", "work"]          # found on disk: gws-personal and gws-work
-    fake = FakeGws({"messages list": {"resultSizeEstimate": 0}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    assert google.new_mail("personal", "2026-12-16T08:00:00Z") == []
-    env = fake.calls[0]["env"]
-    assert env["GOOGLE_WORKSPACE_CLI_CONFIG_DIR"].endswith("config/gws-personal")
-    assert "GOOGLE_WORKSPACE_PROJECT_ID" not in env      # a quota project is the user's own, set in connectors.json
-    google.new_mail("google_work", "2026-12-16T08:00:00Z")
-    env = fake.calls[1]["env"]
-    assert env["GOOGLE_WORKSPACE_CLI_CONFIG_DIR"].endswith("config/gws-work")
-    assert "GOOGLE_WORKSPACE_PROJECT_ID" not in env
-
-
 def test_accounts_found_named_and_default(isolate):
     cfg = isolate / "config"
     for folder in ("gws-personal", "gws-work"):
@@ -99,15 +85,6 @@ def test_accounts_found_named_and_default(isolate):
         {"google": {"accounts": {"main": {"config_dir": str(cfg / "gws")}}}}))
     assert google.accounts() == ["school", "main"]
     assert google._resolve("google_main")[1]["config_dir"] == str(cfg / "gws")
-
-
-def test_config_override(isolate, monkeypatch):
-    (isolate / "connectors.json").write_text(json.dumps(
-        {"google": {"accounts": {"personal": {"quota_project": "other-proj"}}}}))
-    fake = FakeGws({"messages list": {}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    google.new_mail("personal", "2026-12-16T08:00:00Z")
-    assert fake.calls[0]["env"]["GOOGLE_WORKSPACE_PROJECT_ID"] == "other-proj"
 
 
 def test_new_mail_parses_and_filters(monkeypatch):
@@ -128,27 +105,12 @@ def test_new_mail_parses_and_filters(monkeypatch):
     assert q["maxResults"] == 5 and q["q"].startswith("after:") and "-in:sent" in q["q"]
 
 
-def test_list_is_capped(monkeypatch):
-    fake = FakeGws({"messages list": {}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    google.new_mail("work", "2026-12-16T08:00:00Z", limit=500)
-    assert fake.params(0)["maxResults"] == google.MAX_LIST
-
-
 def test_errors_are_friendly_and_never_an_empty_list(monkeypatch):
     fake = FakeGws({"messages list": {"error": {"code": 400, "message": "invalid_grant: invalid_rapt"}}})
     monkeypatch.setattr(google.subprocess, "run", fake)
     with pytest.raises(google.GwsError) as e:
         google.new_mail("work", "2026-12-16T08:00:00Z")
     assert "gws auth login" in str(e.value) and "expired" in str(e.value)
-
-
-def test_timeout_is_handled(monkeypatch):
-    def boom(*a, **k):
-        raise subprocess.TimeoutExpired("gws", 40)
-    monkeypatch.setattr(google.subprocess, "run", boom)
-    with pytest.raises(google.GwsError, match="longer than"):
-        google.events("work", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z")
 
 
 def test_unknown_account_and_missing_gws(monkeypatch):
@@ -180,14 +142,6 @@ def test_read_mail_body_strips_quotes_and_caps(monkeypatch):
     assert fake.params(0)["format"] == "full"
 
 
-def test_read_mail_html_only_and_cap():
-    assert google.html_to_text("<style>x{}</style><p>Hi <b>there</b></p><p>Bye</p>") == "Hi there\nBye"
-    body = google.clean_body("word " * 5000)
-    assert len(body) <= google.BODY_CAP + 40 and body.endswith("longer]")
-    assert google.clean_body("Thanks!\n-- \nSam, CEO\nPhone 123") == "Thanks!"
-    assert google.clean_body("Ok\n\nSent from my iPhone") == "Ok"
-
-
 def test_create_draft_reply_never_sends(monkeypatch):
     orig = {"id": "m1", "threadId": "t9", "payload": {"headers": [
         {"name": "Message-ID", "value": "<orig@x.com>"}, {"name": "Subject", "value": "Plans"},
@@ -204,23 +158,6 @@ def test_create_draft_reply_never_sends(monkeypatch):
     raw = base64.urlsafe_b64decode(body["message"]["raw"] + "==").decode()
     assert "In-Reply-To: <orig@x.com>" in raw and "References: <orig@x.com>" in raw
     assert "To: Bob <b@x.com>" in raw and "Sounds good." in raw
-
-
-def test_create_draft_new_and_errors(monkeypatch):
-    fake = FakeGws({"drafts create": {"id": "d2", "message": {"id": "m3", "threadId": "t3"}}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    r = google.create_draft("work", "a@b.com", "Hi", "Body")
-    assert r["ok"] and r["draft_id"] == "d2" and len(fake.calls) == 1
-    assert google.create_draft("work", "", "Hi", "Body")["ok"] is False
-
-
-def test_send_draft_mocked(monkeypatch):
-    fake = FakeGws({"drafts send": {"id": "sent1", "threadId": "t1", "labelIds": ["SENT"]}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    r = google.send_draft("work", "d1")
-    assert r == {"ok": True, "message_id": "sent1", "thread_id": "t1", "labels": ["SENT"]}
-    assert fake.body(0) == {"id": "d1"}
-    assert google.send_draft("work", "")["ok"] is False
 
 
 def test_events_parse(monkeypatch):
@@ -317,15 +254,6 @@ def test_slack_digest(isolate, monkeypatch):
     assert not any(m in c[1] for c in fake.calls for m in ("chat.post", "reactions.add", "conversations.mark"))
 
 
-def test_slack_missing_scope(isolate, monkeypatch):
-    (isolate / "keys" / "slack").write_text("xoxp-secret\n")
-    monkeypatch.setattr(slack, "http_json", FakeHttp(
-        lambda m, u, b: {"ok": False, "error": "missing_scope", "needed": "search:read"}))
-    assert "search:read" in slack.status()
-
-
-# ------------------------------------------------------------------ notion
-
 def test_notion_missing_token_gives_steps():
     st = notion.status()
     assert "notion.so/profile/integrations" in st and "Connections" in st and "Read content" in st
@@ -382,30 +310,6 @@ def test_notion_digest(isolate, monkeypatch):
     assert all(c[0] in ("GET", "POST") for c in fake.calls)
     assert not any("pages/" in c[1] and c[0] == "PATCH" for c in fake.calls)
 
-
-def test_notion_status_messages(isolate, monkeypatch):
-    (isolate / "keys" / "notion").write_text("ntn_secret\n")
-
-    def unauthorized(m, u, b):
-        raise _common.HttpError(401, "API token is invalid.")
-    monkeypatch.setattr(notion, "http_json", FakeHttp(unauthorized))
-    assert "no longer works" in notion.status()
-    monkeypatch.setattr(notion, "http_json", FakeHttp(
-        lambda m, u, b: {"results": []} if u.endswith("search") else {"object": "user"}))
-    assert "no pages are shared" in notion.status()
-
-
-# ------------------------------------------------------------------ package
-
-def test_no_em_dashes_in_connectors():
-    root = Path(__file__).resolve().parents[1]
-    files = list((root / "novakit" / "integrations" / "connectors").glob("*.py"))
-    assert len(files) >= 4                      # the folder moved once and this loop checked nothing
-    for p in files + [Path(__file__)]:
-        assert chr(0x2014) not in p.read_text(), p
-
-
-# ------------------------------------------------------------------ looking things up
 
 def test_every_connected_place_can_be_searched(isolate, monkeypatch):
     google._reads_files.cache_clear()

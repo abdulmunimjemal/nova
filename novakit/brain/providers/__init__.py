@@ -67,6 +67,19 @@ DEFAULT_SORT = "auto"
 NO_KEY = {"openai-compatible", "chatgpt", "demo"}
 
 
+KEEP_OPEN_S = 600       # how long an idle connection to the model is kept: the SDK's default closes it after 5 s, and
+                        # opening a new one (TCP and TLS) cost about 240 ms of every turn that came more than 5 s after
+                        # the last (measured 21 Dec 2026)
+
+
+def anthropic_client(**kw):
+    """The Anthropic SDK client with its connection kept open between turns (KEEP_OPEN_S)."""
+    import anthropic
+    import httpx2
+    limits = httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEP_OPEN_S)
+    return anthropic.Anthropic(http_client=anthropic.DefaultHttpxClient(limits=limits), **kw)
+
+
 def canonical(name: str) -> str:
     n = (name or "").strip().lower()
     n = ALIASES.get(n, n)
@@ -129,14 +142,13 @@ def get_client(vendor: str, model: str | None = None, base_url: str | None = Non
     `.create` (compaction, reflection, checks) use `background_model` when set."""
     vendor = canonical(vendor)
     if vendor == "anthropic":
-        import anthropic
         k = keys.api_key("anthropic")
         if not k:
             try:
-                return anthropic.Anthropic(**({"base_url": base_url} if base_url else {}))
+                return anthropic_client(**({"base_url": base_url} if base_url else {}))
             except Exception:
                 return MissingKeyClient(MissingKey("anthropic", keys.account("anthropic"), "Anthropic"))
-        return anthropic.Anthropic(api_key=k, **({"base_url": base_url} if base_url else {}))
+        return anthropic_client(api_key=k, **({"base_url": base_url} if base_url else {}))
     if vendor == "demo":      # scripted, no key, no network, never acts: model and base_url do not apply
         return demo.client()
     err = missing_key(vendor)

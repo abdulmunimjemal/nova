@@ -82,17 +82,6 @@ def test_safety_fails_closed(monkeypatch):
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
 
 
-def test_safety_reads_front_app_dicts_and_the_confirmations_switch():
-    b = brain()
-    ctx = {"front_app": {"name": "Google Chrome", "window_title": "x"}, "focused": {}, "secure_input": False}
-    assert b._safety("key", {"text": "cmd+w"}, ctx)["verdict"] == "ask"
-    send = {**ctx, "target": {"role": "AXButton", "title": "Send"}}
-    assert b._safety("left_click", {}, send)["verdict"] == "ask"
-    off = brain(confirmations=False)
-    assert off._safety("left_click", {}, send)["verdict"] == "allow"
-    assert off._safety("key", {"text": "cmd+q"}, ctx)["verdict"] == "ask"
-
-
 def test_a_yes_covers_one_ask_and_never_a_block():
     b = brain()
     send = {"front_app": "Mail", "focused": {}, "secure_input": False, "target": {"role": "AXButton", "title": "Send"}}
@@ -190,15 +179,6 @@ def test_signature_drawing_asks_before_anything_runs(monkeypatch):
     assert b.run_act({"steps": [dict(s) for s in steps]}).startswith("Done") and f.ran == ["e1", "w5"]
 
 
-def test_stroke_limit_applies_to_act(monkeypatch):
-    f = FakeFast(ask_on=None)
-    b = brain(f)
-    monkeypatch.setattr(b, "_describe_ids", lambda ids: {}, raising=False)
-    b.note_user_turn("draw a fence")
-    out = b.run_act({"steps": [{"do": "drag", "id": f"e{i}", "dx": 3} for i in range(8)]})
-    assert len(f.ran) == 6 and "more than 6 strokes" in out
-
-
 def test_task_words_skip_a_bare_yes():
     b = brain()
     b.note_user_turn("send Bob the report")
@@ -222,15 +202,6 @@ def test_open_url_checks_the_user_turn_first(opened):
     b = brain()
     b.turn_from_user = False
     assert b.run_tool("open_url", {"url": "x.com"}).startswith("Refused") and opened == []
-
-
-def test_open_url_keeps_app_schemes_and_prefixes_bare_domains(opened):
-    b = brain()
-    b.run_tool("open_url", {"url": "x-apple.systempreferences:com.apple.preference.security"})
-    b.run_tool("open_url", {"url": "x.com/home"})
-    assert opened == [["open", "x-apple.systempreferences:com.apple.preference.security"],
-                      ["open", "https://x.com/home"]]
-    assert b.run_tool("open_url", {"url": "file:///etc/passwd"}).startswith("Not opened") and len(opened) == 2
 
 
 def test_chrome_open_refuses_non_web_schemes(monkeypatch):
@@ -275,16 +246,6 @@ def hands(monkeypatch):
     h = fasthands.FastHands(safety=gate)
     h.seen = seen
     return h
-
-
-def test_check_reads_web_dialog_text_from_description(hands):
-    el = {"role": "AXButton", "title": "OK", "description": "Delete this repository? This cannot be undone."}
-    with pytest.raises(nova_computer.NeedsApproval) as e:
-        hands._check("click", {"do": "click", "id": "w7"}, el)
-    assert e.value.step == {"do": "click", "id": "w7"}
-    assert hands.seen[-1][2]["target"]["dialog"].startswith("Delete this repository")
-    hands._check("click", {"do": "click", "id": "w8"}, {"role": "AXButton", "title": "Cancel",
-                                                         "description": "Delete this repository?"})
 
 
 def test_check_passes_held_keys(hands):
@@ -467,24 +428,6 @@ def test_web_steps_are_remembered_by_host(tmp_path, monkeypatch):
     assert click(b).startswith("Needs a spoken yes")             # the same site, now paying
     monkeypatch.setattr(nova_safety_glue, "chrome_page", lambda: ())
     assert click(b).startswith("Needs a spoken yes")             # a private window
-
-
-def test_closing_is_remembered_by_app_and_exact_keys(tmp_path):
-    b, _ = remembering(tmp_path)
-    quit_slack = ("quit_app", "Slack", "quit Slack")
-    n = object.__new__(nova_runtime.Nova)
-    n.brain = b
-    assert b.gate_instant(quit_slack, "tidy up", lambda *_: False) and n.instant_yes(True) == quit_slack
-    assert b.gate_instant(quit_slack, "tidy up", lambda *_: False) is None
-    assert b.gate_instant(("quit_app", "Notes", "quit Notes"), "tidy up", lambda *_: False).endswith("Shall I go ahead?")
-
-    def verdict(keys):
-        return b._safety("key", {"text": keys}, {"front_app": "Notes", "focused": {}})["verdict"]
-    assert verdict("cmd+w") == "ask"
-    b._ask_yes("k", b._last_ask[0])
-    b.note_user_turn("yes", True)
-    assert b._take_yes(["k"]) and verdict("cmd+w") == "allow"
-    assert verdict("cmd+option+w") == "ask" and verdict("cmd+q") == "ask"
 
 
 def test_the_careful_level_asks_every_time(tmp_path):

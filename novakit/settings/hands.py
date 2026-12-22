@@ -12,6 +12,8 @@ hands.resume_after_takeover after the user takes over, wait until they are idle 
                             view (off: stop and wait, Nova's behaviour so far)
 hands.esc_twice_stops       Esc pressed twice within 1 s stops everything and lets go of held input
 hands.esc_silences_speech   Esc once stops Nova speaking (Freefall ClientSession)
+hands.shell                 the model may run terminal commands (novakit/hands/shell.py), checked like any other
+                            action: on (default) or off
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from typing import Any
 DEFAULTS: dict[str, Any] = {
     "hands": {"input_mode": "drive", "pointer_tolerance": "standard", "coordinate_space": "auto",
               "restrict_clicks_to_app": True, "resume_after_takeover": False, "esc_twice_stops": True,
-              "esc_silences_speech": True},
+              "esc_silences_speech": True, "shell": True},
 }
 _GROUPS = tuple(DEFAULTS)
 _CHOICES = {

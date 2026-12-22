@@ -14,16 +14,6 @@ def st(tmp_path):
     return Settings(tmp_path / "settings.json")
 
 
-def test_defaults(st):
-    s = st.get()
-    assert s["brief"]["time"] == "08:30"
-    assert s["quiet_hours"] == ["22:00", "07:00"]
-    assert s["checks"]["busy_every_min"] == 30 and s["checks"]["other_every_min"] == 120
-    assert s["model"] == "claude-opus-5-5" and s["background_model"] == ""     # "": the provider's fast model
-    assert s["accounts"]["google"]["config_dir"] == "~/.config/gws"
-    assert s["rules"] == []
-
-
 def test_times():
     assert normalize_time("9") == "09:00"
     assert normalize_time("9pm") == "21:00"

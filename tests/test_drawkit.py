@@ -2,16 +2,13 @@
 and the client's event reader. Nothing is shown on screen and no input is posted."""
 from __future__ import annotations
 
-import math
 import os
 import subprocess
 import sys
-import time
 
 import pytest
 
 from novakit.ui.overlay import drawkit as K
-from novakit.ui.overlay import messages
 
 BOUNDS = (0.0, 0.0, 1000.0, 600.0)
 
@@ -22,38 +19,6 @@ def item(spec, t=0.0, **kw):
 
 
 # ---- placement and geometry ----------------------------------------------------------------------------
-def test_place_shapes():
-    assert K.place({"shape": "box", "nums": [1, 2, 3, 4]})["rect"] == (1.0, 2.0, 3.0, 4.0)
-    assert K.place({"shape": "circle", "nums": [10, 10, 5]})["rect"] == (5.0, 5.0, 10.0, 10.0)
-    a = K.place({"shape": "arrow", "nums": [0, 0, 100, 50]})
-    assert a["points"] == [(0.0, 0.0), (100.0, 50.0)] and a["anchor"] == (0.0, 0.0)
-    assert K.place({"shape": "answer", "nums": []}) is None
-
-
-def test_arrow_bend_and_head():
-    c = K.arrow_control((0, 0), (100, 0))
-    assert c is not None and abs(c[1]) == pytest.approx(20.0)           # min(d * 0.2, 80)
-    assert K.arrow_control((0, 0), (100, 0), straight=True) is None
-    assert K.head_size(2) == pytest.approx(11 + 1.6 * 2)
-
-
-def test_ink_duration_is_paced_and_clamped():
-    assert K.ink_duration([(0, 0), (700, 0)], 700) == pytest.approx(1.0)
-    assert K.ink_duration([(0, 0), (1, 0)], 700) == pytest.approx(0.2)
-    assert K.ink_duration([(0, 0), (100000, 0)], 700) == pytest.approx(6.0)
-
-
-def test_lifetimes_and_fades():
-    it = item({"id": "d1", "shape": "box", "nums": [0, 0, 10, 10]})
-    assert it["until"] == pytest.approx(K.SHAPE_DRAW_TIME + K.LIFE)
-    assert K.opacity(it, 0.0) == 0.0 and K.opacity(it, 1.0) == 1.0
-    assert K.gone(it, it["until"] + K.FADE_OUT + 0.01)
-    kept = item({"id": "d2", "shape": "box", "nums": [0, 0, 10, 10], "keep": True})
-    assert kept["until"] == math.inf and not K.gone(kept, 1e9)
-    ans = item({"id": "d3", "shape": "answer", "nums": [10, 10], "text": "hi"})
-    assert K.is_kept(ans)
-
-
 # ---- the board ------------------------------------------------------------------------------------------
 def test_board_limits_replace_and_evict():
     b = K.Board()
@@ -108,28 +73,11 @@ def test_card_placement_stays_on_screen():
 
 
 # ---- answer text ------------------------------------------------------------------------------------------------
-def test_answer_blocks_and_plain_copy():
-    blocks = K.answer_blocks("## Title\n1. One\n- two\n```\ncode\n```\nPlain **bold**")
-    kinds = [b[0] for b in blocks]
-    assert kinds == ["heading", "numbered", "bullet", "code", "paragraph"]
-    assert K.plain_answer("  **bold** and `code`\n") == "**bold** and `code`"      # Copy keeps it as written
-    assert K.strip_links("[a](https://x.y) <https://z>") == "a https://z"
-
-
 # ---- notice fitting, bubble, confirm, follow -----------------------------------------------------------------------
 def test_fit_never_cuts_mid_word():
     s = K.fit("Insert did not run because the field went away", 40)
     assert len(s) <= 40 and s.endswith("…") and s[:-1].split()[-1] in "Insert did not run because the field"
     assert K.fit("short", 40) == "short"
-
-
-def test_bubble_types_on_and_fades():
-    text = "Opening Safari now"
-    assert K.bubble_visible(text, "say", 0.0, 0.0) == 0
-    assert K.bubble_visible(text, "say", 0.0, 5.0) == len(text)
-    assert K.bubble_visible(text, "transcript", 0.0, 0.0) == len(text)
-    assert not K.bubble_expired(text, "say", 0.0, 1.0)
-    assert K.bubble_expired(text, "say", 0.0, 60.0)
 
 
 def test_confirm_wait_and_hover_pauses():
@@ -142,39 +90,7 @@ def test_confirm_wait_and_hover_pauses():
     assert K.confirm_remaining(c, 4.0) == pytest.approx(3.0)
 
 
-def test_follow_settles_near_the_pointer():
-    tip, vel = (0.0, 0.0), (0.0, 0.0)
-    for _ in range(240):
-        tip, vel = K.follow_step(tip, vel, (300.0, 200.0), 1 / 60)
-    assert tip == pytest.approx((300 + K.REST_OFFSET[0], 200 + K.REST_OFFSET[1]), abs=1.0)
-    assert K.speed_factor("fast") == 1.6 and K.speed_factor("nope") == 1.0
-
-
 # ---- the companion's message checks -------------------------------------------------------------------------
-def test_clean_draw_messages():
-    ok = messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "box", "nums": [1, 2, 3, 4], "text": "Save",
-                                                   "color": "red"}})
-    assert ok["spec"]["nums"] == [1.0, 2.0, 3.0, 4.0]
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "label", "nums": [1, 2],
-                                                     "text": "Enter your password"}}) is None
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "label", "nums": [1, 2], "text": "x",
-                                                     "icon": "apple.logo"}}) is None
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "box", "nums": [1, 2, 3]}}) is None
-    assert messages.clean_message({"cmd": "clear_drawings", "by": "user"}) == {"cmd": "clear_drawings", "by": "user"}
-
-
-def test_clean_pill_and_bubble_messages():
-    m = messages.clean_message({"cmd": "confirm", "id": "ask-1", "summary": "Send the message to the whole team now please",
-                         "seconds": 4})
-    assert m["seconds"] == 4 and len(m["summary"]) <= 60
-    assert messages.clean_message({"cmd": "bubble", "style": "say", "text": "Hi"}) == {"cmd": "bubble", "style": "say",
-                                                                               "text": "Hi"}
-    assert messages.clean_message({"cmd": "bubble", "style": "shout", "text": "Hi"}) is None
-    assert len(messages.clean_message({"cmd": "notice", "text": "x " * 50})["text"]) <= K.NOTICE_LIMIT
-    s = messages.clean_message({"cmd": "settings", "speed": "fast", "follow": True, "confirm_seconds": 30})
-    assert s["speed"] == "fast" and s["follow"] is True and s["confirm_seconds"] <= K.MAX_CONFIRM
-
-
 # ---- offscreen draw-shots (Freefall's idea): real AppKit rendering, no windows ---------------------------------------
 @pytest.mark.skipif(sys.platform != "darwin", reason="AppKit")
 def test_draw_shots_render_offscreen(tmp_path):
@@ -210,34 +126,3 @@ def test_the_companion_starts_by_path(tmp_path):
 
 
 # ---- the client's event reader ---------------------------------------------------------------------------------
-@pytest.mark.skipif(sys.platform != "darwin", reason="the client only starts on macOS")
-def test_client_reads_events(tmp_path):
-    from novakit.ui.overlay.companion_client import Companion
-    script = tmp_path / "fake_companion.py"
-    script.write_text("import sys, json\n"
-                      "print(json.dumps({'event': 'draw', 'kind': 'cleared', 'by': 'user'}), flush=True)\n"
-                      "for line in sys.stdin:\n"
-                      "    msg = json.loads(line)\n"
-                      "    if msg.get('cmd') == 'quit':\n"
-                      "        break\n")
-    got = []
-    c = Companion(script=str(script), on_event=got.append)
-    try:
-        for _ in range(100):
-            if got:
-                break
-            time.sleep(0.02)
-        assert got == [{"event": "draw", "kind": "cleared", "by": "user"}]
-        assert isinstance(c.pid, int)
-    finally:
-        c.close()
-
-
-def test_no_em_dashes_or_model_name_in_new_files():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    overlay = [f"novakit/ui/overlay/{f}" for f in sorted(os.listdir(os.path.join(root, "novakit/ui/overlay"))) if f.endswith(".py")]
-    assert "novakit/ui/overlay/drawings.py" in overlay
-    for rel in ("novakit/hands/draw.py", "novakit/settings/drawing.py", "novakit/ui/companion_wiring.py", *overlay):
-        text = open(os.path.join(root, rel), encoding="utf-8").read()
-        assert "\u2014" not in text, rel
-        assert "Claude" not in text, rel

@@ -47,6 +47,17 @@ class ProblemsMixin:
             was, first, probe = self._set_problem(problems, causes, key, message, cause)
         self._announce(message, was, first, speak, probe)
 
+    def model_failed(self, why, cause=None, asked=False):
+        """The model could not answer a turn. `why` is the problem in plain words (a key, credit or connection
+        problem), None when it is not known. Said once while it lasts, except to a person who asked: they hear
+        it every time, or their request would just meet silence."""
+        message = why or "I can't reach the model"
+        was = self._problem_state()[0].get("brain")
+        said = runtime_errors.TRACKER.say_once(why) if why else True
+        self.problem("brain", message, speak=said or asked, cause=cause if why else None)
+        if asked and message == was:            # already showing, so problem() stays quiet
+            self.events.put(("say", message + "."))
+
     def _set_problem(self, problems, causes, key, message, cause):
         """Under the lock: set or clear `key`; True as the third value when the probe thread must start."""
         was = problems.get(key)

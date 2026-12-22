@@ -30,11 +30,12 @@ Or open Settings in Nova's window. Everything else is below.
     | `smart_model.model` | A stronger model for hard requests and stuck tasks. |
     | `fast_model.*` | Quick yes/no checks in screen tasks. |
     | `router.*` | Which model does a request: `enabled` (on), `mode` (compare, the default: how hard it is, is only logged; live: hard ones go to the smart model; off), `by` (local). Unless off, a stuck task moves to the smart model. |
-    | `decider.*` | The small model on the Mac: `mode` (shadow: only logs what it would decide), `model`, `early_prefill`, `log_mb`. `intent` (live: a sure stop or sleep acts at once, speech surely not for Nova is ignored before the cloud check; shadow: only logged; off), `intent_model`, `intent_threshold` (0.85). `steps` (live: it does one simple step itself; off). `learn` (on: learns which steps to do itself; only numbers are kept, on this Mac). See `nova decider report`. |
+    | `decider.*` | The small model on the Mac: `mode` (shadow: only logs what it would decide), `model`, `early_prefill`, `log_mb`. `intent` (live: a sure stop or sleep acts at once, speech surely not for Nova is ignored before the cloud check; shadow: only logged; off), `intent_model`, `intent_threshold` (0.85). `steps` (live: it does one simple step itself; off). `learn` (on: learns which steps to do itself; only numbers are kept, on this Mac). `past_cut` and `see_cut` (0.5): how sure it must be that the words are about something from before, or about the screen, before the history is searched or a picture of the screen goes along. See `nova decider report`. |
     | `keys.*` | Where keys are read: `keychain` (on), `services` (Keychain names, `Nova`). |
     | `compact_at_tokens` | When a long conversation is summarized (60000). |
     | `learning.*` | Learning after a talk: `reflect_after_sessions`, `min_user_messages`, `reflect_wait_ms`. |
-    | `chat.*` | `style` (a sentence you can rewrite), `light_context`. |
+    | `hands.shell` | on (default): the model may run terminal commands; one that only reads runs at once, one that changes something is checked like any other action. off takes the tool away. |
+    | `chat.*` | `style` (a sentence you can rewrite), `light_context`, `screen_every_s` (how often plain conversation gets a picture of the screen, 30 seconds by default). |
     | `web_search.*` | The provider's web search: `enabled`, `max_uses`, `allowed_domains`, `blocked_domains`, `user_location`, `providers`. |
 
 ??? note "Hearing and speaking"
@@ -51,7 +52,7 @@ Or open Settings in Nova's window. Everything else is below.
 ??? note "Screen and hands"
     | Key | What it does |
     |---|---|
-    | `safety.*` | `level` (relaxed, careful, off), `confirmations`, `remember_yes` (on: a yes to submitting, closing or quitting holds next time, "ask me again" forgets it; never for paying, passwords, sending or deleting; careful always asks), `risk_check` (model or offline), `risk_model`, `risk_threshold` (0.6), `risk_timeout_s`, `raw_coordinates_strict`, `stale_frame_check`. |
+    | `safety.*` | `level` (relaxed, careful, off), `confirmations`, `go_ahead` (on: "do it all, don't ask" lets a whole job run without a yes, credentials apart, until a stop or 15 minutes idle), `remember_yes` (on: a yes to submitting, closing or quitting holds next time, "ask me again" forgets it; never for paying, passwords, sending or deleting; careful always asks), `risk_check` (model or offline), `risk_model`, `risk_threshold` (0.6), `risk_timeout_s`, `raw_coordinates_strict`, `stale_frame_check`. |
     | `hands.*` | `input_mode` (drive: the app comes to the front, with real keys and clicks; background), `pointer_tolerance`, `coordinate_space`, `restrict_clicks_to_app`, `resume_after_takeover`, `esc_twice_stops`, `esc_silences_speech`. |
     | `screen_tasks.*` | Limits for a screen task: `max_seconds`, `max_rounds` (0: none), done checks, re-planning. |
     | `capture.*` | `fps`, `max_edge`, `jpeg_quality`, `display`, `private_app` (only this app is read), `hidden_apps`. |

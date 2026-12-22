@@ -256,6 +256,7 @@ class ConversationMixin(AheadMixin):
 
     def _converse(self, user_content, t_heard):
         self.brain.begin_run(user_content)        # limits, done checks, stuck guard (novakit/hands/screen_run.py)
+        self._turn_start = len(self.brain.history)
         r = "interrupted"
         try:
             r = self._converse_rounds(user_content, t_heard)
@@ -344,10 +345,8 @@ class ConversationMixin(AheadMixin):
                 self.ahead_failed()
                 log(f"  [error] {result.get('error')}")
                 self.overlay.state("error")
-                why = result.get("problem")             # a key, credit or connection problem, in plain words
-                self.problem("brain", why or "I can't reach the model",
-                             speak=runtime_errors.TRACKER.say_once(why) if why else True,
-                             cause=result.get("cause") if why else None)
+                self.model_failed(result.get("problem"), result.get("cause"),
+                                  asked=getattr(self.brain, "turn_from_user", False))
                 return
             self.problem("brain", None)
             self.brain.history.append({"role": "assistant", "content": msg.content})

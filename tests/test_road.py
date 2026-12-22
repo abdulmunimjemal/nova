@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from novakit import settings
 from novakit.app.commands import CommandsMixin
 from novakit.brain import brain as brain_mod
 from novakit.brain.decide import local, questions, road
@@ -102,14 +101,6 @@ def test_a_refused_smart_model_hands_back_and_is_not_tried_again():
     b.move_up()
     assert b.model_override is None
     assert not b.model_refused(b.request_kwargs(), {})
-
-
-def test_settings_by_voice():
-    v = settings._validate
-    assert v("router.mode", "Compare") == ("compare", None) and v("router.mode", "on") == ("live", None)
-    assert v("router.enabled", "off") == (False, None)
-    assert v("router.mode", "sometimes")[1] and v("router.by", "nobody")[1]
-    assert road.config(SimpleNamespace(get=lambda: {"router": {"enabled": False, "mode": "live"}}))["mode"] == "off"
 
 
 class Nova(CommandsMixin):

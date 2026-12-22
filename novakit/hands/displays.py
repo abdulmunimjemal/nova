@@ -109,6 +109,19 @@ def screenshot_jpeg(max_side=1568, display_index=None) -> bytes | None:
             return None
 
 
+def smaller_jpeg(jpeg: bytes, width: int) -> bytes:
+    """The picture at most `width` pixels wide (fewer tokens for the model to read). The same bytes when it is narrower."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(jpeg))
+    if im.width <= width:
+        return jpeg
+    im = im.convert("RGB").resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, "JPEG", quality=80)
+    return out.getvalue()
+
+
 def image_block(jpeg: bytes):
     return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
                                         "data": base64.standard_b64encode(jpeg).decode()}}

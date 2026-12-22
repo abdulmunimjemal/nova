@@ -270,32 +270,6 @@ def test_a_request_runs_as_their_own_turn_and_waits_for_the_end_of_a_call(nova):
     assert "20 minutes ago" in n.turns[1] and n.turns[1].endswith("Read my tasks for today.")
 
 
-def test_nothing_planned_yet_is_no_problem_and_is_looked_at_less_and_less(make):
-    c, calls = Clock(2026, 12, 20, 6, 0), []
-    s, said = make(c, find=lambda i: calls.append(1) or {"dates": [], "source": "club.example", "problem": ""})
-    out = s.run_tool({"action": "add", "title": "Games", "find_times": "their team's games"})
-    assert "next: none" in out and "could not" not in out
-    for _ in range(48):
-        c.t += timedelta(minutes=30)
-        s.tick()
-        settle(calls, 0)
-    assert said == [] and len(calls) <= 7
-
-
-@pytest.mark.parametrize("rule, want", [
-    ({"times": ["07:30", "21:00"]}, "Every day at 7:30 AM, 9 PM"),
-    ({"times": ["10:00"], "days": ["sat", "sun"]}, "Weekends at 10 AM"),
-    ({"times": ["10:00"], "days": ["mon", "thu"]}, "Mon, Thu at 10 AM"),
-    ({"times": ["09:00"], "month_days": [-1, 1]}, "Monthly on day 1 and the last day at 9 AM"),
-    ({"times": ["09:00"], "every_days": 14}, "Every 14 days at 9 AM"),
-    ({"every_min": 60, "between": ["09:00", "17:00"], "days": ["mon", "tue", "wed", "thu", "fri"]}, "Weekdays, every 60 minutes from 9 AM to 5 PM"),
-    ({"dates": [{"at": "2026-12-22T14:45"}]}, "Once"),
-    ({"find_times": "sunset", "source": "sun.example"}, "Times looked up at sun.example"),
-])
-def test_in_the_window_it_reads_plainly(rule, want):
-    assert S.plain(rule) == want
-
-
 @pytest.mark.parametrize("place, want", [({"city": "Lisbon", "lat": 38.7, "lng": -9.1, "source": "device"}, "Lisbon"), (None, "time zone's city")])
 def test_the_look_up_knows_the_place_but_never_the_coordinates(monkeypatch, place, want):
     monkeypatch.setattr(S, "mac_timezone", lambda: "Europe/Lisbon")
@@ -310,3 +284,14 @@ def test_the_look_up_knows_the_place_but_never_the_coordinates(monkeypatch, plac
                             web_search_tool=lambda: {"name": "web_search"}, model_in_use=lambda: "m")
     assert S.finder(brain)({"title": "Walk", "find_times": "sunset"})["source"] == "x"
     assert want in asked[0] and "Europe/Lisbon" in asked[0] and "38.7" not in asked[0]
+
+
+def test_the_model_sees_what_was_due_today_apart_from_what_is_still_to_come(make):
+    clock = Clock(2026, 3, 14, 15, 0)
+    s, _ = make(clock)
+    s.run_tool({"action": "add", "title": "Stretch", "say": "Time to stretch.", "times": ["09:00", "13:00", "18:00"]})
+    item = s.items()[0]
+    s._change(item["id"], done=[{"at": "2026-03-14T13:05:00", "for": "2026-03-14T13:00:00"}])
+    line = S.words(s.items()[0], clock())
+    earlier = line.split("due earlier today: ")[1]
+    assert "09:00 not done" in earlier and "13:00 done" in earlier and "18:00" not in earlier

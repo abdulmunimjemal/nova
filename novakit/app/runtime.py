@@ -87,7 +87,6 @@ from novakit.core import paths
 from novakit.setup import flow as setup_flow
 from novakit.assistant import proactive as pro
 from novakit.brain.memory import history as history_mod
-from novakit.hands import takeover
 from novakit.hands import wire as handswire
 from novakit.ui import box
 from novakit.ui import control
@@ -209,6 +208,8 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
         self.last_active = 0.0
         self.fresh_session = True
         self.unfinished = ""            # question cut off by the user's own pause
+        self._passed: deque = deque(maxlen=50)    # (when, words) left alone as not for Nova (loop.passed_words)
+        self._turn_start = 0            # where the current turn begins in the conversation
         self.pending_notices: list = []
         self.ui_state = "sleeping"
         # A sleep or time Nova was not running is a gap; what came due in it is told once, grouped (catch_up.*).
@@ -320,6 +321,10 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
             self._pre = None
             return
         box = {"t": time.time(), "thread": None}
+        try:
+            self.brain.open_line()                 # the connection to the model, open again while they talk
+        except Exception:
+            pass
 
         def work():
             box["view"] = self._front_view()
@@ -594,13 +599,6 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
             return float(self.brain.settings.get().get("stay_awake_min") or 3) * 60
         except Exception:
             return 180.0
-    def still_with_me(self) -> bool:
-        """We are working on something: the user is at the Mac (mouse or keyboard in the last 2 minutes) and
-        talked to Nova in the last 30 minutes. Nova stays on until they say they are done or walk away."""
-        try:
-            return takeover.idle_seconds() < 120 and time.time() - self.last_active < 1800
-        except Exception:
-            return False
     def _front_view(self):
         try:
             return self.brain.fast.see(max_items=70)

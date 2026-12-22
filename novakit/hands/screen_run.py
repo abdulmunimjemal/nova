@@ -499,10 +499,8 @@ class ScreenRunMixin:
         early = run is not None and not first_round and run.early_start()
         addressed = None
         nova = getattr(self, "nova", None)
-        just_asked = bool(said_last and said_last.strip().endswith("?")
-                          and time.time() - getattr(nova, "_said_at", 0.0) < 45)
-        if just_asked:
-            no_name = False                     # an answer to Nova's own question is always for Nova
+        if heard_gate.just_asked(said_last, getattr(nova, "_said_at", 0.0)):
+            no_name = False                     # a reply to what Nova just said: the model judges it
         if first_round and no_name and self._cfg("fast_model").get("addressed_check", True) and run is not None:
             box = {"event": threading.Event(), "p": None}
             text = f"Nova last said: {said_last or '(nothing)'}\n{user_profile.fill('{User}')} said: {run.request}"

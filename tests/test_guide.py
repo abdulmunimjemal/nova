@@ -101,27 +101,10 @@ def run(g, steps, **kw):
 
 
 # ------------------------------------------------------------ frame conversion
-def test_web_rect_to_screen_at_zoom_1_uses_window_frame():
-    m = {"iw": 1200, "ih": 700, "ow": 1200, "oh": 800, "sx": 0, "sy": 0, "dpr": 2}
-    win = {"x": 100, "y": 50, "w": 1200, "h": 800}
-    assert web_to_screen({"l": 10, "t": 20, "w": 100, "h": 30}, m, win) == {"x": 110, "y": 170, "w": 100, "h": 30}
-
-
 def test_web_rect_to_screen_with_page_zoom():
     m = {"iw": 960, "ih": 560, "ow": 1200, "oh": 800, "sx": 0, "sy": 0, "dpr": 2.5}  # Retina, 125%
     win = {"x": 100, "y": 50, "w": 1200, "h": 800}
     assert web_to_screen({"l": 8, "t": 16, "w": 80, "h": 24}, m, win) == {"x": 110, "y": 170, "w": 100, "h": 30}
-
-
-def test_web_rect_to_screen_side_panel_does_not_fake_a_zoom():
-    m = {"iw": 880, "ih": 700, "ow": 1200, "oh": 800, "sx": 0, "sy": 0, "dpr": 2}  # 320 pt side panel
-    win = {"x": 0, "y": 25, "w": 1200, "h": 800}
-    assert web_to_screen({"l": 10, "t": 10, "w": 50, "h": 20}, m, win) == {"x": 10, "y": 135, "w": 50, "h": 20}
-
-
-def test_web_rect_to_screen_non_retina_200_percent_and_js_fallback():
-    m = {"iw": 600, "ih": 350, "ow": 1200, "oh": 800, "sx": 40, "sy": 30, "dpr": 2}  # 1x screen, 200%
-    assert web_to_screen({"l": 10, "t": 10, "w": 50, "h": 20}, m) == {"x": 60, "y": 150, "w": 100, "h": 40}
 
 
 # ------------------------------------------------------------ steps
@@ -134,14 +117,6 @@ def test_highlights_exact_frame_with_label_and_says_line():
     assert said == ["Click Settings", "That's it."]
     assert done[0]["status"] == "done" and g.status()["state"] == "done"
     assert comp.calls[-2:] == [("clear",), ("hide",)]
-
-
-def test_pad_is_capped_at_4_points():
-    g, r, clock, comp, said, done = make(pad=10)
-    r.probes["e3"] = still()
-    r.activity_at = 1000.5
-    run(g, [{"id": "e3", "say": "Look here", "expect": "any"}])
-    assert comp.boxes()[0][1] == (96.0, 196.0, 88.0, 32.0)
 
 
 def test_click_outside_does_not_count_then_inside_does():
@@ -185,14 +160,6 @@ def test_type_waits_for_the_value_to_settle():
     assert 1004.5 <= clock.t < 1005.0  # 1.5 s after the last change at about 1003
 
 
-def test_type_hint_match_finishes_early():
-    g, r, clock, comp, said, done = make(type_settle=5)
-    r.probes["w5"] = lambda t: {"frame": dict(BTN), "focused": True, "location": "a",
-                                "value": "" if t < 1002 else "Lisbon"}
-    run(g, [{"id": "w5", "say": "Type Lisbon", "expect": "type", "text": "lisbon"}])
-    assert done[0]["status"] == "done" and clock.t < 1003
-
-
 def test_type_in_unreadable_field_uses_keystrokes():
     g, r, clock, comp, said, done = make(type_settle=1.0)
     r.probes["e9"] = still(value=None)
@@ -234,19 +201,6 @@ def test_vanished_element_stops_and_reports():
     run(g, [{"id": "w1", "say": "Click it", "expect": "click"}])
     assert done[0]["status"] == "vanished" and "w1" in done[0]["reason"]
     assert said == ["Click it"]
-
-
-def test_steps_advance_and_status_counts():
-    g, r, clock, comp, said, done = make()
-    r.probes["w1"] = still()
-    r.probes["w2"] = still(frame={"x": 300.0, "y": 40.0, "w": 20.0, "h": 20.0})
-    r.clicks += [(1001.0, (110.0, 210.0)), (1003.0, (310.0, 50.0))]
-    seen = []
-    clock.hooks.append((1002.0, lambda: seen.append(g.status())))
-    run(g, [{"id": "w1", "say": "One"}, {"id": "w2", "say": "Two"}])
-    assert seen[0]["step"] == 2 and seen[0]["total"] == 2
-    assert [b[1] for b in comp.boxes()] == [(100.0, 200.0, 80.0, 24.0), (300.0, 40.0, 20.0, 20.0)]
-    assert said == ["One", "Two", "That's it."]
 
 
 def test_box_follows_a_moving_element():

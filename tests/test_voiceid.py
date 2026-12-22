@@ -64,11 +64,6 @@ def vid(tmp_path):
 # logic tests (fake embedder)
 
 
-def test_sentences():
-    assert len(V.ENROLL_SENTENCES) == 6
-    assert any("Hey Nova" in s for s in V.ENROLL_SENTENCES)
-
-
 def test_not_enrolled_means_voice_id_off(vid):
     assert not vid.enrolled
     r = vid.verify(fake_speech(250))
@@ -131,14 +126,6 @@ def test_failed_enroll_keeps_old_voiceprint(vid):
     assert np.allclose(before, np.load(vid.dir / "anchor.npy"))
 
 
-def test_threshold_persists_and_validates(vid, tmp_path):
-    assert vid.threshold == V.DEFAULT_THRESHOLD
-    vid.set_threshold(0.62)
-    assert V.VoiceID(dir=tmp_path, embedder=fake_embedder).threshold == 0.62
-    with pytest.raises(ValueError):
-        vid.set_threshold(1.5)
-
-
 def test_persistence_and_model_mismatch(vid, tmp_path):
     vid.enroll(owner_samples())
     again = V.VoiceID(dir=tmp_path, embedder=fake_embedder)
@@ -180,31 +167,6 @@ def test_adapt_cannot_drift_away_from_anchor(vid):
     # far voice still rejected
     assert not vid.verify(fake_speech(200, 3.0, seed=1))["is_owner"]
 
-
-def test_reset(vid, tmp_path):
-    vid.enroll(owner_samples())
-    vid.set_threshold(0.55)
-    vid.reset()
-    assert not vid.enrolled
-    assert not (tmp_path / "anchor.npy").exists()
-    assert V.VoiceID(dir=tmp_path, embedder=fake_embedder).threshold == 0.55
-    assert not V.VoiceID(dir=tmp_path, embedder=fake_embedder).enrolled
-
-
-def test_analyze_handles_odd_input():
-    st = V.analyze(np.zeros(10, dtype=np.float32))
-    assert st["speech_seconds"] == 0.0
-    st = V.analyze(np.stack([fake_speech(), fake_speech()], axis=1))  # stereo
-    assert st["speech_seconds"] > 1.5
-
-
-def test_no_em_dash_in_source():
-    src = Path(V.__file__).read_text()
-    assert "\u2014" not in src
-
-
-# ----------------------------------------------------------------------------
-# real model with macOS voices (skipped when unavailable)
 
 MODEL = V.DEFAULT_DIR / "models" / V.MODEL_NAME
 

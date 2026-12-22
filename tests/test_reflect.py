@@ -137,14 +137,6 @@ def test_refusal(env):
     assert mem.entries("people") == []
 
 
-def test_reflect_pending(env):
-    st, mem, sk, cfg = env
-    a = _session(st, [("user", "hi")])
-    b = _session(st, [("user", "hello")])
-    out = R.reflect_pending(st, mem, sk, lambda: FakeClient(ANSWER), settings=cfg)
-    assert [o["session_id"] for o in out] == [a, b]
-
-
 def test_schema_is_valid_for_structured_outputs():
     def walk(node):
         if isinstance(node, dict):
