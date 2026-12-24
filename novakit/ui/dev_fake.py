@@ -1,4 +1,4 @@
-"""In-memory stand-ins for Store, Memory, Skills and Settings (see ARCHITECTURE.md).
+"""In-memory stand-ins for Store, Skills and Settings, and a sample Memory (see ARCHITECTURE.md).
 
 Used by the UI server for development, screenshots and tests when the real
 modules are not importable (or when started with --fake). Same method names and
@@ -8,10 +8,13 @@ return shapes as the documented interfaces. Nothing here touches disk.
 from __future__ import annotations
 
 import copy
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from novakit.brain.memory.memory import Memory
 from novakit.core.store import Store
 from novakit.ui import dev_meeting
 
@@ -315,92 +318,30 @@ def _seed_store(st: FakeStore):
 
 
 # -------------------------------------------------------------------------- Memory
-SECTION_LIMIT = 2500
+SAMPLE_MEMORY = [   # (text, kind, about, importance, days ago, pinned)
+    ("Sam is a software engineer based in Lisbon.", "fact", [], 4, 200, True),
+    ("Sam likes short spoken answers, with the details on screen.", "preference", [], 4, 120, False),
+    ("Sam keeps mornings for deep work and avoids meetings before 10.", "preference", [], 3, 90, False),
+    ("Alex is Sam's co-founder and CTO; quick things go over chat.", "fact",
+     [{"name": "Alex", "type": "person", "relation": "co-founder"}], 4, 150, False),
+    ("Maya, the client contact for the contract, prefers email and a formal tone.", "preference",
+     [{"name": "Maya", "type": "person", "relation": "client"}], 3, 60, False),
+    ("Sam thinks the new office coffee is too bitter.", "opinion", [], 1, 40, False),
+    ("To export from Figma, select the frame first.", "procedure", [], 3, 30, False),
+    ("Sam's sister Petra runs her first half marathon on Sun 16 May.", "event",
+     [{"name": "Petra", "type": "person", "relation": "sister"}], 4, 5, False),
+]
 
 
-class FakeMemory:
-    SECTIONS = ("user", "people", "projects", "tools", "nova")
-
-    def __init__(self, notifier: _Notifier | None = None):
-        self.lock = threading.RLock()
-        self.notifier = notifier or _Notifier()
-        self.data = {
-            "user": [
-                "Sam. Software engineer, based in Lisbon (Western European Time).",
-                "Likes short spoken answers; put the details on screen.",
-                "Mornings are for deep work. Avoid meetings before 10 when possible.",
-                "Never use long dashes in anything written for them.",
-                "Morning brief at 8:30 when the laptop is open.",
-            ],
-            "people": [
-                "Alex: co-founder and CTO. Quick things go over chat.",
-                "Priya and Jordan: team leads at work. Milestones need their approval.",
-                "Maya: client contact for the contract. Prefers email, formal tone.",
-            ],
-            "projects": [
-                "Nova: this assistant. Voice first, runs locally on the Mac.",
-                "Contoso: client project. Review every Wednesday at 2 PM.",
-                "Onboarding milestone: moved to Friday 18 December.",
-            ],
-            "tools": [
-                "Claude Code: the work account has the ticket tracker, the normal one has the mail.",
-            ],
-            "nova": [
-                "When they say \"later\" they usually mean after 5 PM.",
-                "Newsletters are never urgent. Skip them in checks.",
-                "Ask before opening apps that play sound while they are on a call.",
-                "Exporting from Figma works best with the frame selected first.",
-            ],
-        }
-
-    def prompt_block(self):
-        return "\n".join(f"[{k}]\n" + "\n".join(f"- {e}" for e in v) for k, v in self.data.items())
-
-    def _check(self, section):
-        if section not in self.data:
-            raise ValueError(f"Unknown section {section!r}")
-
-    def add(self, section, entry):
-        with self.lock:
-            self._check(section)
-            entry = entry.strip()
-            if not entry:
-                return "Nothing to add."
-            used = sum(len(e) for e in self.data[section])
-            if used + len(entry) > SECTION_LIMIT:
-                return f"Section {section} is full ({used}/{SECTION_LIMIT} chars). Merge or replace entries first."
-            self.data[section].append(entry)
-        self.notifier.changed("memory")
-        return f"Added to {section}."
-
-    def replace(self, section, old_substring, new_entry):
-        with self.lock:
-            self._check(section)
-            matches = [i for i, e in enumerate(self.data[section]) if old_substring in e]
-            if not matches:
-                return f"No entry in {section} contains that text."
-            if len(matches) > 1:
-                return "More than one entry matches. Use a longer piece of text."
-            self.data[section][matches[0]] = new_entry.strip()
-        self.notifier.changed("memory")
-        return f"Updated an entry in {section}."
-
-    def remove(self, section, old_substring):
-        with self.lock:
-            self._check(section)
-            matches = [i for i, e in enumerate(self.data[section]) if old_substring in e]
-            if not matches:
-                return f"No entry in {section} contains that text."
-            if len(matches) > 1:
-                return "More than one entry matches. Use a longer piece of text."
-            del self.data[section][matches[0]]
-        self.notifier.changed("memory")
-        return f"Removed an entry from {section}."
-
-    def as_dict(self):
-        with self.lock:
-            return {k: {"entries": list(v), "chars": sum(len(e) for e in v), "limit": SECTION_LIMIT}
-                    for k, v in self.data.items()}
+def make_memory():
+    """A real memory in a throwaway folder and an in-memory database, filled with invented examples."""
+    mem = Memory(Path(tempfile.mkdtemp(prefix="nova-ui-sample-")) / "memory", store=Store(":memory:"))
+    for text, kind, about, imp, ago, pinned in SAMPLE_MEMORY:
+        mid = mem.remember(text, kind=kind, about=about or None, importance=imp, pinned=pinned, source="reflect")
+        when = (datetime.now() - timedelta(days=ago)).astimezone().isoformat(timespec="seconds")
+        mem.store._exec("UPDATE memories SET created_at = ?, updated_at = ?, last_used_at = ? WHERE id = ?",
+                        (when, when, when, mid))
+    return mem
 
 
 # -------------------------------------------------------------------------- Skills
@@ -570,7 +511,7 @@ def _deep_merge(dst, src):
 def make_fake():
     """Return (store, memory, skills, settings, notifier) sharing one change notifier."""
     n = _Notifier()
-    return FakeStore(n), FakeMemory(n), FakeSkills(n), FakeSettings(n), n
+    return FakeStore(n), make_memory(), FakeSkills(n), FakeSettings(n), n
 
 
 # ---- the menu bar box and History -------------------------------------------------------------------

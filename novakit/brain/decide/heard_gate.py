@@ -43,7 +43,7 @@ from novakit.brain.providers import runtime_errors
 DECIDE_MODES = ("model", "wake")
 AWAKE_MODES = ("parallel", "first")
 VOICE_ID_MODES = ("hint", "gate")
-JUST_ASKED_S = 45                 # screen_run.round_queue: an answer to Nova's own question is for Nova
+JUST_ASKED_S = 30                 # what the owner says right after Nova spoke is a reply: the model judges it, not the quick check
 FAILS_BEFORE_PROBLEM = 3
 MAX_TEXT = 600                    # characters of one utterance sent to the decision model
 TURNS = 6                         # recent messages of the conversation in the context
@@ -84,8 +84,11 @@ def config(settings) -> dict:
 
 
 def just_asked(said_last: str, said_at: float, now: float | None = None) -> bool:
+    """Nova spoke a moment ago, so what comes now is most likely a reply to it. Not only after a question mark:
+    "tell me when you have prayed" asks for an answer as much as a question does. The model, with the whole
+    conversation, still stays quiet when it was not said to Nova."""
     now = time.time() if now is None else now
-    return bool(said_last and said_last.strip().endswith("?") and now - (said_at or 0.0) < JUST_ASKED_S)
+    return bool(said_last and now - (said_at or 0.0) < JUST_ASKED_S)
 
 
 def needs_check(cfg: dict, *, awake: bool, named: bool, near: bool, ptt: bool, typed: bool,

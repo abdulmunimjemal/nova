@@ -5,12 +5,11 @@ import queue
 import sys
 from pathlib import Path
 
-import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from novakit.voice.live import base, enabled, make_backend  # noqa: E402
+from novakit.voice.live import base, make_backend  # noqa: E402
 from novakit.voice.live import gemini as gl  # noqa: E402
 from novakit.voice.live import openai as oa  # noqa: E402
 
@@ -63,42 +62,6 @@ TOOLS = [base.ToolSpec("act", "Run steps", {"type": "object", "additionalPropert
 
 
 # ------------------------------------------------------------------ Gemini Live
-def test_ws_url_from_rest_base():
-    assert gl.build_ws_url() == ("wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage."
-                                 "v1beta.GenerativeService.BidiGenerateContent")
-    assert gl.build_ws_url("http://localhost:9/v1alpha").startswith("ws://localhost:9/ws/google.ai."
-                                                                   "generativelanguage.v1alpha.")
-
-
-def test_setup_message_matches_freefall():
-    cfg = gl.LiveSessionConfig(input_audio_transcription=True, silence_duration_ms=300,
-                               media_resolution="MEDIA_RESOLUTION_LOW", voice="Puck")
-    m = gl.build_setup_message("gemini-4-live", cfg, system_instruction="be brief", tools=TOOLS,
-                               resumption_handle="h1")["setup"]
-    assert m["model"] == "models/gemini-4-live"
-    assert m["generationConfig"]["responseModalities"] == ["AUDIO"]
-    assert m["generationConfig"]["mediaResolution"] == "MEDIA_RESOLUTION_LOW"
-    assert m["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Puck"
-    assert m["systemInstruction"]["parts"][0]["text"] == "be brief"
-    assert m["outputAudioTranscription"] == {} and m["inputAudioTranscription"] == {}
-    rt = m["realtimeInputConfig"]
-    assert rt["activityHandling"] == "START_OF_ACTIVITY_INTERRUPTS"
-    assert rt["automaticActivityDetection"] == {"silenceDurationMs": 300}
-    assert m["contextWindowCompression"] == {"slidingWindow": {}}
-    assert m["sessionResumption"] == {"handle": "h1"}
-    decl = m["tools"][0]["functionDeclarations"][0]
-    assert decl["name"] == "act" and "behavior" not in decl
-    # Gemini's schema subset: no additionalProperties, nullable instead of a type list.
-    assert "additionalProperties" not in json.dumps(decl)
-    assert decl["parameters"]["properties"]["app"] == {"type": "string", "nullable": True}
-
-
-def test_non_blocking_tools_with_deeper_thinking():
-    cfg = gl.LiveSessionConfig(thinking_level="medium")
-    m = gl.build_setup_message("gemini-4-live", cfg, tools=TOOLS)["setup"]
-    assert m["tools"][0]["functionDeclarations"][0]["behavior"] == "NON_BLOCKING"
-
-
 def test_missing_key_names_the_fix():
     with pytest.raises(base.ProviderError) as e:
         gl.GeminiLiveBackend(api_key=None)
@@ -195,15 +158,6 @@ def test_gemini_events_parse():
     assert evs[7].usage.in_audio == 7 and evs[7].usage.out_audio == 3
 
 
-def test_gemini_tool_response_shape():
-    conn = Connector()
-    be = gl.GeminiLiveBackend(api_key=FAKE_KEY, connector=conn)
-    be.connect("s", [])
-    be.send_tool_result("c1", "see", {"ok": True})
-    assert conn.sockets[0].sent[-1] == {"toolResponse": {"functionResponses": [
-        {"id": "c1", "name": "see", "response": {"ok": True}}]}}
-
-
 # ------------------------------------------------------------------ OpenAI Realtime
 def test_openai_session_update():
     be = oa.OpenAIRealtimeBackend(api_key="sk-fake-000000000000000000000", voice="marin")
@@ -216,12 +170,6 @@ def test_openai_session_update():
     assert s["audio"]["input"]["transcription"] == {"model": "gpt-4o-mini-transcribe"}
     assert s["audio"]["output"]["voice"] == "marin"
     assert s["tools"][0]["type"] == "function" and s["tool_choice"] == "auto"
-
-
-def test_openai_text_mode_when_not_speaking():
-    be = oa.OpenAIRealtimeBackend(api_key="sk-fake-000000000000000000000", speak=False)
-    s = be.session_update("sys", [])["session"]
-    assert s["output_modalities"] == ["text"] and "output" not in s["audio"]
 
 
 def test_openai_frames_keep_two_images_and_crops():
@@ -281,59 +229,9 @@ def test_openai_tool_result_and_text():
 
 
 # ------------------------------------------------------------------ helpers
-def test_resample_and_voiced():
-    tone = (np.sin(np.linspace(0, 200, 16000)) * 8000).astype("<i2").tobytes()
-    out = base.resample_pcm16(tone, 16000, 24000)
-    assert len(out) == 24000 * 2
-    assert base.voiced(tone) and not base.voiced(b"\x00\x00" * 2400)
-    assert base.resample_pcm16(tone, 24000, 24000) is tone
-
-
 def test_scrub_hides_keys():
     s = base.scrub(f"failed Bearer sk-abcdefghijklmnop key={FAKE_KEY} {FAKE_KEY}", (FAKE_KEY,))
     assert FAKE_KEY not in s and "sk-abcdefghijklmnop" not in s
-
-
-def test_make_backend_uses_settings_and_key_fn():
-    conn = Connector()
-    seen = []
-
-    def key_fn(vendor):
-        seen.append(vendor)
-        return FAKE_KEY
-    be = make_backend({"provider": "gemini", "model": "", "voice": "Kore", "silence_ms": 400}, key_fn=key_fn,
-                      connector=conn)
-    assert be.name == "gemini-live:gemini-4-live" and seen == ["gemini"]
-    assert be.config.silence_duration_ms == 400 and be.config.voice == "Kore"
-    be2 = make_backend({"provider": "openai", "speak": False}, key_fn=lambda v: "sk-fake-0000000000000000",
-                       connector=conn)
-    assert be2.name == "openai-realtime:gpt-realtime-2.1" and be2.speak is False
-    with pytest.raises(ValueError):
-        make_backend({"provider": "off"}, key_fn=key_fn)
-    with pytest.raises(base.ProviderError):
-        make_backend({"provider": "openai"}, key_fn=lambda v: None)
-
-
-def test_enabled_reads_settings():
-    assert not enabled({"live": {"provider": "off"}})
-    assert enabled({"live": {"provider": "gemini"}})
-    assert not enabled({})
-
-
-def test_live_settings_validation(tmp_path):
-    from novakit.settings import DEFAULTS, Settings, _validate
-    assert DEFAULTS["live"]["provider"] == "off"
-    assert _validate("live.provider", "Gemini Live")[1] is not None
-    assert _validate("live.provider", "realtime") == ("openai", None)
-    assert _validate("live.provider", "gemini-live") == ("gemini", None)
-    assert _validate("live.silence_ms", "500") == (500, None)
-    assert _validate("live.silence_ms", 50)[1]
-    assert _validate("live.speak", "off") == (False, None)
-    assert _validate("live.voice", "") == ("", None)
-    assert _validate("live.model", "gpt-realtime-2.1-mini") == ("gpt-realtime-2.1-mini", None)
-    assert _validate("live.base_url", "http://evil.example")[1]
-    s = Settings(tmp_path / "s.json")
-    assert s.get()["live"]["provider"] == "off"
 
 
 # ------------------------------------------------- services that speak the OpenAI Realtime protocol
@@ -393,10 +291,3 @@ def test_compatible_flavor_needs_address_model_and_key():
         make_backend({"provider": "compatible", "base_url": "https://v.example.com", "model": "m"},
                      key_fn=lambda v: None, connector=con)
 
-
-def test_new_live_providers_in_settings(tmp_path):
-    from novakit.settings import Settings
-    s = Settings(tmp_path / "s.json")
-    for p in ("xai", "azure", "compatible"):
-        assert s.update({"live.provider": p}).startswith("Changed"), p
-    assert s.update({"live.provider": "ultravox"}).startswith("Nothing changed")

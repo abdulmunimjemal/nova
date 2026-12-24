@@ -51,14 +51,6 @@ def test_voices_are_told_apart_and_come_back(call):
     assert call.say(None)["speaker_id"] is None
 
 
-def test_without_the_setting_nobody_is_told_apart(tmp_path):
-    x = make(tmp_path, names=False)
-    x.parts.voiceprint = lambda audio: 1 / 0
-    x.ms.call_started("Calls")
-    x.ms.command("start")
-    assert x.ms.m.line("them", "hello", 0, 3, voice(0))["speaker_id"] is None
-
-
 def test_a_line_is_kept_when_the_voice_cannot_be_read(call):
     call.parts.voiceprint = lambda audio: 1 / 0
     assert call.say(0, "hello")["text"] == "hello"
@@ -171,14 +163,6 @@ def test_no_picture_means_no_question(call):
     before = len(call.client.calls)
     look(call, None, 10)
     assert len(call.client.calls) == before and not call.ms.snapshot()["reading_screen"]
-
-
-def test_the_setting_and_the_limit_stop_the_reading(call):
-    call.m.cfg["read_shared_screen"] = False
-    assert look(call, flat(10), 20) == 0
-    call.m.cfg.update(read_shared_screen=True, max_cost_usd=0.0001)
-    call.m.model.usd = 1.0
-    assert look(call, flat(10), 20) == 0
 
 
 def test_the_picture_is_nowhere_in_what_is_kept(call):

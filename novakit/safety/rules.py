@@ -112,7 +112,9 @@ RISKY = re.compile(
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
     r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
-    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
+    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order)|"
+    r"(?:audio|video|voice|phone)\s+call(?:s|ing)?|call(?:s|ing)?\s+(?:back|now)|start(?:s|ing)?\s+(?:a\s+)?(?:call|meeting)|"
+    r"meet\s+now|dial(?:s|ing|ling)?|join(?:s|ing)?(?:\s+(?:the\s+|a\s+)?(?:call|meeting))?)\b",
     re.I,
 )
 # Button names that back out of a dialog. A button in a dialog whose text is
@@ -711,6 +713,7 @@ def own_name(el: dict | None) -> str:
 
 
 ANCESTOR_MAX_WORDS = 6     # "Send message" names a button; "Shapes Try ... Share Library ..." is a whole toolbar
+CONTROL_MAX_WORDS = 8      # "Delete selected" names what a click does; a whole message preview is what it opens
 
 
 def element_names(el: dict | None) -> list[str]:
@@ -760,7 +763,7 @@ def floor(target: dict | None) -> str:
     text is risky (OK under "Delete Report 12?"), unless it backs out."""
     if not target:
         return ""
-    if any(risky(n) for n in element_names(target)):
+    if any(risky(n) for n in element_names(target) if len(n.split()) <= CONTROL_MAX_WORDS):
         return f"{describe(target)} can send, delete, pay or sign in"
     d = element_dialog(target)
     if d and risky(d) and not backs_out(own_name(target)):
@@ -1145,6 +1148,36 @@ def near_known(x: float, y: float, known) -> bool:
     return False
 
 
+# A terminal command that only reads (the shell tool, and Return after a command typed in a terminal).
+_READ_CMDS = {"clear", "cd", "ls", "pwd", "cat", "head", "tail", "wc", "echo", "grep", "rg", "which", "date", "whoami",
+              "df", "du", "uptime", "tree", "file", "stat", "find", "less", "more", "sw_vers", "uname", "env",
+              "pbpaste", "sleep", "mdfind", "mdls", "sort", "uniq", "cut", "basename", "dirname", "realpath"}
+_READ_GIT = {"log", "status", "diff", "show", "branch", "remote", "blame", "shortlog", "describe", "rev-parse", "tag"}
+_UNSAFE_SHELL = re.compile(r"[>`]|\$\(|<\(|\bsudo\b|-delete\b|-exec\b|-execdir\b|-ok\b|--output\b|\benv\s+\w+=")
+
+
+def read_only_command(text: str) -> bool:
+    """A terminal command that only reads: every part (split on && ; | and newlines) starts with a reading
+    command (git only with a reading subcommand), with no redirect, command substitution, sudo, or find
+    -exec/-delete. Anything else is not read-only."""
+    t = str(text or "").strip()
+    if not t or _UNSAFE_SHELL.search(t):
+        return False
+    for part in re.split(r"&&|\|\||[;|\n\r]", t):
+        words = part.split()
+        if not words:
+            continue
+        cmd = words[0]
+        if cmd == "git":
+            sub_ = next((w for w in words[1:] if not w.startswith("-")), "")
+            if sub_ not in _READ_GIT or (sub_ in ("branch", "tag", "remote") and len(words) > 2
+                                         and not all(w.startswith("-") for w in words[2:])):
+                return False
+        elif cmd not in _READ_CMDS:
+            return False
+    return True
+
+
 def _strict(name: str, inp: dict, ctx: dict) -> dict | None:
     if not ctx.get("strict") or name not in POINTER_ACTIONS:
         return None
@@ -1180,6 +1213,10 @@ def check_action(name: str, inp: dict | None = None, ctx: dict | None = None) ->
             return ok("copies a picture of part of the screen")
         if name == "open":
             return _open(str(inp.get("text") or inp.get("name") or ""))
+        if name == "shell":
+            if read_only_command(str(inp.get("text") or "")):
+                return ok("a terminal command that only reads")
+            return ask("the terminal command can change things on this Mac")
         return ask(f"unknown action {name!r}")
     except Exception as exc:  # a bug here must not let an action through unchecked
         return ask(f"safety check failed: {type(exc).__name__}")

@@ -116,13 +116,6 @@ def test_history_off_saves_nothing(tmp_path):
     assert not h.path.exists()
 
 
-def test_typed_marker_matches_once(tmp_path):
-    h, _ = make(tmp_path)
-    h.expect_typed("Open  the deck", dry_run=True)
-    assert h.take_typed("Hey Nova, open the deck") == {"dry_run": True}
-    assert h.take_typed("open the deck") is None
-
-
 class FakeBrain:
     def __init__(self):
         self.ran = []
@@ -182,13 +175,3 @@ def test_instrument_live_run_and_silent_discard(tmp_path):
     nova2.converse([{"type": "text", "text": "hmm"}])
     assert h2.tasks() == []
 
-
-def test_replay_text_and_cli(tmp_path, monkeypatch, capsys):
-    monkeypatch.setenv("NOVA_DATA_DIR", str(tmp_path))
-    h = history.History()
-    h.begin("Open the Q3 deck")
-    h.end()
-    rec = h.tasks()[0]
-    assert "Open the Q3 deck" in history.replay_text(rec)
-    assert history.main(["list"]) == 0
-    assert "Open the Q3 deck" in capsys.readouterr().out

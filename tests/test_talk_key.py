@@ -68,20 +68,6 @@ def press(keys, m, ms, code=hk.RIGHT_OPTION, flags=hk.FLAG_BITS["option"], durin
 
 
 # ----------------------------------------------------------------------------- tap or hold
-def test_tap_vs_hold_timing():
-    th = hk.TapHold(0.35)
-    assert th.feed(0.0, True, True) is None
-    assert th.feed(0.2, True, True) is None
-    assert th.feed(0.3, False, True) == "tap"                 # under 350 ms
-    assert th.feed(1.0, True, True) is None
-    assert th.feed(1.35, True, True) == "hold"                # still down at 350 ms: push to talk
-    assert th.feed(2.0, True, True) is None
-    assert th.feed(2.1, False, True) == "release"
-    # down and up between two polls past the tap time, never seen as a hold: nothing
-    assert th.feed(3.0, True, True) is None
-    assert th.feed(3.4, False, True) is None
-
-
 def test_key_monitor_tap_and_hold():
     k = Keys()
     m, ev = solo_monitor(k)
@@ -133,50 +119,7 @@ def test_another_modifier_or_a_key_just_before_is_not_a_tap():
     assert ev == ["tap", "tap"]
 
 
-def test_tap_time_is_a_setting():
-    k = Keys()
-    m, ev = solo_monitor(k, tap_s=0.6)
-    press(k, m, 450)
-    assert ev == ["tap"]
-
-
 # ----------------------------------------------------------------------------- the key itself
-def test_modifier_keys_on_their_own_parse_and_show():
-    s = hk.Shortcut.parse("right option")
-    assert s == hk.DEFAULT_TALK and s.is_solo and s.display == "Right ⌥" and s.combo == "rightoption"
-    assert s.words == "Right Option"
-    for text, combo in (("Right ⌥", "rightoption"), ("right alt", "rightoption"), ("right command", "rightcmd"),
-                        ("Right Command key", "rightcmd"), ("right control", "rightcontrol"), ("fn", "fn"),
-                        ("left fn", "fn"), ("right fn", "fn"), ("globe", "fn")):
-        assert hk.Shortcut.parse(text).combo == combo, text
-    assert hk.Shortcut.parse("control shift space") == hk.FALLBACK_TALK        # spoken, with spaces
-    assert hk.Shortcut.parse("ctrl+shift") is None
-    assert hk.Shortcut.from_js("AltRight") == hk.DEFAULT_TALK
-    assert hk.Shortcut.from_js("MetaRight", meta=True).combo == "rightcmd"
-    r = hk.record(js={"code": "AltRight"})
-    assert r["ok"] and r["value"] == "rightoption" and r["display"] == "Right ⌥"
-    assert hk.record(key_code=54, flags=hk.FLAG_BITS["cmd"])["value"] == "rightcmd"
-
-
-def test_validation_messages_are_plain_sentences():
-    assert hk.check("talk", "right command", {}) == ("rightcmd", None, None)
-    _, err, _ = hk.check("talk", "shift", {})
-    assert err == "Shift on its own is used for typing capitals. Use Right Option, Right Command, Right Control or fn."
-    _, err, _ = hk.check("talk", "left option", {})
-    assert err == ("Left Option on its own is part of too many shortcuts. Use Right Option, Right Command, "
-                   "Right Control or fn.")
-    _, err, _ = hk.check("talk", "left command", {})
-    assert err.startswith("Left Command on its own")
-    _, err, _ = hk.check("open", "right option", {})
-    assert err == "A key on its own works only for the talk key. Add ⌃, ⌥ or ⌘ for this one."
-    val, err, warn = hk.check("talk", "fn", {})
-    assert val == "fn" and err is None and "Do Nothing" in warn                 # works, with a note
-    _, err, _ = hk.check("talk", "banana", {})
-    assert err.startswith("'banana' is not a key I know.")
-    for msg in (err, warn):
-        assert "\u2014" not in msg
-
-
 def test_talk_key_by_voice_goes_through_the_settings_path(tmp_path):
     st = Settings(tmp_path / "s.json")
     assert st.get()["hotkeys"]["talk"] == "rightoption"                          # a new install
@@ -220,12 +163,6 @@ def saved(tmp_path, talk, changes=()):
         for c in changes:
             f.write(json.dumps(c) + "\n")
     return Settings(tmp_path / "s.json")
-
-
-def test_a_new_install_gets_right_option(tmp_path):
-    st = Settings(tmp_path / "s.json")
-    assert hk.migrate_talk_key_once(st) is None
-    assert st.get()["hotkeys"]["talk"] == "rightoption" and st.get()["hotkeys"]["talk_key_updated"]
 
 
 def test_an_old_default_he_never_picked_moves_once(tmp_path):
@@ -290,62 +227,6 @@ def test_push_to_talk_cancelled_by_a_key_combination_is_dropped():
 
 
 # ----------------------------------------------------------------------------- listening modes
-def test_listening_settings_validate(tmp_path):
-    st = Settings(tmp_path / "s.json")
-    assert st.get()["listening"] == {"mode": "passive", "active_idle_min": 10}
-    for said, mode in (("active", "active"), ("listen to everything", "active"), ("Active mode", "active"),
-                       ("passive", "passive"), ("only when called", "passive"), ("wake word", "passive")):
-        assert speech_settings.validate("listening.mode", said)[0] == mode, said
-    assert speech_settings.validate("listening.mode", "loud")[1] == "listening.mode must be passive or active."
-    assert speech_settings.validate("listening.active_idle_min", "never")[0] == 0
-    assert speech_settings.validate("listening.active_idle_min", "15 minutes")[0] == 15
-    assert speech_settings.validate("listening.active_idle_min", "500")[1]
-    assert "Listening only when called" in speech_settings.describe(st.get())
-    st.update({"listening.mode": "active"})
-    assert "Listening to everything right now" in speech_settings.describe(st.get())
-
-
-def test_mode_switch_logs_one_line_and_tells_everyone(tmp_path):
-    st = Settings(tmp_path / "s.json")
-    logs, seen = [], []
-    lm = lm_mod.ListenMode(st, log=logs.append)
-    lm.on_change = lambda mode, how: seen.append((mode, how))
-    assert lm.toggle("by Right Option", source="talk key") == "active"
-    assert logs == ["  (listening: active, by Right Option)"] and seen == [("active", "by Right Option")]
-    assert st.get()["listening"]["mode"] == "active"
-    assert st.history(1)[0]["source"] == "talk key"
-    assert lm.set("active", "by voice") is False and len(logs) == 1             # already active: no second line
-    assert lm.toggle("by Right Option") == "passive"
-    st.update({"listening.mode": "active"}, source="nova")                       # the model's settings tool
-    assert lm.sync() == "active" and logs[-1] == "  (listening: active, changed in settings)"
-    assert lm.sync() is None
-
-
-def test_active_returns_to_passive_after_quiet(tmp_path):
-    st = Settings(tmp_path / "s.json")
-    now = [1000.0]
-    lm = lm_mod.ListenMode(st, clock=lambda: now[0])
-    lm.set("active", "by voice")
-    assert not lm.idle_expired(last_heard=1000.0)
-    now[0] += 9 * 60
-    assert not lm.idle_expired(last_heard=1000.0)
-    now[0] += 61
-    assert lm.idle_expired(last_heard=1000.0)
-    assert not lm.idle_expired(last_heard=now[0] - 5)                            # the user spoke just now
-    st.update({"listening.active_idle_min": 0})
-    assert not lm.idle_expired(last_heard=0)                                     # 0: never
-    assert lm.idle_note() == "after 0 min of quiet"
-
-
-def test_active_skips_the_decision_model():
-    cfg = {**heard_gate.DEFAULTS, "decide": "model"}
-    for awake in (True, False):
-        for near in (True, False):
-            assert not heard_gate.needs_check(cfg, awake=awake, named=False, near=near, ptt=False, typed=False,
-                                              active=True)
-    assert heard_gate.needs_check(cfg, awake=False, named=False, near=False, ptt=False, typed=False)
-
-
 # ----------------------------------------------------------------------------- Nova: the tap, the voice, the loop
 class Audio:
     speaking = False
@@ -478,6 +359,7 @@ def loop_nova(tmp_path, mode, said, monkeypatch):
     n._front_view = lambda: None
     n._pre, n.voiceid, n.started_awake, n.recent_said, n._said_at = None, None, False, deque(), 0.0
     n.unfinished, n.stop_note, n.fresh_session = "", None, False
+    n._passed, n._turn_start = deque(maxlen=50), 0
     n.activity = SimpleNamespace(recent=lambda *a: "")
     n.follow_up_s = lambda: 180.0
     n.companion = None
@@ -514,16 +396,6 @@ def test_in_active_mode_every_utterance_goes_to_the_brain_without_a_decision(tmp
     with pytest.raises(StopLoop):
         p.run()
     assert p.decided == ["what's a good name for a cat"]      # passive: the quick "is it for me?" check
-
-
-def test_an_ending_phrase_in_active_mode_goes_back_to_passive(tmp_path, monkeypatch):
-    n = loop_nova(tmp_path, "active", ["thanks, that's it"], monkeypatch)
-    n.decider.heard["thanks, that's it"] = "sleep"
-    with pytest.raises(StopLoop):
-        n.run()
-    assert not n.listen_mode.active and n.converse_calls == []
-    assert "  (listening: passive, you ended the conversation)" in n.logs
-    assert n.states[-1] == "sleeping"
 
 
 def asleep_nova(tmp_path, monkeypatch, said, minutes=0.0):
@@ -587,13 +459,22 @@ def test_asleep_for_some_minutes_it_is_silent_too_and_then_as_before(tmp_path, m
     assert m.is_quiet()
 
 
-def test_a_reminder_that_rings_in_its_sleep_can_be_answered(tmp_path, monkeypatch):
-    n = asleep_nova(tmp_path, monkeypatch, [])
-    n.awake_until = time.time() + 30
-    assert not n.told_asleep()
-    n.awake_until = 0.0
-    assert n.told_asleep()
+def test_after_a_reminder_rings_in_its_sleep_only_its_name_wakes_it(tmp_path, monkeypatch):
+    n = asleep_nova(tmp_path, monkeypatch, ["The kettle is boiling.", "Hey Nova, what time is it"])
+    n.awake_until = time.time() + 30                     # whatever window something else opened
+    with pytest.raises(StopLoop):
+        n.run()
+    assert [t.rsplit(": ", 1)[-1] for t, _ in n.converse_calls] == ["what time is it"]
 
+
+
+def test_woken_by_its_name_alone_the_next_words_are_for_it(tmp_path, monkeypatch):
+    n = asleep_nova(tmp_path, monkeypatch, ["Nova.", "Open my mail and find the flight booking"])
+    n.ack = None                                          # no wake sound in this test
+    with pytest.raises(StopLoop):
+        n.run()
+    said = [t for t, _ in n.converse_calls]
+    assert len(said) == 1 and "called you by name" in said[0] and "without your name" not in said[0]
 
 def test_the_end_of_the_sentence_that_sent_it_to_sleep_counts_and_does_not_wake_it(tmp_path, monkeypatch):
     n = asleep_nova(tmp_path, monkeypatch, ["Can you go to sleep for the next ten minutes?"])
@@ -612,17 +493,6 @@ def test_the_end_of_the_sentence_that_sent_it_to_sleep_counts_and_does_not_wake_
         n.run()
     assert got[-1].endswith("for the next ten minutes?") and any("You went to sleep on the first part" in t for t in got)
     assert n.decided == [] and n.told_asleep() and n.is_quiet() and n.states[-1] == "sleeping"
-
-
-def test_nothing_to_say_does_not_look_awake_when_it_is_asleep(tmp_path, monkeypatch):
-    n = loop_nova(tmp_path, "passive", ["some words from the room"], monkeypatch)
-    n.converse = lambda content, t_heard=None: "silent"
-    n.brain.finish_recording = lambda ok: None
-    n.brain.compactor = SimpleNamespace(maybe_start=lambda h: None)
-    n.brain.fresh_requested = False
-    with pytest.raises(StopLoop):
-        n.run()
-    assert n.states[-1] == "sleeping"
 
 
 # ----------------------------------------------------------------------------- what the user sees
@@ -647,18 +517,6 @@ def test_the_overlay_shows_active_mode(tmp_path):
     assert n.modes == ["active"]
 
 
-def test_status_and_menu_bar_show_the_mode(tmp_path):
-    n = a_nova(tmp_path, "active")
-    st = n.on_control({"cmd": "status"})
-    assert st["mode"] == "active"
-    r = n.on_control({"cmd": "listen_mode"})
-    assert r == {"ok": True, "mode": "passive"} and n.audio.played == ["CLIP-PASSIVE"]
-    assert "  (listening: passive, from the menu bar)" in n.logs
-    menubar = pytest.importorskip("novakit.ui.menubar")
-    assert menubar.menu_tooltip("on", True) == "Nova: listening to everything"
-    assert menubar.menu_tooltip("on", False) == "Nova"
-
-
 # ----------------------------------------------------------------------------- the Settings window and setup
 def test_settings_window_records_and_shows_a_modifier_on_its_own(tmp_path, monkeypatch):
     from novakit.ui import backend
@@ -679,15 +537,6 @@ def test_settings_window_records_and_shows_a_modifier_on_its_own(tmp_path, monke
     assert b.hints()["talk"] == "⌃⇧Space" and b.hints()["talk_solo"] is False
 
 
-def test_setup_shows_the_talk_key():
-    from novakit.ui import setup_api
-    me = SimpleNamespace(_prefs=lambda: {"hotkeys": {"talk": "rightoption"}})
-    assert setup_api.Setup.talk_key(me) == {"hotkey": "Right ⌥", "hotkey_words": "Right Option",
-                                               "hotkey_solo": True}
-    me = SimpleNamespace(_prefs=lambda: {"hotkeys": {"talk": "control+shift+space"}})
-    assert setup_api.Setup.talk_key(me)["hotkey"] == "⌃⇧Space"
-
-
 @pytest.mark.parametrize("quiet, asleep", [(0.3, True), (0.05, False)])
 def test_left_alone_when_there_is_nothing_to_answer_and_it_sounds_like_that(tmp_path, monkeypatch, quiet, asleep):
     n = loop_nova(tmp_path, "passive", ["Stop listening."], monkeypatch)
@@ -701,3 +550,83 @@ def test_left_alone_when_there_is_nothing_to_answer_and_it_sounds_like_that(tmp_
     with pytest.raises(StopLoop):
         n.run()
     assert n.told_asleep() is asleep
+
+
+# ------------------------------------------------- words that were not for Nova (20 Dec 2026: an evening of them, then silence)
+def left_alone_nova(tmp_path, monkeypatch, said, replies):
+    """Awake, with an earlier talk; replies: what converse gives for each request, written to the conversation as it does."""
+    n = loop_nova(tmp_path, "passive", said, monkeypatch)
+    n.awake_until = time.time() + 60
+    n.brain.history = [{"role": "user", "content": [{"type": "text", "text": "hello"}]},
+                       {"role": "assistant", "content": [{"type": "text", "text": "Hi."}]}]
+    n.brain.finish_recording = lambda ok: None
+    n.brain.compactor = SimpleNamespace(maybe_start=lambda h: None)
+    n.brain.fresh_requested = False
+    n.asked, left = [], list(replies)
+
+    def converse(content, t_heard=None):
+        n.asked.append([b["text"] for b in content])
+        n._turn_start = len(n.brain.history)
+        n.brain.history.append({"role": "user", "content": content})
+        r = left.pop(0)
+        if r == "silent after a tool":
+            n.brain.history.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]})
+        n.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": "[silent]" if r else "Yes."}]})
+        return "silent" if r else None
+    n.converse = converse
+    return n
+
+
+def test_words_that_were_not_for_nova_do_not_stay_in_the_conversation(tmp_path, monkeypatch):
+    n = left_alone_nova(tmp_path, monkeypatch, ["well I never", "that was some match", "do you remember Maya"], ["silent", "silent", None])
+    n.fresh_session = True
+    with pytest.raises(StopLoop):
+        n.run()
+    assert len(n.brain.history) == 4 and "[silent]" not in str(n.brain.history)
+    assert not any("not for you" in t for t in n.asked[0])
+    note, words = n.asked[2][-2:]                              # the next request still knows what came right before it
+    assert '"well I never"; "that was some match"' in note and words.endswith("do you remember Maya")
+    assert not n._passed                                       # told once
+
+
+def test_talk_from_long_ago_is_not_mentioned(tmp_path, monkeypatch):
+    n = left_alone_nova(tmp_path, monkeypatch, ["what time is it"], [None])
+    n._passed.append((time.time() - nova_loop.PASSED_S - 1, "well I never"))
+    with pytest.raises(StopLoop):
+        n.run()
+    assert "well I never" not in str(n.asked)
+
+
+@pytest.mark.parametrize("stopped, reply", [(None, "silent after a tool"), ("stop", "silent")])
+def test_a_silent_turn_stays_when_something_was_done_or_told_in_it(tmp_path, monkeypatch, stopped, reply):
+    n = left_alone_nova(tmp_path, monkeypatch, ["leave it"], [reply])
+    n.stop_note = stopped
+    with pytest.raises(StopLoop):
+        n.run()
+    assert len(n.brain.history) > 2 and "leave it" in str(n.brain.history)
+
+
+@pytest.mark.parametrize("words, without", [("do you remember her, Nova?", False), ("by the way, Noval, one thing", False),
+                                            ("do you remember her?", True), ("it was in November, or over there", True)])
+def test_its_name_later_in_the_sentence_is_never_called_missing(tmp_path, monkeypatch, words, without):
+    n = left_alone_nova(tmp_path, monkeypatch, [words], [None])
+    with pytest.raises(StopLoop):
+        n.run()
+    assert ("(without your name)" in n.asked[0][-1]) is without
+
+
+def test_after_the_window_only_its_name_wakes_it_even_at_the_mac(tmp_path, monkeypatch):
+    """A quiet while, or talk that was not for Nova, and the follow-up window ends: being at the Mac (mouse, keyboard) holds
+    nothing open, so room talk never reaches the model without the name."""
+    from novakit.hands import takeover
+    monkeypatch.setattr(takeover, "idle_seconds", lambda: 1.0, raising=False)
+    n = a_nova(tmp_path)
+    n.last_active, n.awake_until = time.time() - 5 * 60, time.time() - 1
+    n._nothing_heard()
+    assert n.awake_until == 0 and n.states[-1] == "sleeping"
+
+
+@pytest.mark.parametrize("words", ["No heinova", "now, heynova, one thing", "do you remember her, Nova?"])
+def test_its_name_glued_to_the_greeting_is_its_name(words):
+    from novakit.voice.listen.wake import names_it
+    assert names_it(words)

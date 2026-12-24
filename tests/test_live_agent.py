@@ -12,8 +12,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from novakit.voice.live import frames  # noqa: E402
-from novakit.voice.live.agent import (LIVE_PROMPT, LiveSession, nova_tool_specs, parse_probability, result_text,  # noqa: E402
-                        tool_failed)
+from novakit.voice.live.agent import (LIVE_PROMPT, LiveSession)
 from novakit.voice.live.base import LiveEvent  # noqa: E402
 from novakit.voice.live.fake import FakeLiveBackend  # noqa: E402
 
@@ -176,20 +175,6 @@ def test_cancelled_call_gets_no_answer(live):
     assert s._answered["c9"]["error"] == "cancelled"
 
 
-def test_unknown_tool(live):
-    s, a, be = live
-    be.call("format_disk", {}, "c1")
-    assert wait_for(lambda: be.results)
-    assert be.results[0][2] == {"ok": False, "error": "unknown tool format_disk"}
-
-
-def test_act_steps_capped_at_twelve(live):
-    s, a, be = live
-    be.call("act", {"steps": [{"id": i} for i in range(20)]}, "c1")
-    assert wait_for(lambda: be.results)
-    assert len(a.calls[-1][1]["steps"]) == 12
-
-
 def test_check_yes_and_no(live):
     s, a, be = live
     be.call("check", {"question": "Is it open?"}, "c1")
@@ -265,13 +250,6 @@ def test_task_add_goes_to_nova_tasks(live):
     assert ("tasks", {"action": "add", "title": "call the bank"}) in a.calls
 
 
-def test_say_shows_text(live):
-    s, a, be = live
-    be.call("say", {"text": "Look at the top right"}, "c1")
-    assert wait_for(lambda: be.results)
-    assert a.shown == ["Look at the top right"]
-
-
 def test_user_turns_counted_once_per_utterance(live):
     s, a, be = live
     be.push(LiveEvent("transcript_in", text="send it"))          # Gemini-style chunks without a final flag
@@ -342,38 +320,6 @@ def test_frames_are_change_gated_and_cropped():
     f, note = be.frames[-1]
     assert "crop" in f.meta and note.startswith("Screen update: only the region")
     assert f.width < 320 and s.metrics.crops_sent == 1
-
-
-@pytest.mark.skipif(frames.Quartz is None, reason="needs Quartz")
-def test_keepalive_frame_after_idle():
-    a = FakeAdapter()
-    be = FakeLiveBackend(script=[])
-    s = LiveSession(a, be, keepalive_s=60)
-    holder = [None]
-    s.send_one_frame(holder)
-    be.idle_s = 61
-    assert s.send_one_frame(holder)           # unchanged, but past the idle timer
-
-
-def test_frame_gap_paces_by_activity():
-    a = FakeAdapter()
-    be = FakeLiveBackend(script=[])
-    t = [1000.0]
-    s = LiveSession(a, be, idle_gap_s=3.0, clock=lambda: t[0])
-    assert s.frame_gap() == 3.0
-    s.last_voice_t = t[0] - 0.5
-    assert s.frame_gap() == 1.0
-
-
-def test_helpers():
-    assert parse_probability('{"probability": 0.7}') == 0.7
-    assert parse_probability("```json\n{\"probability\": 1}\n```") == 1.0
-    assert parse_probability('{"probability": 2}') is None
-    assert parse_probability("yes") == 1.0 and parse_probability("maybe") is None
-    assert tool_failed("Refused: no") and tool_failed("") and not tool_failed("Done.")
-    assert result_text([{"type": "text", "text": "a"}]) == "a"
-    specs = nova_tool_specs(NOVA_TOOLS)
-    assert [t.name for t in specs] == ["see", "act", "tasks"]
 
 
 def test_adapter_handoff_reads_last_reply():

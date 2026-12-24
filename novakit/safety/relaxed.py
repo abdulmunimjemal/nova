@@ -3,9 +3,11 @@
   relaxed   (default) What the user asked for runs without asking: "send Omar a message" presses Send, "delete
             that file" deletes it. Something risky they did not ask for asks once (Return is yes). Passwords
             and credentials always ask. Whether they asked for it is judged by the quick
-            model (novakit/brain/safety_glue.py _asked_for), only for a step that would have to ask.
-  careful   Nova's earlier behaviour: every send, delete, payment or sign-in asks, scored by the risk model.
-  off       Nothing asks, except quitting or closing an app the user did not ask to quit or close, and signing.
+            model (novakit/brain/safety_glue.py _asked_for), only for a step that would have to ask. Quitting or
+            closing an app or a window never asks: an app that would lose something asks itself, and that
+            question is answered like any other.
+  careful   Nova's earlier behaviour: every send, delete, payment, sign-in, quit or close asks, scored by the risk model.
+  off       Nothing asks.
 """
 from __future__ import annotations
 
@@ -26,34 +28,6 @@ FAMILIES = {
     "close": r"quit|close",
 }
 _ALWAYS_ASK = re.compile(r"password|passcode|passphrase|credential|api key|secret key|private key", re.I)
-
-
-_READ_CMDS = {"clear", "cd", "ls", "pwd", "cat", "head", "tail", "wc", "echo", "grep", "rg", "which", "date", "whoami",
-              "df", "du", "uptime", "tree", "file", "stat", "find", "less", "more", "sw_vers", "uname", "env"}
-_READ_GIT = {"log", "status", "diff", "show", "branch", "remote", "blame", "shortlog", "describe", "rev-parse", "tag"}
-_UNSAFE_SHELL = re.compile(r"[>`]|\$\(|<\(|\bsudo\b|-delete\b|-exec\b|-execdir\b|-ok\b|--output\b|\benv\s+\w+=")
-
-
-def read_only_command(text: str) -> bool:
-    """A terminal command that only reads: every part (split on && ; | and newlines) starts with a reading
-    command (git only with a reading subcommand), with no redirect, command substitution, sudo, or find
-    -exec/-delete. Anything else is not read-only."""
-    t = str(text or "").strip()
-    if not t or _UNSAFE_SHELL.search(t):
-        return False
-    for part in re.split(r"&&|\|\||[;|\n\r]", t):
-        words = part.split()
-        if not words:
-            continue
-        cmd = words[0]
-        if cmd == "git":
-            sub_ = next((w for w in words[1:] if not w.startswith("-")), "")
-            if sub_ not in _READ_GIT or (sub_ in ("branch", "tag", "remote") and len(words) > 2
-                                         and not all(w.startswith("-") for w in words[2:])):
-                return False
-        elif cmd not in _READ_CMDS:
-            return False
-    return True
 
 
 def level(settings: dict | None) -> str:
@@ -78,10 +52,15 @@ def asked_for(verdict: dict, name: str, inp: dict, ctx: dict, asked) -> bool:
     """True when the user's own request asked for the risky thing this verdict asks about, as judged by asked(request, step).
     Passwords and other credentials are never judged: they always ask."""
     task = str(ctx.get("task") or "")
-    what = [str(verdict.get("reason") or ""), _target_names(ctx.get("target")), str(inp.get("key") or ""), name]
-    if not task or asked is None or any(_ALWAYS_ASK.search(w) for w in what):
+    if not task or asked is None or credential(verdict, name, inp, ctx):
         return False
     return bool(asked(task, step_words(verdict, name, inp, ctx)))
+
+
+def credential(verdict: dict, name: str, inp: dict, ctx: dict) -> bool:
+    """True when the step is about a password or another credential: those always ask."""
+    what = [str(verdict.get("reason") or ""), _target_names((ctx or {}).get("target")), str((inp or {}).get("key") or ""), name]
+    return any(_ALWAYS_ASK.search(w) for w in what)
 
 
 def step_words(verdict: dict, name: str, inp: dict, ctx: dict) -> str:
@@ -92,11 +71,15 @@ def step_words(verdict: dict, name: str, inp: dict, ctx: dict) -> str:
     if title:
         role = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(target.get("role") or "element").removeprefix("AX")).lower()
         dialog = rules.element_dialog(target)
-        step = f'{name.removeprefix("left_").replace("_", " ")} the {role} "{title[:80]}"' + (f' in the dialog "{dialog[:200]}"' if dialog else "")
+        near = str(target.get("near") or "")
+        step = f'{name.removeprefix("left_").replace("_", " ")} the {role} "{title[:80]}"' + (f' in the dialog "{dialog[:200]}"' if dialog else "") \
+            + (f' under "{near[:160]}"' if near and near != title else "") \
+            + (f' (its form has {str(target.get("filled"))[:300]})' if target.get("filled") else "")
     else:
         step = "; ".join(w for w in (str(verdict.get("reason") or ""), str(inp.get("key") or ""), name.replace("_", " ")) if w)
     typed = str(inp.get("text") or ctx.get("last_typed") or "")[:200]
-    window = str(ctx.get("window_title") or "")[:80]           # "Send" in a browser says nothing; on which page does
+    page = target.get("page") if isinstance(target, dict) else ""     # a web control's own page says more than its window
+    window = str(page or ctx.get("window_title") or "")[:80]
     return step + (f" in {app}" if app else "") + (f', window "{window}"' if window else "") + (f", with the words: {typed}" if typed else "")
 
 
@@ -110,13 +93,16 @@ def apply(verdict: dict, name: str, inp: dict, ctx: dict, lvl: str, asked=None) 
     """relaxed lets through an ask for what the user asked for (never credentials). A block stays a block."""
     if verdict.get("verdict") != "ask" or lvl == "careful":
         return verdict                          # careful asks as before
+    if verdict.get("closes") and not credential(verdict, name, inp, ctx):
+        return {**verdict, "verdict": "allow", "closes": False,
+                "reason": f"{verdict.get('reason', '')} (the app itself asks if something would be lost)"}
     if lvl == "off":                            # off still asks for quitting or closing, unless the user asked for it
         return {**verdict, "verdict": "allow", "reason": f"{verdict.get('reason', '')} (you asked for it)"} \
             if asked_for(verdict, name, inp, ctx, asked) else verdict
     reason = str(verdict.get("reason") or "")
-    if reason.startswith("Return runs the typed command") and read_only_command((inp or {}).get("text", "")):
+    if reason.startswith("Return runs the typed command") and rules.read_only_command((inp or {}).get("text", "")):
         return {**verdict, "verdict": "allow", "reason": reason + " (relaxed: a command that only reads)"}
-    if reason.startswith("Return runs the command") and read_only_command((ctx or {}).get("last_typed", "")):
+    if reason.startswith("Return runs the command") and rules.read_only_command((ctx or {}).get("last_typed", "")):
         return {**verdict, "verdict": "allow", "reason": reason + " (relaxed: the typed command only reads)"}
     if reason.startswith("the risk check rates") and not _ALWAYS_ASK.search(reason):
         # Only the risk score asked (no rule named a send, delete, payment or sign in): relaxed trusts the task.

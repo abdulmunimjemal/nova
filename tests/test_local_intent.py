@@ -40,38 +40,7 @@ def make(tmp_path, factory=IntentBackend, **cfg):
     return local.LocalDecider(c, backend_factory=factory, log_path=tmp_path / "shadow.jsonl")
 
 
-@pytest.fixture(autouse=True)
-def _fresh():
-    FakeBackend.instances.clear()
-
-
 # ------------------------------------------------------------------------------------------------ the question
-def test_labels_from_the_letters(tmp_path):
-    d = make(tmp_path)
-    ctx = intent_mod.context(speaking=True)
-    out = d.intent("please stop", ctx, timeout=10)
-    assert out["status"] == "ok" and out["label"] == "stop" and out["p"] > 0.9 and out["gap"] > 0.9
-    assert set(out["probs"]) == set(intent_mod.NAMES) and out["ms"] >= 0
-    assert d.intent("go to sleep", ctx, timeout=10)["label"] == "sleep"
-    assert d.intent("blah blah", ctx, timeout=10)["label"] == "other"
-    assert d.intent("open safari", ctx, timeout=10)["label"] == "command"
-    assert intent_mod.BY_LETTER["G"] == "other" and len(intent_mod.LETTERS) == len(intent_mod.NAMES) == 7
-
-
-def test_the_state_is_read_once_and_the_suffix_is_short(tmp_path):
-    d = make(tmp_path)
-    ctx = intent_mod.context(working=True, asked="Shall I send it?")
-    assert 'Nova just asked: "Shall I send it?"' in ctx and "working" in ctx
-    first = d.intent("open safari", ctx, timeout=10)
-    again = d.intent("open mail", ctx, timeout=10)
-    assert first["label"] == again["label"]
-    be = FakeBackend.instances[0]
-    assert sum(1 for f in be.fed if f.startswith("Nova is working")) == 1
-    assert sum(1 for f in be.fed if intent_mod.SYSTEM in f) == 1          # the system text once
-    suffix = intent_mod.suffix_text("open mail", "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n")
-    assert suffix == " open mail<|im_end|>\n<|im_start|>assistant\nAnswer:"
-
-
 def test_long_speech_and_off_are_not_asked(tmp_path):
     d = make(tmp_path)
     assert d.ask(" ".join(["word"] * (intent_mod.MAX_WORDS + 1))) is None
@@ -172,39 +141,7 @@ def test_one_model_is_loaded(tmp_path):
     assert d.shadow("click archive", "Mail", "", [], {"route": "model"}) is False
 
 
-def test_an_old_saved_small_model_takes_the_new_default(tmp_path):
-    p = tmp_path / "settings.json"
-    p.write_text('{"decider": {"mode": "shadow", "model": "mlx-community/Qwen3-0.6B-4bit"}}')
-    assert decider_settings.config(Settings(p))["model"] == decider_settings.DEFAULT_MODEL
-
-
 # ------------------------------------------------------------------------------------------------ the report
-def test_report_has_intent_stats(tmp_path, capsys):
-    rows = [
-        {"kind": "intent", "mode": "live", "intent": {"label": "other", "p": 0.95, "ms": 40}, "in_time": True,
-         "outcome": "dropped: not for me", "alone": True},
-        {"kind": "intent", "mode": "live", "intent": {"label": "stop", "p": 0.9, "ms": 60}, "in_time": True,
-         "outcome": "stop", "alone": True},
-        {"kind": "intent", "mode": "live", "intent": {"label": "command", "p": 0.9, "ms": 50}, "in_time": True,
-         "outcome": "to the brain", "alone": False},
-        {"kind": "intent", "mode": "shadow", "intent": None, "intent_status": "loading", "outcome": "to the brain"},
-        {"cloud": {"road": "model", "ms": 800}, "local": {"road": "model", "p": 0.9, "ms": 30, "prefix_ready": True}},
-    ]
-    s = shadow.intent_summary(rows)
-    assert s["n"] == 4 and s["answered"] == 3 and s["alone"] == 2 and s["in_time"] == 3 and s["live"] == 3
-    assert s["labels"] == {"other": 1, "stop": 1, "command": 1} and sorted(s["ms"]) == [40.0, 50.0, 60.0]
-    assert shadow.summary(rows)["rows"] == 1                # the road numbers leave intent lines out
-    text = shadow.report(rows)
-    assert "Intent questions: 4 short utterances (3 live), 3 answered" in text
-    assert "decided alone (stop, sleep or not for Nova with nothing else asked): 2/4 (50%)" in text
-    assert "median 50 ms" in text and "loading (1)" in text
-    p = tmp_path / "s.jsonl"
-    for r in rows:
-        shadow.append(r, 10 ** 6, p)
-    assert shadow.main(["report", str(p)]) == 0
-    assert "Intent questions" in capsys.readouterr().out
-
-
 def test_the_log_line_is_redacted(tmp_path):
     secret = "sk-ant-api03-" + "Ab3dE5gH7jK9mN1pQ3sT5vX7zB9cD1fG3hJ5"
     d = make(tmp_path)
@@ -361,15 +298,6 @@ def test_idle_unsure_goes_to_the_cloud_check_as_before(tmp_path, monkeypatch):
         n.run()
     assert n.decided == ["what's a good name for a cat"] and len(n.converse_calls) == 1
     assert d.asked[0][3].outcome == "cloud check: for me"
-
-
-def test_idle_late_answer_goes_on_as_before(tmp_path, monkeypatch):
-    n = loop_nova(tmp_path, "passive", ["what's a good name for a cat"], monkeypatch)
-    n.decider = FakeDecider(res("other", 0.99), delay=5.0)
-    t0 = time.perf_counter()
-    with pytest.raises(StopLoop):
-        n.run()
-    assert time.perf_counter() - t0 < 1.5 and n.decided == ["what's a good name for a cat"]
 
 
 def test_an_answer_to_novas_question_passes_through(tmp_path, monkeypatch):

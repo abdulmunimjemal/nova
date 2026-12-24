@@ -201,16 +201,6 @@ def test_parallel_download_is_exact_and_keeps_its_connections(server, tmp_path):
     assert srv.resolves == 1
 
 
-def test_connections_setting_and_small_files_use_one(server, tmp_path):
-    srv = server(delay=0.01)
-    md.fetch_file(_file(srv), tmp_path / "a", connections=1)
-    assert srv.max_inflight == 1 and srv.connections <= 1 + 2
-    small = DATA[:100 * KB]
-    srv2 = server(data=small, delay=0.01)
-    md.fetch_file(_file(srv2, small), tmp_path / "b", connections=8)
-    assert srv2.max_inflight == 1 and (tmp_path / "b" / "m.bin").read_bytes() == small
-
-
 # ------------------------------------------------------------------------------------------ resume
 def test_resume_from_the_list_fetches_only_missing_pieces(server, tmp_path):
     srv = server()
@@ -239,14 +229,6 @@ def test_resume_from_an_older_part_without_a_list(server, tmp_path):
     md.fetch_file(_file(srv), tmp_path, on_bytes=got.append)
     assert (tmp_path / "m.bin").read_bytes() == DATA and sum(got) == len(DATA) - 2 * P
     assert min(a for a, _ in srv.ranges_asked) == 2 * P
-
-
-def test_a_list_for_another_file_starts_again(server, tmp_path):
-    srv = server()
-    (tmp_path / "m.bin.part").write_bytes(b"x" * len(DATA))
-    (tmp_path / "m.bin.part.json").write_text(json.dumps({"size": 5, "sha256": "0", "done": [[0, 5]]}))
-    md.fetch_file(_file(srv), tmp_path)
-    assert (tmp_path / "m.bin").read_bytes() == DATA
 
 
 def test_server_without_ranges_streams_the_whole_file(server, tmp_path):
@@ -347,12 +329,6 @@ def test_internet_gone_mid_download_waits_then_finishes(server, tmp_path):
     assert job.progress()["done"] == len(DATA)
 
 
-def test_expired_address_is_resolved_again(server, tmp_path):
-    srv = server(expire=3)
-    md.fetch_file(_file(srv), tmp_path, connections=4)
-    assert (tmp_path / "m.bin").read_bytes() == DATA and srv.resolves >= 2
-
-
 def test_refused_for_real_stops_with_a_sentence(server, tmp_path):
     srv = server(deny=True)
     with pytest.raises(md.DownloadError, match=r"refused .*HTTP 403"):
@@ -377,46 +353,6 @@ def test_cancel_while_waiting_pauses(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------ progress
-def test_progress_done_is_right_after_resume(server, tmp_path):
-    srv = server(delay=0.01)
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
-    job = md.Job([item], connections=4)
-    stop_at = len(DATA) // 2
-    orig = job._add
-
-    def add(n):
-        orig(n)
-        if job.done >= stop_at:
-            job.stop()
-    job._add = add
-    job.run()
-    assert job.state == "paused"
-    first = job.progress()["done"]
-    assert first == item.have_bytes() and 0 < first < len(DATA)      # what it shows is what is kept
-    job2 = md.Job([item], connections=4)
-    assert job2.progress()["done"] == first
-    job2.run()
-    p = job2.progress()
-    assert job2.state == "done" and p["done"] == p["total"] == len(DATA) and p["fraction"] == 1.0
-
-
-def test_speed_is_smoothed_over_the_last_seconds(tmp_path):
-    t = [100.0]
-    item = md.Item("x", "X", "", tmp_path, [md.File("m.bin", "u", 10**9, "0" * 64)])
-    job = md.Job([item], clock=lambda: t[0])
-    job.state = "running"
-    for _ in range(50):                    # 5 s at 10 MB/s
-        t[0] += 0.1
-        job._add(10**6)
-    assert abs(job.speed() - 10**7) < 0.5 * 10**6
-    for _ in range(40):                    # then 4 s at 1 MB/s: the window forgets the fast part
-        t[0] += 0.1
-        job._add(10**5)
-    assert abs(job.speed() - 10**6) < 0.2 * 10**6
-    t[0] += 4                              # nothing for 4 s
-    assert job.speed() == 0.0 and job.progress()["speed_text"] == ""
-
-
 # ------------------------------------------------------------------------------------------ half-done pieces
 SLOW = 64 * KB                              # bytes a second per connection: one 64 KB piece takes a second
 

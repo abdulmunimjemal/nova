@@ -7,6 +7,7 @@ from datetime import datetime
 from novakit.core import user as user_profile
 from novakit.assistant import proactive
 from novakit.hands import computer
+from novakit.hands.displays import image_block, smaller_jpeg
 from novakit.app import instant
 from novakit.safety import gate as safety_gate
 from novakit.hands import opener                # installed apps by name or translated name ("Rechner"), never a path
@@ -27,6 +28,22 @@ from novakit.brain.decide import router as router_mod
 
 
 
+def look_words(picks: list[str], n: int = 2) -> list[str]:
+    """The first n picks, without one that is part of another ("Bear" in "Little Bear")."""
+    out: list[str] = []
+    for g in picks:
+        if len(out) >= n:
+            break
+        low = g.lower().replace('"', "")
+        if not any(low in o.lower() or o.lower() in low for o in out):
+            out.append(g.replace('"', ""))
+    return out
+
+
+GLANCE_W = 1024            # the picture plain conversation gets now and then: about half the tokens of a full one, so
+                           # about 0.1 s less before the first word (a picture cost about 0.2 s, 21 Dec 2026); words about
+                           # the screen get it whole
+PAST_WAIT_S = 0.15         # the most the request waits for the local answer (asked while they talked, it is usually in)
 # What act's first line says when a step broke off (fasthands): the quick action did not do what was asked.
 _CLOSE_KEYS = re.compile(r"^cmd\+(?:shift\+)?(?:w|q)$", re.I)
 
@@ -54,10 +71,13 @@ class CommandsMixin:
 
     _road: tuple | None = None          # (the words, the question asked about them)
     _step: tuple | None = None          # ((the words, the app in front), the same for the one step)
+    screen_shown_at: float = 0.0        # when a picture of the screen last went with a request
 
-    def free_for_work(self) -> bool:
-        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet."""
-        return not (self.quiet_for_call() or self.is_quiet() or self.other_listener()) and proactive.screen_is_on()
+    def free_for_work(self, wakes: bool = False) -> bool:
+        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet or to
+        sleep (wakes: the user said this one may wake it)."""
+        return not (self.quiet_for_call() or self.held_back(reminder=True, wakes=wakes) or self.other_listener()) \
+            and proactive.screen_is_on()
 
     def on_schedule(self, item, at, words, kind):
         """Something the user scheduled is due. Runs on the main loop, so never in the middle of a task."""
@@ -71,7 +91,8 @@ class CommandsMixin:
         if kind == "again":
             text = f"Still open: {text}" if not text.endswith("?") else text
         notify(item["title"], text[:180])
-        if self.is_quiet() or self.quiet_for_call() or self.other_listener() or kind != "due" and self.in_quiet_hours():
+        if self.held_back(reminder=True, wakes=bool(item.get("wakes"))) or self.quiet_for_call() or self.other_listener() \
+                or kind != "due" and self.quiet_hours_now():
             self.overlay.caption(text[:60])                # shown, not spoken
             return
         self.overlay.state("waking")
@@ -80,15 +101,12 @@ class CommandsMixin:
                                    f"[notice] (you said this on your own: schedule {item['id']}, {item['title']}) {text}"}]})
         self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
         self.brain.archive("event", f"[schedule] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()
 
     def _do_scheduled(self, item, at):
         """Carry out a scheduled request, as a turn of its own. What they said when they set it up counts as their word for
         it, as with any request: the safety gate judges each step against that."""
-        if not self.free_for_work():
+        if not self.free_for_work(wakes=bool(item.get("wakes"))):
             if all(i["id"] != item["id"] for i, *_ in self._later):
                 self._later.append((item, at, "", "due"))
             return
@@ -110,6 +128,8 @@ class CommandsMixin:
         text = p.get("spoken") or ""
         if not text:
             return
+        if self.held_back():
+            return self.show_catch_up(p)
         log(f"  [catch-up] {text}")
         notify("Nova", text[:180])
         self.overlay.state("speaking")
@@ -120,10 +140,7 @@ class CommandsMixin:
                       "[notice] (you said this on your own) " + (p.get("context") or text)}]})
             h.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
         self.brain.archive("event", f"[catch-up] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()
 
     def show_catch_up(self, p):
         """Quiet hours: Nova's own missed items are shown, not spoken; they wait for the end of quiet hours or the
@@ -245,6 +262,57 @@ class CommandsMixin:
                 log(f"  (no road: {type(e).__name__}; the usual model takes it)")
             self._road = (key, ask)
         return self._road[1] if self._road else None
+
+    def recall_ahead(self, query: str) -> str:
+        """What is known that bears on these words goes with the request (the recall pack, no model call, a few ms), so
+        the model answers from it without a lookup of its own first. The local model's answer for these words (asked
+        with the road) adds which of them name the thing, and whether they refer to something from before; then lines
+        from past conversations come too. Asked again only when the words changed (partial, then final). "" when
+        nothing bears on them."""
+        try:
+            key = " ".join(query.split())
+            memo = getattr(self, "_recall_memo", None)
+            if memo and memo[0] == key:
+                return memo[1]
+            ask = self.ask_road(query)
+            got = (ask.wait(PAST_WAIT_S) if ask is not None else None) or {}
+            p = got.get("past")
+            cut = float(((self.brain.settings.get().get("decider") or {}).get("past_cut", 0.5)))
+            past = p is not None and p >= cut and cut < 1
+            out = self.brain.recall_context(query, look=look_words(got.get("look") or []), past=past)
+            self._recall_memo = (key, out)
+            return out
+        except Exception as e:                       # it never stands in the way of the request
+            log(f"  (no recall ahead: {type(e).__name__})")
+            return ""
+
+    def screen_ahead(self, query: str, chatting: bool) -> list[dict]:
+        """A picture of the screen goes with the request when the local model says the words are about what is on it
+        (decider.see_cut, asked in the same pass as the road), or, in plain conversation, when the model has not been
+        shown the screen for chat.screen_every_s seconds, so it knows what they are looking at. Through the capture rules
+        (private mode, hidden apps); [] when neither, or when capture is not allowed."""
+        try:
+            s = self.brain.settings.get()
+            ask = self.ask_road(query)
+            got = ask.wait(PAST_WAIT_S) if ask is not None else None
+            p = (got or {}).get("see")
+            cut = float((s.get("decider") or {}).get("see_cut", 0.5))
+            about = p is not None and p >= cut and cut < 1
+            every = float((s.get("chat") or {}).get("screen_every_s", 30))
+            since = time.time() - self.screen_shown_at
+            if not (about or chatting and every > 0 and since >= every):
+                return []
+            jpeg = self.brain.computer.screenshot()
+            if not about:
+                jpeg = smaller_jpeg(jpeg, GLANCE_W)
+            self.screen_shown_at = time.time()
+            log(f"  (screen sent: {f'about it, p={p:.2f}' if about else f'not seen for {min(since, 3600):.0f} s'})")
+            note = ("these words seem to be about it." if about else
+                    "so you know what they are looking at; bring it up only if it matters to what they say.")
+            return [{"type": "text", "text": user_profile.fill("[The screen in front of {User} right now, ") + note + "]"},
+                    image_block(jpeg)]
+        except Exception:
+            return []
 
     def ask_step(self, text: str):
         """Ask the model on this Mac for the one step that does all of these words (novakit/brain/decide/direct.py): early, when

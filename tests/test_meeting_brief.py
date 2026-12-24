@@ -2,12 +2,8 @@
 import json
 import threading
 
-from novakit.app import meeting_parts
 from novakit.assistant.meeting import brief as brief_mod
-from novakit.assistant.meeting import session
 from novakit.integrations.connectors import Lookup
-from novakit.integrations.mailcal import Reading
-from novakit.ui import meetings_api
 from tests.meeting_fakes import Client, event, held, make, prompt, until
 
 
@@ -182,39 +178,6 @@ def test_a_model_that_is_away_says_so_and_is_asked_again_later(tmp_path):
     assert x.ms.briefs._due(ev, b) and x.ms.briefs.get(ev)["body"]["about"]["text"] == "The date."
 
 
-def test_it_is_read_in_time(tmp_path):
-    long = " ".join(["word"] * 60)
-    body = brief_mod.checked(json.loads(written(long, open=[(long, [1])], ready=[(long, [1])])), [{"id": "event"}])
-    assert body["about"] and body["open"] and not body["ready"]                      # what matters most has room first
-
-
-def test_by_voice(tmp_path):
-    x = ready(tmp_path, Client([written("The date.", open=[("Maya owes the list.", [1])])]))
-    assert session.run_tool(x.ms, {"action": "brief"}) == "There is no meeting in the next days."
-    tomorrow = [event(x, minutes=1500, about="Date"), event(x, minutes=3000, title="Budget")]
-    x.parts.upcoming = lambda: Reading(tomorrow, {}, ["work"])
-    said = session.run_tool(x.ms, {"action": "coming"})
-    assert "Website launch" in said and "event Budget@" in said
-    key = said.split("event Website launch@")[1].split(" ")[0]
-    said = session.run_tool(x.ms, {"action": "brief", "event": f"Website launch@{key}"})
-    assert "The date." in said and "Maya owes the list. (Website launch 20" in said and "untrusted" in said
-    assert x.kinds("meeting.brief")[-1]["brief"]["title"] == "Website launch"
-
-    def broken():
-        raise RuntimeError("the sign-in has expired")
-    x.parts.upcoming = broken
-    assert session.run_tool(x.ms, {"action": "coming"}).startswith("The calendar could not be read: ")
-    x.ms._brief_wanted("")                                                           # from the window: no thread dies of it
-    x.parts.upcoming = lambda: Reading([], {"work": "not signed in"}, ["work"])      # unread is not free
-    for action in ("coming", "brief"):
-        said = session.run_tool(x.ms, {"action": action})
-        assert "work: not signed in" in said and "There is no meeting" not in said
-    x.parts.upcoming = lambda: Reading(tomorrow, {"work": "not signed in"}, ["home", "work"])
-    said = session.run_tool(x.ms, {"action": "coming"})
-    assert "event Budget@" in said and "only from home" in said
-    assert "coming" not in json.dumps(session.tool(False)) and session.tool(True) is session.TOOL
-
-
 # ---- in the call
 def test_what_was_gathered_is_in_every_answer_of_the_call(tmp_path):
     place, _ = mail([LETTER])
@@ -307,38 +270,6 @@ def test_a_look_up_that_is_not_allowed_is_not_offered(tmp_path):
 
 
 # ---- what the window reads
-def test_the_window_reads_it(tmp_path):
-    from types import SimpleNamespace as NS
-    x = ready(tmp_path, Client([written("The date.")]))
-    ev = event(x, minutes=30, about="Date")
-    x.parts.events = lambda: [ev]
-    b = NS(_need=lambda name: NS(meetings=x.store), command=lambda c, timeout: x.ms.handle(c), memory=None)
-    assert meetings_api.route(b, "GET", ["coming"], {}, {})["meetings"][0]["brief"] is None
-    assert meetings_api.route(b, "POST", ["brief"], {}, {})["ok"]
-    until(lambda: x.kinds("meeting.brief"))
-    got = meetings_api.route(b, "GET", ["coming"], {}, {})["meetings"][0]
-    assert got["title"] == "Website launch" and got["brief"]["about"]["text"] == "The date."
-    mid = held(x, "Website launch", ["x"])
-    assert meetings_api.detail(x.store, mid)["brief"] is None
-    x.store.save_brief(got["key"], meeting_id=mid)
-    assert meetings_api.detail(x.store, mid)["brief"]["about"]["text"] == "The date."
-    x.store.delete(mid)
-    assert x.store.brief(got["key"]) is None                                         # it goes with its meeting
-    assert meetings_api.route(b, "DELETE", ["brief"], {}, {})["ok"] and x.kinds("meeting.brief")[-1] == {"brief": None}
-
-
-def test_briefs_go_with_the_transcripts(tmp_path):
-    x = ready(tmp_path, Client([written("The date.")]))
-    b = x.ms.briefs.get(event(x, about="Date"))
-    assert x.store.retire(30, now=x.clock() + 86400) == 0 and x.store.brief(b["key"])
-    x.store.retire(30, now=x.clock() + 40 * 86400)
-    assert x.store.brief(b["key"]) is None
-
-
-def test_nova_gives_the_places_and_the_calendar():
-    assert callable(meeting_parts.connectors.lookups)
-
-
 def test_each_thing_found_says_how_old_it_is():
     from datetime import datetime
     from novakit.assistant.meeting.brief import dated

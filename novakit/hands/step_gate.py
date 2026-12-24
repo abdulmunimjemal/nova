@@ -35,6 +35,8 @@ class StepGateMixin:
             # web_describe puts the text of the dialog a page element sits in into "description"
             el = {**el, "dialog": el["description"], "description": ""}
         ctx = self._gate_context(step)
+        if el and step.get("id"):
+            el = {**el, "view_id": str(step["id"])}   # the line of the view it was chosen from (safety_glue._look_ahead)
         if el:
             ctx["target"] = el = self._with_frame(step, el)
             if kind == "type":

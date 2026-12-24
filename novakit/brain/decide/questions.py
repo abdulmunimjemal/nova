@@ -3,6 +3,7 @@
   ended   could the sentence end here?     yes, no              context: none      (novakit/brain/decide/turn.py)
   intent  what is this short utterance?    stop, yes, ...other  context: Nova's state  (novakit/brain/decide/intent.py)
   road    how much thinking does it take?  quick, normal, hard  context: the app   (novakit/brain/decide/road.py)
+  past    do the words refer to something from before?  yes, no  context: the app (asked with road, in the same pass)
 
 Everything else asks by these names and reads probabilities. One model answers all of them and only one is ever loaded
 (LocalDecider in novakit/brain/decide/local.py owns it, on its own thread). To use another model: give it answer() and
@@ -15,7 +16,7 @@ from typing import Protocol
 
 from novakit.brain.decide import intent, road, turn
 
-QUESTIONS = {"ended": ("yes", "no"), "intent": intent.NAMES, "road": road.ROADS}
+QUESTIONS = {"ended": ("yes", "no"), "intent": intent.NAMES, "road": road.ROADS, "past": ("yes", "no"), "see": ("yes", "no")}
 STATE_CACHES = 8              # intent prefixes kept (Nova's state: speaking, working, idle, asleep, asked...)
 
 
@@ -41,6 +42,10 @@ class Prompted:
 
     def answer(self, question: str, text: str, context: str = "") -> dict[str, float]:
         return getattr(self, "_" + question)(text, context)
+
+    def answer_many(self, questions, text: str, context: str = "") -> dict[str, dict[str, float]]:
+        """Each question this prompted model has (no past: it is asked only of d1)."""
+        return {q: self.answer(q, text, context) for q in questions if hasattr(self, "_" + q)}
 
     def close(self):
         self.be.close()

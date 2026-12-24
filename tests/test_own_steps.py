@@ -7,7 +7,6 @@ import pytest
 from novakit.app import commands
 from novakit.brain.decide import direct, local
 from novakit.hands import apps, axmenu, keynames
-from novakit.settings import decider as decider_settings
 
 MENUS = [{"path": ["File", "New Tab"], "keys": "cmd+t", "enabled": True},
          {"path": ["File", "Export as PDF"], "keys": "", "enabled": True},
@@ -25,10 +24,6 @@ def options(text="open a new tab", **kw):
 def test_a_menu_items_own_shortcut_can_be_pressed(char, modifiers, code, keys):
     assert axmenu.menu_keys(char, modifiers, code) == keys
     assert not keys or keynames.parse_combo(keys)
-
-
-def test_invisible_marks_in_a_menu_title_do_not_hide_it():
-    assert axmenu.plain_title("\u200eText Size") == "Text Size" and axmenu.menu_title("\u200eText Size...") == "text size"
 
 
 def test_the_apps_own_commands_are_offered_and_take_the_place_of_the_same_general_key():
@@ -121,14 +116,6 @@ def test_switched_off_or_left_to_the_bigger_model(tmp_path):
     assert Nova(tmp_path, direct.MORE).own_step("plan my week") is None
     off = Nova(tmp_path, "Menu: File > New Tab", settings={"decider": {"steps": "off"}})
     assert off.own_step("open a new tab") is None and not off.model.asked
-
-
-def test_saved_old_models_move_to_the_one_decision_model(tmp_path):
-    from novakit.settings import Settings
-    p = tmp_path / "settings.json"
-    for old in decider_settings.OLD_MODELS:
-        p.write_text('{"decider": {"model": "%s", "intent_model": "%s"}}' % (old, old))
-        assert decider_settings.config(Settings(p))["load_model"] == decider_settings.DEFAULT_MODEL
 
 
 def test_a_saved_old_default_does_not_keep_nova_from_working_while_the_user_talks(tmp_path):

@@ -75,6 +75,7 @@ class BrainHandsMixin:
         return out
 
     def run_act(self, inp):
+        inp = actgrammar.with_then(inp)
         if not self.turn_from_user:
             return f"Refused: this turn did not come from {user_profile.name()}."
         no = self.wiring.refuses("act", inp) if getattr(self, "wiring", None) else None

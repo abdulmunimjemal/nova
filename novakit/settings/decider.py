@@ -15,6 +15,12 @@ decider.intent_model   the local model for the intent (the same as decider.model
 decider.intent_threshold  how sure the intent must be before stop or sleep acts on it (0.5 to 0.99)
 decider.steps          live (default): a request that is one simple step (open an app, scroll, a button, a menu command, a task
                        it has learned) is done by the local model at once, with no cloud call. off: the bigger model does it all
+decider.past_cut       how sure the local model must be that the words refer to something from before (a person, a thing,
+                       an earlier conversation) before the history is searched along with the request, so the model gets the
+                       matches at once instead of searching first (0 to 1; 1 never searches ahead)
+decider.see_cut        how sure the local model must be that the words are about what is on the screen ("is this a good
+                       deal", "haha look at this") before a picture of the screen goes with them, chat included (0 to 1;
+                       1 never sends one this way)
 decider.learn          on (default): it learns from how its steps went which ones to do itself and which to hand to the bigger
                        model (novakit/brain/decide/handover.py; numbers only, on this Mac). off: the same limit for every step
 """
@@ -32,7 +38,7 @@ STEP_MODES = ("off", "live")
 DEFAULTS: dict[str, Any] = {
     "decider": {"mode": "shadow", "model": DEFAULT_MODEL, "early_prefill": True, "log_mb": 20,
                 "intent": "live", "intent_model": DEFAULT_MODEL, "intent_threshold": 0.85, "steps": "live",
-                "learn": True},
+                "learn": True, "past_cut": 0.5, "see_cut": 0.5},
 }
 
 _MODE_WORDS = {"off": "off", "no": "off", "none": "off", "disable": "off", "disabled": "off", "stop": "off",
@@ -73,6 +79,13 @@ def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, st
             return None, f"{key} must be a number between 0.5 and 0.99."
         n = n / 100 if n > 1 else n
         return (round(n, 3), None) if 0.5 <= n <= 0.99 else (None, f"{key} must be between 0.5 and 0.99.")
+    if key in ("decider.past_cut", "decider.see_cut"):
+        try:
+            n = float(low.rstrip("%").split()[0])
+        except (TypeError, ValueError, IndexError):
+            return None, f"{key} must be a number between 0 and 1."
+        n = n / 100 if n > 1 else n
+        return (round(n, 3), None) if 0 <= n <= 1 else (None, f"{key} must be between 0 and 1.")
     if key in ("decider.model", "decider.intent_model"):
         low = low.removeprefix("the ").removesuffix(" model").removesuffix(" one").strip()
         if low in _MODEL_WORDS:

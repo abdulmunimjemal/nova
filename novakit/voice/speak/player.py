@@ -152,7 +152,7 @@ class SpeechMixin:
     def say_aside(self, text, asked: bool = False):
         """Something Nova says on its own: spoken unless in quiet hours. asked: the user set it up themselves (a
         timer, a reminder at the time they chose), so it is spoken in quiet hours too, like an alarm clock."""
-        if self.in_quiet_hours() and not asked:
+        if (self.told_asleep() and not self.reminders_wake) if asked else self.in_quiet_hours():
             log(f"  (quiet hours, shown, not spoken) {text}")
             notify("Nova", text)
             self.overlay.caption(text[:60])
@@ -166,10 +166,7 @@ class SpeechMixin:
             if not self.brain.history or self.brain.history[-1]["role"] == "assistant" else None
         if self.brain.history and self.brain.history[-1]["role"] == "user":
             self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()
 
     # -------------------------------------------------------- speaking
     def speak_stream(self, sentences: queue.Queue, cancel: threading.Event, wait=None):

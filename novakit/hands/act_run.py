@@ -14,8 +14,9 @@ from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.hands import computer
 from novakit.hands import inputs
+from novakit.hands import saved
 from novakit.hands import webpage
-from novakit.hands.act_state import CLICK_STEPS, NEXT, STOP, ActRun, Step
+from novakit.hands.act_state import CLICK_STEPS, MUTATING, NEXT, STOP, ActRun, Step
 
 STEP_PAUSE_S = 0.03                                    # after a step that did something, before the next one
 TO_FOCUS = {"key", "type", "insert", "paste_text"}     # without a target these go to whatever has the focus
@@ -49,6 +50,8 @@ def run_batch(run: ActRun, steps: list) -> str:
     if refused:
         return refused
     hands = run.hands
+    folder = getattr(hands, "downloads", None)
+    files = saved.snapshot(folder)
     try:
         _run_steps(run, steps)
     finally:
@@ -63,6 +66,9 @@ def run_batch(run: ActRun, steps: list) -> str:
     if stop and not run.dry:
         raise inputs.Stopped(stop)
     hands.settle(run.url0)                       # let the app update (and a page load finish), then read it again
+    came = saved.arrived(folder, files)
+    if came:
+        run.log.append(came)
     head = ("Dry run, nothing was sent: " if run.dry else "Done: ") + ("; ".join(run.log) or "nothing")
     return head + "\n\nNow:\n" + (hands.see() if hands.web_only else hands.see(_app_to_read(run)))
 
@@ -110,6 +116,8 @@ def _run_steps(run: ActRun, steps: list):
         out = _one_step(run, Step(s, str(s.get("do") or ""), str(s.get("id") or "")))
         if out == STOP:
             break
+        if s.get("do") in MUTATING:
+            run.stepped(time.monotonic())            # a page step is noted again when it is really sent
         if out != NEXT:
             time.sleep(STEP_PAUSE_S)
     else:
@@ -117,6 +125,15 @@ def _run_steps(run: ActRun, steps: list):
         run.clicking = False
     if run.clicking:                                 # the batch ended at a click step that failed
         hands.clicks = [n + 1 for n in hands.clicks]
+
+
+LOCATORS = ("id", "target", "x", "y")
+
+
+def at_focus(step: Step) -> Step:
+    """The same step aimed at whatever has the focus: nothing in it points at an element any more, so it cannot find the
+    button it was aimed at again."""
+    return Step({k: v for k, v in step.fields.items() if k not in LOCATORS}, step.do, "")
 
 
 def _one_step(run: ActRun, step: Step) -> str | None:
@@ -134,6 +151,11 @@ def _one_step(run: ActRun, step: Step) -> str | None:
     if hands.web_only and not step.target.startswith("w"):
         return act_web.bench_step(run, step)         # the headless bench: page only
     if step.target.startswith("w"):
+        opened = act_web.opens_field(run, step) if step.do == "type" else False
+        if opened == STOP:
+            return STOP
+        if opened:                                   # clicked; the text goes to the field that has the focus now
+            return _one_step(run, at_focus(step))
         return act_web.page_step(run, step)
     run.flush_web()
     if "_global" in step.fields and step.do in CLICK_AT_POINT:
@@ -184,7 +206,8 @@ def _find_described(run: ActRun, step: Step) -> str | None:
     fallbacks). Steps with an id or pixels pass through."""
     hands = run.hands
     if step.get("target") and not step.target and step.do in DESCRIBED and "x" not in step.fields:
-        r = hands.resolve_target(step.get("target"), run.work_pid or apps.front_app().get("pid"))
+        run.until_still()                            # a control on the screen an earlier step brings up
+        r = hands.resolve_target(step.get("target"), run.work_pid or apps.front_app().get("pid"), typing=step.do == "type")
         if r.get("ask"):
             run.flush_web()
             options = "; ".join(f"{i}. {c['id']} {(c.get('role') or '')[2:]} {c.get('title')!r}"

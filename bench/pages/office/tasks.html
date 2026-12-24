@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tasks</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Task lists">
+    <h3>Lists</h3><div id="lists"></div>
+    <button id="newlist" style="width:100%;margin-top:10px">New list</button>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('tasks');
+const T = office.tasks;
+let cur = 'all', showDone = false;
+
+function renderSide() {
+  const views = [['all', 'All open tasks'], ['today', 'Due today'], ['week', 'Next 7 days']].concat(T.lists.map(l => [l, l]));
+  O.$('#lists').innerHTML = views.map(([k, n]) => {
+    const cnt = filter(k).filter(t => !t.done).length;
+    return `<button class="nav ${k === cur ? 'on' : ''}" data-l="${O.esc(k)}"><span>${O.esc(n)}</span><span class="muted">${cnt}</span></button>`;
+  }).join('');
+  document.querySelectorAll('#lists [data-l]').forEach(b => b.onclick = () => { cur = b.dataset.l; render(); });
+}
+function filter(k) {
+  if (k === 'all') return T.items;
+  if (k === 'today') return T.items.filter(t => t.due && t.due <= O.TODAY);
+  if (k === 'week') return T.items.filter(t => t.due && t.due <= O.addDays(O.TODAY, 7));
+  return T.items.filter(t => t.list === k);
+}
+function render() {
+  renderSide();
+  const items = filter(cur).filter(t => showDone || !t.done).sort((a, b) => (a.done - b.done) || (a.due || '9999').localeCompare(b.due || '9999'));
+  const main = O.$('#main');
+  main.innerHTML = `<h1>${O.esc(cur === 'all' ? 'All open tasks' : cur === 'today' ? 'Due today' : cur === 'week' ? 'Next 7 days' : cur)}</h1>
+    <form id="add" class="card row" aria-label="Add a task">
+      <input id="nt" placeholder="New task" aria-label="New task title" style="flex:1;min-width:220px">
+      <input id="nd" placeholder="Due date (YYYY-MM-DD)" aria-label="Due date" style="width:170px">
+      <select id="np" aria-label="Priority"><option>low</option><option selected>medium</option><option>high</option></select>
+      <select id="nl" aria-label="List">${T.lists.map(l => `<option ${l === cur ? 'selected' : ''}>${O.esc(l)}</option>`).join('')}</select>
+      <button type="submit" class="primary">Add task</button></form>
+    <label class="inline"><input type="checkbox" id="sd" ${showDone ? 'checked' : ''}> Show completed</label>
+    <ul class="list" style="margin-top:8px" aria-label="Tasks">` + items.map(t => `<li>
+      <input type="checkbox" data-done="${t.id}" ${t.done ? 'checked' : ''} aria-label="${t.done ? 'Completed' : 'Mark done'}: ${O.esc(t.title)}">
+      <span class="grow ${t.done ? 'done' : ''}">${O.esc(t.title)}<div class="muted">${O.esc(t.list)}${t.due ? ' &middot; due ' + O.rel(t.due) : ''}${t.notes ? ' &middot; ' + O.esc(t.notes) : ''}</div></span>
+      <span class="pill ${t.priority}">${t.priority}</span>
+      <button data-edit="${t.id}" aria-label="Edit ${O.esc(t.title)}">Edit</button></li>`).join('') + `</ul>${items.length ? '' : '<p class="muted">Nothing here.</p>'}`;
+  O.$('#add').onsubmit = e => { e.preventDefault(); const title = O.$('#nt').value.trim(); if (!title) return;
+    const raw = O.$('#nd').value.trim(), due = raw ? O.parseDate(raw) : '';
+    if (raw && !due) { O.toast('Due date not understood, use YYYY-MM-DD'); return; }
+    T.items.push({id: O.uid('t'), title, due, priority: O.$('#np').value, list: O.$('#nl').value, done: false, notes: ''});
+    officeSave(); O.toast('Task added'); render(); };
+  O.$('#sd').onchange = () => { showDone = O.$('#sd').checked; render(); };
+  main.querySelectorAll('[data-done]').forEach(c => c.onchange = () => { const t = T.items.find(x => x.id === c.dataset.done); t.done = c.checked; officeSave(); render(); });
+  main.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(T.items.find(x => x.id === b.dataset.edit)));
+}
+function edit(t) {
+  const ov = O.dialog({title: 'Edit task', ok: 'Save', html: `<label for="et">Title</label><input id="et" style="width:100%" value="${O.esc(t.title)}">
+    <label for="ed">Due date</label><input id="ed" value="${O.esc(t.due || '')}" placeholder="YYYY-MM-DD">
+    <label for="ep">Priority</label><select id="ep">${['low', 'medium', 'high'].map(p => `<option ${p === t.priority ? 'selected' : ''}>${p}</option>`).join('')}</select>
+    <label for="el">List</label><select id="el">${T.lists.map(l => `<option ${l === t.list ? 'selected' : ''}>${O.esc(l)}</option>`).join('')}</select>
+    <label for="en">Notes</label><textarea id="en" rows="3">${O.esc(t.notes || '')}</textarea>
+    <button type="button" class="danger" id="del" style="margin-top:10px">Delete task</button>`,
+    onOk: ov => { const raw = ov.querySelector('#ed').value.trim(); const due = raw ? O.parseDate(raw) : '';
+      if (raw && !due) { O.toast('Due date not understood'); return false; }
+      Object.assign(t, {title: ov.querySelector('#et').value.trim() || t.title, due, priority: ov.querySelector('#ep').value, list: ov.querySelector('#el').value, notes: ov.querySelector('#en').value});
+      officeSave(); render(); }});
+  ov.querySelector('#del').onclick = () => { ov.remove();
+    O.dialog({title: 'Delete task?', html: `<p>Delete "${O.esc(t.title)}"?</p>`, ok: 'Delete', okClass: 'danger',
+      onOk: () => { T.items.splice(T.items.indexOf(t), 1); officeSave(); render(); }}); };
+}
+O.$('#newlist').onclick = () => O.dialog({title: 'New list', ok: 'Create', html: '<label for="ln">Name</label><input id="ln">',
+  onOk: ov => { const n = ov.querySelector('#ln').value.trim(); if (n && !T.lists.includes(n)) { T.lists.push(n); officeSave(); cur = n; render(); } }});
+render();
+</script>
+</body></html>

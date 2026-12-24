@@ -16,6 +16,7 @@ from novakit.hands import webpage
 
 RESOLVE_WAIT = 1.5      # Freefall resolve.py: a described target may be about to appear
 RESOLVE_POLL = 0.25
+PARTIAL_WAIT = 0.5      # a control whose name only contains the words is taken after this long, if none matches exactly
 ADDRESS_BAR = ("address and search bar", "address", "search or enter website name")
 KEEP_TOOLBAR = (*ADDRESS_BAR, "back", "forward", "reload")
 
@@ -37,13 +38,13 @@ class SeeingMixin:
         """Text view of an app (front app by default): its controls with ids; for web pages also links and text."""
         if self.web_only:
             self.last_mode = "web"
-            return webpage.format_web(webpage.web_view(max_items=max_items))
+            return webpage.format_web(webpage.web_view(max_items=webpage.SEARCH_ITEMS if query else max_items), query)
         front = apps.front_app()
         name = app.strip() or front.get("name", "")
         if name.lower() in ("chrome", "google chrome") and webpage.web_js_allowed():
             self.last_mode = "web"
             try:
-                return webpage.format_web(webpage.web_view(max_items=max_items))
+                return webpage.format_web(webpage.web_view(max_items=webpage.SEARCH_ITEMS if query else max_items), query)
             except Exception:
                 pass
         pid = front.get("pid") if not app or name == front.get("name") else apps.app_pid(name)
@@ -103,33 +104,35 @@ class SeeingMixin:
             return ""
 
     # ---------------------------------------------------- described targets (Freefall live/resolve.py)
-    def resolve_target(self, desc: str, pid) -> dict:
+    def resolve_target(self, desc: str, pid, typing: bool = False) -> dict:
         """A described target ("the Send button") -> {"id"} or {"point": (gx, gy)} or {"ask": options}
-        or {"error"}. Tiers as Freefall's Resolver: fuzzy match on the accessibility table, retried
-        for up to 1.5 s (the element may be about to appear); a tie becomes "which one?"
+        or {"error"}. Tiers as Freefall's Resolver: the page's text, then a fuzzy match on the accessibility table,
+        retried for up to 1.5 s (the element may be about to appear); a tie becomes "which one?"
         (the options go back to the model); then the grounding model (pointer_lane hook)."""
         desc = str(desc or "").strip()
         if not desc:
             return {"error": "no target described"}
-        if self.web_only or (self.last_mode == "web" and webpage.web_js_allowed()
-                             and apps.is_browser((apps.front_app() or {}).get("name", ""))):
-            try:
-                wid = webpage.id_of_text(desc)
-            except Exception:
-                wid = ""
-            if wid:
-                return {"id": wid}
+        web = self.web_only or (self.last_mode == "web" and webpage.web_js_allowed()
+                                and apps.is_browser((apps.front_app() or {}).get("name", "")))
         cands: list = []
-        if pid:
-            deadline = time.monotonic() + RESOLVE_WAIT
-            while True:
+        start = time.monotonic()
+        deadline = start + RESOLVE_WAIT
+        while web or pid:
+            if web:                  # an exact name at once; a name that only contains the words once none came
+                try:
+                    got = webpage.find_text(desc, typing)
+                except Exception:
+                    got = {}
+                if got.get("id") and (got.get("exact") or time.monotonic() - start >= PARTIAL_WAIT):
+                    return {"id": got["id"]}
+            if pid:
                 try:
                     cands = axtable.find(desc, pid, limit=6)
                 except Exception:
                     cands = []
-                if cands or time.monotonic() >= deadline:
-                    break
-                time.sleep(RESOLVE_POLL)
+            if cands or time.monotonic() >= deadline:
+                break
+            time.sleep(RESOLVE_POLL)
         if cands:
             top = cands[0]
             ties = [c for c in cands if c["score"] >= top["score"] - 0.05]
@@ -144,6 +147,12 @@ class SeeingMixin:
                 got = None
             if got:
                 return {"point": tuple(got)}
+        if web:                      # on a page: what is there instead, so the next step needs no other read
+            try:
+                return {"error": f"could not find {desc!r} on the page. "
+                                 + webpage.format_web(webpage.web_view(max_items=60), desc)}
+            except Exception:
+                pass
         return {"error": f"could not find {desc!r} on screen"}
 
     # ---------------------------------------------------- pixels of the last look image

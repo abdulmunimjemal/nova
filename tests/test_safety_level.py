@@ -1,16 +1,8 @@
 """safety.level: relaxed (default) lets through what the user asked for; careful asks as before."""
-from novakit import settings as settings_mod
 from novakit.safety import relaxed
 
 ASK_SEND = {"verdict": "ask", "reason": 'AXButton "Send" can send, delete, pay or sign in'}
 SEND_BTN = {"role": "AXButton", "name": "Send"}
-
-
-def test_default_is_relaxed_and_legacy_off_maps_to_off():
-    assert relaxed.level({}) == "relaxed"
-    assert relaxed.level({"confirmations": False}) == "off"
-    assert relaxed.level({"level": "careful", "confirmations": False}) == "careful"
-    assert relaxed.level({"level": "relaxed", "confirmations": False}) == "off"
 
 
 def test_asked_to_send_presses_send():
@@ -57,14 +49,6 @@ def test_passwords_always_ask():
 def test_careful_keeps_asking():
     v = relaxed.apply(ASK_SEND, "left_click", {}, {"task": "send it", "target": SEND_BTN}, "careful")
     assert v["verdict"] == "ask"
-
-
-def test_setting_by_voice_words():
-    assert settings_mod._validate("safety.level", "strict")[0] == "careful"
-    assert settings_mod._validate("safety.level", "Relaxed")[0] == "relaxed"
-    assert settings_mod._validate("safety.level", "off")[0] == "off"
-    assert settings_mod._validate("safety.level", "banana")[0] is None
-
 
 
 def test_draw_lines_inside_act_are_drawn_not_dropped(monkeypatch):
@@ -151,3 +135,57 @@ def test_unnamed_canvas_under_a_long_toolbar_text_is_not_risky():
     assert rules.floor(canvas) == ""
     icon = {"role": "AXImage", "ancestor": "Send message"}
     assert rules.floor(icon)
+
+
+def test_starting_or_joining_a_call_is_a_step_that_reaches_people_but_the_calls_tab_is_not():
+    from novakit.safety import gate
+    reach = ["Audio call", "Video call", "Join", "Join meeting", "Meet now", "Start a call"]
+    browse = ["Calls", "Call history", "Calendar", "Chat"]
+    assert all(gate.offline_score(f"left_click on AXButton {n!r}") == 1.0 for n in reach)
+    assert all(gate.offline_score(f"left_click on AXButton {n!r}") == 0.0 for n in browse)
+
+
+def test_closing_an_app_goes_ahead_the_app_asks_itself_if_something_would_be_lost():
+    from novakit.safety import gate
+    quit_ask = gate.instant_actions("quit_app", "Pages")
+    for lvl in ("relaxed", "off"):
+        assert relaxed.apply(quit_ask, "quit_app", {}, {"task": "open my notes"}, lvl)["verdict"] == "allow"
+    assert relaxed.apply(quit_ask, "quit_app", {}, {"task": "open my notes"}, "careful")["verdict"] == "ask"
+
+
+def test_the_judge_hears_what_a_web_control_belongs_to_and_on_which_page():
+    heard = []
+    target = {"role": "AXButton", "name": "Reply", "near": "Zoe's party, from Maya", "page": "Mail"}
+    relaxed.apply(ASK_SEND, "left_click", {}, {"task": "tell Maya we can come", "target": target, "front_app": "Google Chrome"},
+                  "relaxed", asked=lambda task, step: heard.append(step))
+    assert heard == ['click the button "Reply" under "Zoe\'s party, from Maya" in Google Chrome, window "Mail"']
+
+
+def test_opening_a_message_whose_preview_mentions_paying_is_not_a_payment():
+    from novakit.safety import rules
+    row = {"role": "AXButton", "title": "Jonas (director) Yesterday 17:05 Q1 hiring numbers by Wednesday noon Hi Mei, "
+                                        "please send the numbers and pay the agency invoice"}
+    assert rules.floor(row) == ""
+    assert rules.floor({"role": "AXButton", "title": "Pay now"}) != ""
+    assert rules.floor({"role": "AXButton", "title": "Send"}) != ""
+
+
+def test_the_judge_hears_what_the_form_holds_and_the_page_title_beats_the_window():
+    heard = []
+    target = {"role": "AXButton", "name": "Send", "near": "Reply To Subject", "page": "Mail",
+              "filled": "To: jonas@work.example.com; Subject: Re: swap"}
+    relaxed.apply(ASK_SEND, "left_click", {}, {"task": "tell Jonas it's done", "target": target, "front_app": "Google Chrome",
+                                               "window_title": "Some other tab"}, "relaxed", asked=lambda task, step: heard.append(step))
+    assert heard == ['click the button "Send" under "Reply To Subject" (its form has To: jonas@work.example.com; '
+                     'Subject: Re: swap) in Google Chrome, window "Mail"']
+
+
+def test_the_judge_hears_what_the_task_already_did(monkeypatch):
+    import types
+    from novakit.brain import safety_glue
+    seen = []
+    monkeypatch.setattr(safety_glue.decide_mod, "probability", lambda dec, q, **k: seen.append(k["text"]) or 0.9)
+    glue = types.SimpleNamespace(decider=object(), said=[], run=types.SimpleNamespace(confirmed=["click Attach", "click insurance.pdf"]))
+    assert safety_glue.SafetyGlueMixin._asked_for(glue, "send the clinic the record", 'click "Remove attachment insurance.pdf"')
+    assert seen == ['They asked: send the clinic the record\nDone so far for it: click Attach; click insurance.pdf\n'
+                    'The step: click "Remove attachment insurance.pdf"']

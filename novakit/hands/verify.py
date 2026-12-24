@@ -35,6 +35,7 @@ from novakit.brain.decide import decide as dq
 from novakit.safety import redact
 from novakit.core import paths
 from novakit.hands import capture as cap
+from novakit.hands.act_state import MUTATING
 
 LOG_DIR = paths.LOG_DIR / "runs"
 
@@ -72,8 +73,6 @@ DEFAULTS = {
     "fresh_after_stop_s": 5.0,
 }
 
-MUTATING = {"click", "type", "key", "scroll", "focus", "select", "menu", "click_xy", "draw", "drag",
-            "double_click", "right_click", "window", "insert", "paste_text"}
 NO_CHANGE_CLICKS = {"click", "double_click", "click_xy", "right_click"}
 RETURN_KEYS = {"return", "enter", "kp_enter"}
 
@@ -274,6 +273,29 @@ class TaskRun:
         order = ["low", "medium", "high", "xhigh", "max"]
         want = "high" if self.recoveries >= 4 else "medium" if self.recoveries >= 2 else normal
         return max(normal, want, key=lambda e: order.index(e) if e in order else 0)
+
+    def quits_unacted(self, reply: str) -> bool:
+        """A reply that ends the request before anything was tried (asks them for what could be looked up, or says it
+        cannot from what is in view). It is already said: a quick reply is never held for a check. True: the task goes
+        on, once, and as with any give-up the smart model takes it from here."""
+        if self.acted or self.pushes or getattr(self, "short_checked", False) or not self.cfg["verify_done"] \
+                or self.decider is None or not (reply or "").strip():
+            return False
+        self.short_checked = True                       # once a request
+        f = self._frame()
+        got = dq.ask(self.decider, [dq.stops_short()], images=[f.jpeg] if f is not None and f.jpeg else [], log=self.log,
+                     text=self._talk_text() + f"Task: {self.request}\nNothing was done on the screen yet (a web search or an opened page only looks)."
+                     + self._state_text() + f"\nThe assistant's closing reply: {reply[:800]}")
+        quits = {a.name: a.probability for a in got or []}.get("stops_short")
+        if quits is None or quits < 0.5:
+            return False
+        self.pushes += 1
+        self.log(f"  (the reply stops short before trying, p={quits:.2f}: going on)")
+        self.feedback.append("That reply was said, but it stopped short before trying: it gave up, asked them for something, or "
+                             "answered from only part of what is needed. What a task needs is usually in their apps, mail, files, "
+                             "documents or other pages, or further on in this one: look there now and finish it, then say the "
+                             "result in a few words, correcting the earlier reply if it was wrong.")
+        return True
 
     def push_on(self, reply: str) -> bool:
         """The one check of a closing reply, before it is said: the fast model looks at the screen and judges whether the

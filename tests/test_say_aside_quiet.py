@@ -1,28 +1,19 @@
-"""Quiet hours: Nova's own notices are shown, not spoken; what the user set up (a timer, a reminder at its
-time) is spoken anyway, like an alarm clock."""
+"""Quiet hours: Nova's own notices are shown, not spoken; what the user set up (a reminder) rings anyway."""
 from types import SimpleNamespace
+
+import pytest
 
 from novakit.voice.speak import player
 
 
-def _nova(quiet):
+@pytest.mark.parametrize("asked, spoken", [(False, False), (True, True)])
+def test_quiet_hours_silence_only_novas_own_notices(monkeypatch, asked, spoken):
+    monkeypatch.setattr(player, "notify", lambda *a: None)
     said, shown = [], []
-    n = SimpleNamespace(in_quiet_hours=lambda: quiet, _say=said.append, pending_notices=[],
-                        overlay=SimpleNamespace(caption=lambda t: shown.append(t), state=lambda s: None),
+    n = SimpleNamespace(in_quiet_hours=lambda: True, told_asleep=lambda: False, after_own_words=lambda: None,
+                        _say=said.append, pending_notices=[],
+                        overlay=SimpleNamespace(caption=shown.append, state=lambda s: None),
                         brain=SimpleNamespace(archive=lambda *a: None, history=[]),
                         listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8)
-    return n, said, shown
-
-
-def test_own_notice_is_quiet_at_night(monkeypatch):
-    monkeypatch.setattr(player, "notify", lambda *a: None)
-    n, said, shown = _nova(True)
-    player.SpeechMixin.say_aside(n, "Time for a check-in.")
-    assert said == [] and shown
-
-
-def test_what_he_set_rings_at_night(monkeypatch):
-    monkeypatch.setattr(player, "notify", lambda *a: None)
-    n, said, _ = _nova(True)
-    player.SpeechMixin.say_aside(n, "Reminder: drink some water. Done, snooze, or drop it?", asked=True)
-    assert said == ["Reminder: drink some water. Done, snooze, or drop it?"]
+    player.SpeechMixin.say_aside(n, "A notice.", asked=asked)
+    assert bool(said) is spoken and (spoken or shown)

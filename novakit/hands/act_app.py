@@ -16,7 +16,7 @@ from novakit.hands import inputs
 from novakit.hands import opener
 from novakit.hands import webpage
 from novakit.hands import windows
-from novakit.hands.act_state import NEXT, ActRun, Step, centre
+from novakit.hands.act_state import NEXT, SHORT_WAIT_S, ActRun, Step, centre
 
 
 # ------------------------------------------------------------------ steps that name their own target
@@ -217,4 +217,10 @@ def window(run: ActRun, step: Step) -> str | None:
 
 
 def wait(run: ActRun, step: Step) -> None:
-    run.hands._sleep(min(float(step.get("ms") or 500), inputs.MAX_WAIT_MS) / 1000, run.t_mark)
+    """Up to the time asked. After a step that changed something, it ends as soon as the screen has answered and gone
+    still; a long wait (a download, a timer), or one where nothing can watch the screen, is waited out in full."""
+    s = min(float(step.get("ms") or 500), inputs.MAX_WAIT_MS) / 1000
+    if run.acted_at is not None and s <= SHORT_WAIT_S:
+        run.until_still(react_s=s, cap_s=s, blind_s=s)
+    else:
+        run.hands._sleep(s, run.t_mark)

@@ -64,8 +64,13 @@ DEFAULTS: dict[str, Any] = {
     "background_model": "",
     "learning": {
         "reflect_after_sessions": True,
-        "min_user_messages": 2,
+        "min_user_messages": 1,     # one line ("my test is on Friday") is worth remembering
         "reflect_wait_ms": 150,     # the most a conversation's first reply waits for a reflection still running
+        "update_check": True,       # a second small call when a new memory may replace an older one (memory design 4.2a)
+    },
+    # What Nova knows about the person (novakit/brain/memory/memory.py, docs/design/memory.md).
+    "memory": {
+        "active_tokens": 1500,      # what is always in the prompt about the person; the rest comes back when it bears
     },
     # The safety gate (novakit/safety). confirmations off: whatever would ask runs, except quitting and closing
     # (and signing), which always ask. risk_check "model": a fast model scores each action that can change
@@ -75,6 +80,7 @@ DEFAULTS: dict[str, Any] = {
         "level": "relaxed",           # relaxed (what the user asked for runs), careful (every risky step asks), off
         "confirmations": True,
         "remember_yes": True,         # a step they said yes to once runs next time (novakit/safety/remembered.py)
+        "go_ahead": True,             # "do it all, don't ask" covers the whole job (novakit/brain/go_ahead.py)
         "risk_check": "model",
         "risk_model": "",
         "risk_threshold": 0.6,
@@ -329,6 +335,12 @@ def _validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, s
         except (TypeError, ValueError):
             return None, f"{key} must be a whole number."
         return (n, None) if 0 <= n <= 50 else (None, f"{key} must be between 0 and 50.")
+    if key == "memory.active_tokens":
+        try:
+            n = int(float(str(value).replace(",", "").replace("k", "000")))
+        except (TypeError, ValueError):
+            return None, f"{key} must be a number of tokens."
+        return (n, None) if 300 <= n <= 8000 else (None, f"{key} must be between 300 and 8000.")
     if key == "learning.reflect_wait_ms":
         try:
             n = int(float(str(value).lower().replace("ms", "").strip()))
@@ -725,7 +737,8 @@ SETTINGS_TOOLS: list[dict] = [
             "as true/false, quiet_hours as '22:00 to 07:00', busy_days as 'Mon,Tue,Wed'. For rules use "
             "key 'rules.add' with the rule sentence, or 'rules.remove' with part of an existing rule. "
             "user.name is what Nova calls the user (\"call me Sam\"). "
-            "safety.remember_yes: a routine step they said yes to once runs next time without asking. Key "
+            "safety.level: relaxed, careful, or off (\"never ask me\": off). safety.go_ahead: \"do it all, don't ask\" "
+            "covers a whole job. safety.remember_yes: a routine step they said yes to once runs next time without asking. Key "
             "'safety.ask_again' makes Nova ask again: value part of the step (app, site, button), 'all', or empty to "
             "list what they said yes to. "
             "decider.* is the local decision model on this Mac (\"turn the local decider off\": decider.mode, "

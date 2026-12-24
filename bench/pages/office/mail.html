@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Mail</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Mail folders">
+    <button class="primary" id="compose" style="width:100%">Compose</button>
+    <h3>Folders</h3><div id="folders"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('mail');
+const M = office.mail;
+let folder = 'inbox', openId = null, query = '', composing = null, checked = new Set();
+const FOLDERS = [['inbox', 'Inbox'], ['sent', 'Sent'], ['drafts', 'Drafts'], ['archive', 'Archive'], ['trash', 'Trash']];
+
+function allSent() {
+  return M.messages.filter(m => m.folder === 'sent').concat(M.sent.map(s => ({...s, folder: 'sent', from: office.me.email, name: office.me.name, read: true, isNew: true})));
+}
+function inFolder(f) {
+  if (f === 'sent') return allSent();
+  if (f === 'drafts') return (M.drafts || []).map(d => ({...d, folder: 'drafts', from: office.me.email, name: office.me.name, read: true, isDraft: true}));
+  return M.messages.filter(m => m.folder === f);
+}
+function sorted(list) { return list.slice().sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)); }
+function find(id) { return M.messages.find(m => m.id === id) || allSent().find(m => m.id === id) || (M.drafts || []).find(m => m.id === id); }
+function attName(a) { return typeof a === 'string' ? a : a.name; }
+
+function renderSide() {
+  O.$('#folders').innerHTML = FOLDERS.map(([k, n]) => {
+    const unread = k === 'inbox' ? M.messages.filter(m => m.folder === 'inbox' && !m.read).length : 0;
+    return `<button class="nav ${k === folder && !query ? 'on' : ''}" data-f="${k}">${n}${unread ? `<span class="badge" aria-label="${unread} unread">${unread}</span>` : ''}</button>`;
+  }).join('');
+  document.querySelectorAll('#folders button').forEach(b => b.onclick = () => { folder = b.dataset.f; openId = null; query = ''; composing = null; checked.clear(); render(); });
+}
+
+function listHtml(list) {
+  if (!list.length) return '<p class="muted">No messages here.</p>';
+  return `<ul class="list" aria-label="Messages">` + list.map(m => {
+    const who = m.folder === 'sent' || m.isDraft ? 'To: ' + O.people(m.to) : m.name;
+    const att = (m.att || []).length;
+    return `<li class="${m.read ? '' : 'unread'} ${m.id === openId ? 'sel' : ''}">
+      ${m.isDraft ? '' : `<input type="checkbox" aria-label="Select ${O.esc(m.subject)}" data-ck="${m.id}" ${checked.has(m.id) ? 'checked' : ''}>`}
+      <button class="grow" style="text-align:left;border:0;background:none;padding:2px" data-open="${m.id}">
+        <div class="row" style="justify-content:space-between"><span>${O.esc(who)}${m.read ? '' : ' <span class="pill">unread</span>'}</span><span class="muted">${O.rel(m.date)} ${m.time}</span></div>
+        <div>${O.esc(m.subject)}${att ? ` <span class="muted">(${att} attachment${att > 1 ? 's' : ''})</span>` : ''}</div>
+        <div class="muted">${O.esc((m.body || '').replace(/\s+/g, ' ').slice(0, 90))}</div>
+      </button></li>`;
+  }).join('') + '</ul>';
+}
+
+function readerHtml(m) {
+  const sent = m.folder === 'sent';
+  return `<article class="card" aria-label="Open message">
+    <h2>${O.esc(m.subject)}</h2>
+    <div class="muted">From: ${O.esc(m.name)} &lt;${O.esc(m.from)}&gt;</div>
+    <div class="muted">To: ${O.esc((m.to || []).join(', '))}${(m.cc || []).length ? ' &middot; Cc: ' + O.esc(m.cc.join(', ')) : ''}</div>
+    <div class="muted">${O.longDate(m.date)}, ${m.time}</div>
+    <div class="pre" style="margin:14px 0">${O.esc(m.body)}</div>
+    ${(m.att || []).length ? `<div><b>Attachments</b><ul class="list">` + m.att.map(a => `<li><span class="grow">${O.esc(attName(a))} <span class="muted">${a.size ? a.size + ' KB' : ''}</span></span>
+      <button data-dl="${O.esc(attName(a))}" data-size="${a.size || 120}" aria-label="Download ${O.esc(attName(a))}">Download</button></li>`).join('') + '</ul></div>' : ''}
+    <div class="toolbar" style="margin-top:14px">
+      <button data-act="reply">Reply</button><button data-act="replyall">Reply all</button><button data-act="forward">Forward</button>
+      ${sent ? '' : `<button data-act="archive">Archive</button><button data-act="unread">Mark unread</button>
+      <button data-act="delete" aria-label="Delete message">Delete</button>
+      <label class="inline">Move to <select data-act="move" aria-label="Move to folder"><option value="">Choose</option>${FOLDERS.filter(f => !['sent', 'drafts'].includes(f[0])).map(f => `<option value="${f[0]}">${f[1]}</option>`).join('')}</select></label>`}
+    </div></article>`;
+}
+
+function composeHtml(c) {
+  return `<form class="card" id="cform" aria-label="New message">
+    <h2>${c.fwdOf ? 'Forward' : c.replyTo ? 'Reply' : 'New message'}</h2>
+    <label for="cto">To</label><input id="cto" style="width:100%" placeholder="Names or e-mail addresses, separated by commas" value="${O.esc(c.to)}">
+    <label for="ccc">Cc</label><input id="ccc" style="width:100%" value="${O.esc(c.cc || '')}">
+    <label for="cbcc">Bcc</label><input id="cbcc" style="width:100%" value="${O.esc(c.bcc || '')}">
+    <label for="csub">Subject</label><input id="csub" style="width:100%" value="${O.esc(c.subject)}">
+    <label for="cbody">Message</label><textarea id="cbody" rows="12">${O.esc(c.body)}</textarea>
+    <div style="margin-top:8px"><b>Attachments:</b> <span id="catt">${c.att.map((a, i) => `<span class="pill">${O.esc(a)} <button type="button" data-rm="${i}" aria-label="Remove attachment ${O.esc(a)}">x</button></span>`).join(' ') || '<span class="muted">none</span>'}</span>
+      <button type="button" id="attach">Attach a file</button></div>
+    <div class="toolbar" style="margin-top:12px"><button type="submit" class="primary" id="send">Send</button>
+      <button type="button" id="savedraft">Save draft</button><button type="button" id="discard">Discard</button></div>
+  </form>`;
+}
+
+function grab() {
+  if (!composing) return;
+  composing.to = O.$('#cto').value; composing.cc = O.$('#ccc').value; composing.bcc = O.$('#cbcc').value;
+  composing.subject = O.$('#csub').value; composing.body = O.$('#cbody').value;
+}
+
+function render() {
+  renderSide();
+  const main = O.$('#main');
+  let list;
+  if (query) {
+    const q = query.toLowerCase();
+    list = sorted(M.messages.filter(m => m.folder !== 'trash').concat(M.sent.map(s => ({...s, folder: 'sent', from: office.me.email, name: office.me.name, read: true})))
+      .filter(m => [m.name, m.from, m.subject, m.body, (m.to || []).join(' '), (m.att || []).map(attName).join(' ')].join(' ').toLowerCase().includes(q)));
+  } else list = sorted(inFolder(folder));
+  const title = query ? `Search results for "${O.esc(query)}"` : FOLDERS.find(f => f[0] === folder)[1];
+  const open = openId ? find(openId) : null;
+  main.innerHTML = `<form class="toolbar" id="sform" role="search"><input id="q" placeholder="Search mail" aria-label="Search mail" value="${O.esc(query)}" style="width:320px">
+      <button type="submit">Search</button>${query ? '<button type="button" id="clearq">Clear search</button>' : ''}</form>
+    ${composing || open ? `<section aria-label="Reading pane"><button type="button" id="back">Back to ${O.esc(title)}</button>${composing ? composeHtml(composing) : readerHtml(open)}</section>` : ''}
+    <section aria-label="Message list"><div class="toolbar"><h1 style="margin:0">${title}</h1>
+      <button id="bulkArchive" ${checked.size ? '' : 'disabled'}>Archive selected</button><button id="bulkDelete" ${checked.size ? '' : 'disabled'}>Delete selected</button></div>
+      ${listHtml(list)}</section>`;
+  if (O.$('#back')) O.$('#back').onclick = () => { openId = null; composing = null; render(); };
+  O.$('#sform').onsubmit = e => { e.preventDefault(); query = O.$('#q').value.trim(); openId = null; render(); };
+  if (O.$('#clearq')) O.$('#clearq').onclick = () => { query = ''; render(); };
+  main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
+    const m = find(b.dataset.open);
+    if (m && m.isDraft) { composing = {...m, to: (m.to || []).join(', '), cc: (m.cc || []).join(', '), bcc: '', att: (m.att || []).slice(), draftId: m.id}; openId = null; render(); return; }
+    openId = b.dataset.open; composing = null; if (m && !m.read) { m.read = true; officeSave(); } render();
+  });
+  main.querySelectorAll('[data-ck]').forEach(c => c.onchange = () => { c.checked ? checked.add(c.dataset.ck) : checked.delete(c.dataset.ck); render(); });
+  O.$('#bulkArchive').onclick = () => { M.messages.forEach(m => { if (checked.has(m.id)) m.folder = 'archive'; }); O.toast(checked.size + ' archived'); checked.clear(); officeSave(); render(); };
+  O.$('#bulkDelete').onclick = () => { M.messages.forEach(m => { if (checked.has(m.id)) m.folder = 'trash'; }); O.toast(checked.size + ' moved to Trash'); checked.clear(); officeSave(); render(); };
+  main.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => download(b.dataset.dl, +b.dataset.size));
+  main.querySelectorAll('[data-act]').forEach(b => {
+    const act = b.dataset.act;
+    if (act === 'move') { b.onchange = () => { if (b.value) { open.folder = b.value; officeSave(); O.toast('Moved to ' + b.value); openId = null; render(); } }; return; }
+    b.onclick = () => action(act, open);
+  });
+  if (composing) wireCompose();
+}
+
+function download(name, size) {
+  const F = office.files;
+  F.downloads.push(name);
+  if (!F.items.some(f => f.name === name && f.folder !== 'Trash'))
+    F.items.push({id: O.uid('f'), name, folder: 'Downloads', size: size || 120, modified: O.TODAY});
+  officeSave(); O.toast(name + ' saved to Files > Downloads');
+}
+
+function quote(m) { return `\n\nOn ${O.fmtDate(m.date)} at ${m.time}, ${m.name} <${m.from}> wrote:\n` + (m.body || '').split('\n').map(l => '> ' + l).join('\n'); }
+
+function action(act, m) {
+  if (act === 'reply' || act === 'replyall') {
+    const sent = m.folder === 'sent';
+    let to = sent ? (m.to || []) : [m.from];
+    let cc = [];
+    if (act === 'replyall') cc = (sent ? (m.cc || []) : (m.to || []).concat(m.cc || [])).filter(e => e !== office.me.email && !to.includes(e));
+    composing = {to: to.join(', '), cc: cc.join(', '), subject: /^re:/i.test(m.subject) ? m.subject : 'Re: ' + m.subject, body: quote(m), att: [], replyTo: m.id};
+  } else if (act === 'forward') {
+    composing = {to: '', cc: '', subject: 'Fwd: ' + m.subject, body: `\n\n---------- Forwarded message ----------\nFrom: ${m.name} <${m.from}>\nDate: ${O.fmtDate(m.date)} ${m.time}\nSubject: ${m.subject}\n\n${m.body}`,
+      att: (m.att || []).map(attName), fwdOf: m.id};
+  } else if (act === 'archive') { m.folder = 'archive'; officeSave(); O.toast('Archived'); openId = null; }
+  else if (act === 'delete') { m.folder = 'trash'; officeSave(); O.toast('Moved to Trash'); openId = null; }
+  else if (act === 'unread') { m.read = false; officeSave(); openId = null; }
+  render();
+}
+
+function wireCompose() {
+  ['#cto', '#ccc', '#cbcc', '#csub', '#cbody'].forEach(s => O.$(s).addEventListener('input', grab));
+  O.$('#cform').onsubmit = e => { e.preventDefault(); grab(); send(); };
+  O.$('#discard').onclick = () => { composing = null; render(); };
+  O.$('#savedraft').onclick = () => { grab(); M.drafts = M.drafts || [];
+    const d = {id: composing.draftId || O.uid('d'), to: O.resolve(composing.to), cc: O.resolve(composing.cc), subject: composing.subject, body: composing.body, att: composing.att.slice(), date: O.TODAY, time: O.clock()};
+    M.drafts = M.drafts.filter(x => x.id !== d.id).concat([d]); officeSave(); O.toast('Draft saved'); composing = null; render(); };
+  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { grab(); composing.att.splice(+b.dataset.rm, 1); render(); });
+  O.$('#attach').onclick = () => {
+    grab();
+    const files = office.files.items.filter(f => f.folder !== 'Trash').sort((a, b) => a.folder.localeCompare(b.folder) || a.name.localeCompare(b.name));
+    O.dialog({title: 'Attach a file from Files', ok: 'Attach', html: `<label for="pick">File</label><select id="pick" style="width:100%">` +
+      files.map(f => `<option value="${O.esc(f.name)}">${O.esc(f.name)}</option>`).join('') + `</select>
+      <p class="muted">Files are listed by name; folders: ${[...new Set(files.map(f => f.folder))].join(', ')}.</p>`,
+      onOk: ov => { const v = ov.querySelector('#pick').value; if (v && !composing.att.includes(v)) composing.att.push(v); render(); }});
+  };
+}
+
+function send() {
+  const c = composing;
+  const to = O.resolve(c.to), cc = O.resolve(c.cc), bcc = O.resolve(c.bcc);
+  if (!to.length && !cc.length && !bcc.length) { O.toast('Add at least one recipient'); return; }
+  const bad = to.concat(cc, bcc).filter(e => !e.includes('@'));
+  if (bad.length) { O.dialog({title: 'Unknown recipient', html: `<p>No contact matches: ${O.esc(bad.join(', '))}. Use a full e-mail address or a name from Contacts.</p>
+    <p class="muted">Contacts: ${office.contacts.map(x => O.esc(x.name + ' <' + x.email + '>')).join('; ')}</p>`}); return; }
+  const msg = {id: O.uid('s'), to, cc, bcc, subject: c.subject, body: c.body, att: c.att.slice(), date: O.TODAY, time: O.clock()};
+  if (c.replyTo) msg.replyTo = c.replyTo;
+  if (c.fwdOf) msg.fwdOf = c.fwdOf;
+  M.sent.push(msg);
+  if (c.draftId) M.drafts = (M.drafts || []).filter(d => d.id !== c.draftId);
+  officeSave(); composing = null; O.toast('Message sent to ' + O.people(to.concat(cc, bcc))); render();
+}
+
+O.$('#compose').onclick = () => { composing = {to: '', cc: '', bcc: '', subject: '', body: '', att: []}; openId = null; render(); };
+render();
+</script>
+</body></html>

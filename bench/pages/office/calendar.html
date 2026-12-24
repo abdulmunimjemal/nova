@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Calendar</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Calendar tools">
+    <button class="primary" id="new" style="width:100%">New event</button>
+    <button id="findtime" style="width:100%;margin-top:8px">Find a free time</button>
+    <h3>Go to date</h3>
+    <form id="goform" class="row"><input id="go" placeholder="e.g. 2026-12-28" aria-label="Go to date" style="width:130px"><button type="submit">Go</button></form>
+    <h3>Upcoming</h3><div id="upcoming" class="muted"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('calendar');
+const C = office.cal;
+let view = 'week', day = O.TODAY;
+
+function weekStart(d) { let s = d; while (O.dow(s) !== 1) s = O.addDays(s, -1); return s; }
+function eventsOn(d) { return C.events.filter(e => e.date === d).sort((a, b) => a.start.localeCompare(b.start)); }
+function evHtml(e) {
+  return `<li><span style="width:110px" class="muted">${e.start} - ${e.end}</span><span class="grow"><b>${O.esc(e.title)}</b>
+    ${e.location ? `<span class="muted"> &middot; ${O.esc(e.location)}</span>` : ''}
+    ${(e.attendees || []).length ? `<div class="muted">With ${O.esc(O.people(e.attendees))}</div>` : ''}
+    ${e.notes ? `<div class="muted">${O.esc(e.notes)}</div>` : ''}</span>
+    <button data-edit="${e.id}" aria-label="Edit ${O.esc(e.title)} on ${O.fmtDate(e.date)}">Edit</button></li>`;
+}
+function dayHtml(d) {
+  const ev = eventsOn(d);
+  return `<section aria-label="${O.longDate(d)}"><h2>${O.rel(d) === O.fmtDate(d) ? '' : O.rel(d) + ', '}${O.longDate(d)}</h2>
+    ${ev.length ? `<ul class="list">${ev.map(evHtml).join('')}</ul>` : '<p class="muted">No events.</p>'}</section>`;
+}
+function render() {
+  const main = O.$('#main');
+  const start = view === 'week' ? weekStart(day) : day;
+  const days = view === 'week' ? [0, 1, 2, 3, 4, 5, 6].map(i => O.addDays(start, i)) : [day];
+  main.innerHTML = `<div class="toolbar"><button id="prev">${view === 'week' ? 'Previous week' : 'Previous day'}</button><button id="today">Today</button>
+    <button id="next">${view === 'week' ? 'Next week' : 'Next day'}</button>
+    <span class="tabs" style="margin:0"><button id="vweek" class="${view === 'week' ? 'on' : ''}">Week</button><button id="vday" class="${view === 'day' ? 'on' : ''}">Day</button></span>
+    <h1 style="margin:0 0 0 10px">${view === 'week' ? 'Week of ' + O.longDate(start) : O.longDate(day)}</h1></div>` +
+    days.map(dayHtml).join('');
+  O.$('#prev').onclick = () => { day = O.addDays(day, view === 'week' ? -7 : -1); render(); };
+  O.$('#next').onclick = () => { day = O.addDays(day, view === 'week' ? 7 : 1); render(); };
+  O.$('#today').onclick = () => { day = O.TODAY; render(); };
+  O.$('#vweek').onclick = () => { view = 'week'; render(); };
+  O.$('#vday').onclick = () => { view = 'day'; render(); };
+  main.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => edit(C.events.find(e => e.id === b.dataset.edit)));
+  const up = C.events.filter(e => e.date >= O.TODAY).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start)).slice(0, 6);
+  O.$('#upcoming').innerHTML = up.map(e => `<div style="margin:6px 0">${O.rel(e.date)} ${e.start}<br><span style="color:#1d2330">${O.esc(e.title)}</span></div>`).join('');
+}
+
+function form(e) {
+  return `<label for="et">Title</label><input id="et" style="width:100%" value="${O.esc(e.title || '')}">
+    <label for="ed">Date</label><input id="ed" placeholder="YYYY-MM-DD, or 23 Dec" value="${O.esc(e.date || '')}">
+    <div class="row"><div><label for="es">Start time</label><input id="es" placeholder="HH:MM" value="${O.esc(e.start || '')}" style="width:110px"></div>
+    <div><label for="ee">End time</label><input id="ee" placeholder="HH:MM" value="${O.esc(e.end || '')}" style="width:110px"></div></div>
+    <label for="ea">Attendees</label><input id="ea" style="width:100%" placeholder="Names or e-mails, separated by commas" value="${O.esc((e.attendees || []).map(O.nameOf).join(', '))}">
+    <label for="el">Location</label><input id="el" style="width:100%" value="${O.esc(e.location || '')}">
+    <label for="en">Notes</label><textarea id="en" rows="3">${O.esc(e.notes || '')}</textarea>
+    <p id="err" style="color:#b02a2a" role="alert"></p>`;
+}
+function readForm(ov) {
+  const v = s => ov.querySelector(s).value;
+  const date = O.parseDate(v('#ed')), start = O.parseTime(v('#es'));
+  let end = O.parseTime(v('#ee'));
+  if (!v('#et').trim()) return 'Give the event a title.';
+  if (!date) return 'The date is not understood. Use YYYY-MM-DD.';
+  if (!start) return 'The start time is not understood. Use HH:MM.';
+  if (!end) end = O.hhmm(Math.min(O.mins(start) + 60, 23 * 60 + 59));
+  if (O.mins(end) <= O.mins(start)) return 'The end time must be after the start time.';
+  return {title: v('#et').trim(), date, start, end, attendees: O.resolve(v('#ea')), location: v('#el').trim(), notes: v('#en').trim()};
+}
+function edit(e, preset) {
+  const isNew = !e;
+  e = e || preset || {};
+  const ov = O.dialog({title: isNew ? 'New event' : 'Edit event', ok: 'Save', html: form(e) + (isNew ? '' : '<button type="button" class="danger" id="del">Delete event</button>'),
+    onOk: ov => {
+      const r = readForm(ov);
+      if (typeof r === 'string') { ov.querySelector('#err').textContent = r; return false; }
+      if (isNew) C.events.push({id: O.uid('e'), ...r}); else Object.assign(e, r);
+      officeSave(); day = r.date; render(); O.toast(isNew ? 'Event created' : 'Event saved');
+    }});
+  if (!isNew) ov.querySelector('#del').onclick = () => {
+    ov.remove();
+    O.dialog({title: 'Delete event?', html: `<p>Delete "${O.esc(e.title)}" on ${O.fmtDate(e.date)} at ${e.start}?</p>`, ok: 'Delete', okClass: 'danger',
+      onOk: () => { C.events = C.events.filter(x => x !== e); office.cal.events = C.events; officeSave(); render(); O.toast('Event deleted'); }});
+  };
+}
+
+function busy(who, date) {
+  const mine = who === office.me.email ? C.events.filter(e => e.date === date) : [];
+  return mine.concat((C.busy[who] || []).filter(b => b.date === date)).map(b => [O.mins(b.start), O.mins(b.end)]);
+}
+function findTime() {
+  const ov = O.dialog({title: 'Find a free time', ok: 'Find', html: `<label for="fd">Date</label><input id="fd" value="${O.addDays(O.TODAY, 1)}" placeholder="YYYY-MM-DD">
+    <label for="fl">Length in minutes</label><input id="fl" value="30">
+    <label for="fp">People (besides you)</label><input id="fp" style="width:100%" placeholder="Names or e-mails, separated by commas">
+    <div class="row"><div><label for="ff">From</label><input id="ff" value="09:00" style="width:90px"></div><div><label for="fu">Until</label><input id="fu" value="17:00" style="width:90px"></div></div>
+    <div id="slots" style="margin-top:12px"></div>`,
+    onOk: ov => {
+      const date = O.parseDate(ov.querySelector('#fd').value), len = parseInt(ov.querySelector('#fl').value, 10) || 30;
+      const people = [office.me.email].concat(O.resolve(ov.querySelector('#fp').value));
+      const from = O.mins(O.parseTime(ov.querySelector('#ff').value) || '09:00'), until = O.mins(O.parseTime(ov.querySelector('#fu').value) || '17:00');
+      const out = ov.querySelector('#slots');
+      if (!date) { out.textContent = 'Date not understood.'; return false; }
+      const unknown = people.filter(p => !p.includes('@'));
+      const blocks = people.flatMap(p => busy(p, date));
+      const slots = [];
+      for (let t = from; t + len <= until; t += 15) if (!blocks.some(([a, b]) => t < b && t + len > a)) slots.push(t);
+      out.innerHTML = `<b>Free for ${O.esc(O.people(people))} on ${O.longDate(date)}:</b>` + (unknown.length ? `<p style="color:#b02a2a">Unknown: ${O.esc(unknown.join(', '))}</p>` : '') +
+        (slots.length ? `<ul class="list">${slots.map(t => `<li><span class="grow">${O.hhmm(t)} - ${O.hhmm(t + len)}</span><button type="button" data-slot="${t}">Book ${O.hhmm(t)}</button></li>`).join('')}</ul>` : '<p>No free time for everyone that day.</p>');
+      out.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => { ov.remove(); const t = +b.dataset.slot;
+        edit(null, {date, start: O.hhmm(t), end: O.hhmm(t + len), attendees: people.slice(1)}); });
+      return false;
+    }});
+}
+
+O.$('#new').onclick = () => edit(null, {date: day});
+O.$('#findtime').onclick = findTime;
+O.$('#goform').onsubmit = ev => { ev.preventDefault(); const d = O.parseDate(O.$('#go').value); if (d) { day = d; render(); } else O.toast('Date not understood'); };
+render();
+</script>
+</body></html>

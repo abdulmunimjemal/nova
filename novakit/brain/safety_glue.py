@@ -2,10 +2,14 @@
 risk scorer, the context an action is judged in, and instant commands passing the gate."""
 
 import json
+import re
+import threading
 import time
 from novakit.settings import background_model
 from novakit.safety import loaded as safety
 from novakit.safety import relaxed
+from novakit.safety import judged
+from novakit.brain import go_ahead
 from novakit.brain.decide import decide as decide_mod
 from novakit.core.log import log
 from novakit import settings as settings_defaults
@@ -41,8 +45,29 @@ class SafetyGlueMixin:
         if self.approvals is not None:
             self.approvals.note(self.user_turns, bool(yes))
 
+    go_ahead_job = ""            # the job the user said to do in full without asking (novakit/brain/go_ahead.py)
+    go_ahead_until = 0.0
+
+    def give_go_ahead(self, job, now=None):
+        """The user said to do this whole job without asking: nothing in it waits for a yes until a stop or IDLE_S."""
+        self.go_ahead_job = str(job or "this job")[:120]
+        self.go_ahead_until = (now if now is not None else time.time()) + go_ahead.IDLE_S
+        log(f"  (go ahead for the whole job: {self.go_ahead_job})")
+
+    def _go_ahead(self, v, name, inp, ctx, now=None):
+        """An ask inside a job the user said to do in full runs, and keeps the go-ahead alive. Credentials still ask."""
+        now = now if now is not None else time.time()
+        if v.get("verdict") != "ask" or now >= self.go_ahead_until or relaxed.credential(v, name, inp, ctx):
+            return v
+        self.go_ahead_until = now + go_ahead.IDLE_S
+        return {**v, "verdict": "allow", "reason": f"{v.get('reason', '')} (go ahead for: {self.go_ahead_job})"}
+
     def drop_approval(self, why=""):
-        """A stop (or anything that ends the task) drops the action waiting for a yes: a yes after it sends nothing."""
+        """A stop (or anything that ends the task) drops the action waiting for a yes: a yes after it sends nothing.
+        It ends a go-ahead too."""
+        if self.go_ahead_until:
+            self.go_ahead_until = 0.0
+            log(f"  (go ahead ended{': ' + why if why else ''})")
         if self.approvals is not None and self.approvals.pending:
             self.approvals.drop()
             log(f"  (dropped the action waiting for a yes{': ' + why if why else ''})")
@@ -104,10 +129,99 @@ class SafetyGlueMixin:
         if decide_mod is None or getattr(self, "decider", None) is None:
             return False
         before = [text for _, text, _t, yes in self.said if not yes and text != task][-3:]
+        run = getattr(self, "run", None)        # what this task already did: undoing its own slip is part of the task
+        done = "; ".join(getattr(run, "confirmed", None) or [])[-600:]
         p = decide_mod.probability(self.decider, decide_mod.asked_for(), timeout_s=safety.gate.RISK_TIMEOUT_S, log=log,
-                                   text="\n".join([*(f"They said before: {t}" for t in before), f"They asked: {task}", f"The step: {step}"]))
+                                   text="\n".join([*(f"They said before: {t}" for t in before), f"They asked: {task}",
+                                                    *([f"Done so far for it: {done}"] if done else []), f"The step: {step}"]))
         log(f"  (did they ask for it? {'no answer' if p is None else f'{p:.2f}'})")
         return p is not None and p >= 0.5
+
+    _VIEW_LINE = re.compile(r"^([a-z]{1,3}\d+) (.+)$", re.M)    # "w12 button 'Compose'": a control of a view, its id first
+
+    def _look_ahead(self, view: str):
+        """The relaxed level judges a screen's controls once, in the background, while the model reads it: which of
+        them would commit something lasting when pressed. A press of any other control of that screen then needs no
+        call of its own (_screen_settled). Only ever skips a call: no answer, or a control not on that screen, is
+        judged step by step as before."""
+        try:
+            if decide_mod is None or getattr(self, "decider", None) is None or \
+                    relaxed.level(self.safety_settings()) != "relaxed":
+                return
+            listed = view.split("\nPage text", 1)[0]
+            lines = {m.group(1): m.group(2) for m in self._VIEW_LINE.finditer(listed)}
+            if not lines:
+                return
+            task = self.task_words()
+            box = {"view": view, "task": task, "lines": lines, "ids": None, "done": threading.Event(),
+                   "t": time.perf_counter()}
+            self._screen_judged = box
+        except Exception:
+            return
+
+        def work():
+            try:
+                got = decide_mod.ask(self.decider, [decide_mod.lasting_controls()], timeout_s=safety.gate.RISK_TIMEOUT_S,
+                                     log=log, text=f"They asked: {task}\n\nThe screen:\n{view}")
+                if got and got[0].items is not None:
+                    box["ids"] = set(got[0].items)
+                log(f"  (screen judged in {time.perf_counter() - box['t']:.2f}s: "
+                    + ("no answer" if box["ids"] is None else f"{len(box['ids'])} of {len(lines)} controls commit"
+                       + "".join(f"; {i} {lines.get(i, '')[:40]}" for i in sorted(box["ids"]))) + ")")
+            finally:
+                box["done"].set()
+
+        threading.Thread(target=work, daemon=True, name="look-ahead").start()
+
+    def _screen_settled(self, ctx) -> bool:
+        """The step presses a control of the screen _look_ahead judged for this request, and that control commits
+        nothing. Waits for that judgment a short while when it is still running."""
+        box = getattr(self, "_screen_judged", None)
+        target = ctx.get("target") or {}
+        vid, title = str(target.get("view_id") or ""), " ".join(str(target.get("title") or "").split()).lower()
+        if not box or not vid or not title or box["task"] != (ctx.get("task") or ""):
+            return False
+        line = " ".join(box["lines"].get(vid, "").split()).lower()
+        if title[:24] not in line:
+            log(f"  (screen judged: {vid} is not {title[:30]!r} there; judged by itself)")
+            return False                        # not the control that line listed: the page changed since
+        t0 = time.perf_counter()
+        box["done"].wait(max(0.0, safety.gate.RISK_TIMEOUT_S - (t0 - box["t"])))
+        if box["ids"] is None or vid in box["ids"]:
+            return False
+        log(f"  (screen judged: {vid} {title[:40]!r} commits nothing, waited {time.perf_counter() - t0:.2f}s)")
+        return True
+
+    def _judge_step(self, task, step) -> dict | None:
+        """The relaxed level's judge (novakit/safety/judged.py): for one step, the probabilities that it has lasting
+        consequences, that their request asked for it, and that it gives a credential. One call; the same step for
+        the same request is judged once. None: no answer (the step asks)."""
+        if decide_mod is None or getattr(self, "decider", None) is None:
+            return None
+        run = getattr(self, "run", None)
+        done = "; ".join(getattr(run, "confirmed", None) or [])[-600:]
+        key = (task, done, step)
+        memo = getattr(self, "_judged", None)
+        if memo is None or memo.get("task") != task:
+            memo = self._judged = {"task": task}
+        if key in memo:
+            return memo[key]
+        before = [text for _, text, _t, yes in self.said if not yes and text != task][-3:]
+        t0 = time.perf_counter()
+        got = decide_mod.ask(self.decider, [decide_mod.consequential(), decide_mod.asked_for(), decide_mod.credential()],
+                             text="\n".join([*(f"They said before: {t}" for t in before), f"They asked: {task}",
+                                             *([f"Done so far for it: {done}"] if done else []), f"The step: {step}"]),
+                             timeout_s=safety.gate.RISK_TIMEOUT_S, log=log)
+        out = None
+        if got:
+            p = {a.name: a.probability for a in got}
+            if all(p.get(k) is not None for k in ("consequential", "asked_for", "credential")):
+                out = {"consequential": p["consequential"], "asked": p["asked_for"], "credential": p["credential"]}
+        log("  (step judged: " + ("no answer" if out is None else ", ".join(f"{k} {v:.2f}" for k, v in out.items()))
+            + f", {time.perf_counter() - t0:.2f}s)")
+        if out is not None:
+            memo[key] = out
+        return out
 
     def ask_instant(self, inst, reason):
         """An instant command that needs a yes: it waits for one (60 s); returns what Nova says."""
@@ -239,15 +353,20 @@ class SafetyGlueMixin:
             w = getattr(self, "wiring", None)
             pv = w.preview_start(name, inp, ctx) if w else False   # the companion flies to the target meanwhile
             lvl = relaxed.level(s)
-            v = safety.gate.gate(name, inp, ctx, scorer=self._risk_scorer(s) if lvl == "careful" else None,
-                                threshold=float(s.get("risk_threshold", 0.6)),
-                                timeout_s=float(s.get("risk_timeout_s", 2.5)),
-                                confirmations=lvl != "off")        # off: the gate's own switch, quitting and closing still ask
             ctx["last_typed"] = getattr(self, "_last_typed", "")
-            lasting = v.get("verdict") == "ask" or str(v.get("reason") or "").endswith("(confirmations off)")
-            v = relaxed.apply(v, name, inp, ctx, lvl, asked=self._asked_for)
+            if lvl == "relaxed":                # the judge reads the step and the request: no word lists
+                v, lasting = judged.verdict(lambda step: self._judge_step(ctx.get("task") or "", step), name, inp, ctx,
+                                            settled=self._screen_settled)
+            else:
+                v = safety.gate.gate(name, inp, ctx, scorer=self._risk_scorer(s) if lvl == "careful" else None,
+                                    threshold=float(s.get("risk_threshold", 0.6)),
+                                    timeout_s=float(s.get("risk_timeout_s", 2.5)),
+                                    confirmations=lvl != "off")    # off: the gate's own switch, quitting and closing still ask
+                lasting = v.get("verdict") == "ask" or str(v.get("reason") or "").endswith("(confirmations off)")
+                v = relaxed.apply(v, name, inp, ctx, lvl, asked=self._asked_for)
             if not self._yes_once and (self.turn_from_user or ctx.get("from_user")):
                 v = self._said_yes_before(v, name, inp, ctx)
+            v = self._go_ahead(v, name, inp, ctx)
             if lasting and self.still_talking() and (v.get("verdict") == "allow" or self._yes_once):
                 if pv:
                     w.preview_end("block")

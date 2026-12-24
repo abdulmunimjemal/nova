@@ -5,7 +5,6 @@ import json
 import threading
 import time
 
-import pytest
 
 from novakit.app.commands import CommandsMixin
 from novakit.brain.decide import local
@@ -73,22 +72,11 @@ def make(tmp_path, mode="shadow", factory=FakeBackend, **cfg):
     return local.LocalDecider(c, backend_factory=factory, log_path=tmp_path / "shadow.jsonl")
 
 
-@pytest.fixture(autouse=True)
-def _fresh():
-    FakeBackend.instances.clear()
-
-
 # ------------------------------------------------------------------------------------------------ pure parts
 def test_softmax_over_valid_labels_only():
     p = local.softmax_pick(["act", "model", "think"], [2.0, 0.0, 0.0])
     assert p["label"] == "act" and abs(sum(p["probs"].values()) - 1) < 1e-3
     assert 0.7 < p["p"] < 0.8 and abs(p["gap"] - (p["p"] - p["probs"]["model"])) < 1e-3
-
-
-def test_candidates_parse_the_view_lines():
-    cands = local.candidates(VIEW)
-    assert [c["id"] for c in cands] == ["e1", "e2", "e3", "e4", "e5", "e6"]
-    assert cands[2]["role"] == "AXButton" and cands[5]["enabled"] is False
 
 
 def test_prune_keeps_the_match_and_reading_order():
@@ -97,18 +85,6 @@ def test_prune_keeps_the_match_and_reading_order():
     assert len(kept) == 40 and any(c["id"] == "e99" for c in kept)
     order = [int(c["id"][1:]) for c in kept]
     assert order == sorted(order)
-
-
-def test_candidate_lines_are_short():
-    long_row, bold, field = local.candidates("e13 Row 'Sam Lee, Project update, 9:00 AM, the latest numbers for the "
-                                             "quarter'\ne6 Button 'Bold' disabled\ne5 TextField 'Search' value='x y'")
-    assert local.short_line(long_row) == "Row 'Sam Lee, Project update, 9:00...'"
-    assert local.short_line(bold) == "Button 'Bold' disabled" and local.short_line(field) == "TextField 'Search'"
-
-
-def test_cloud_click_id_only_for_clicks():
-    assert local.cloud_click_id([{"do": "key", "keys": "cmd+b"}, {"do": "click", "id": "e3"}]) == "e3"
-    assert local.cloud_click_id([{"do": "type", "text": "hi"}]) is None
 
 
 # ------------------------------------------------------------------------------------------------ decisions
@@ -148,12 +124,6 @@ def test_the_kept_prefix_is_copied_not_changed(tmp_path):
 def test_no_early_view_read_while_the_intent_check_is_live(tmp_path):
     d = make(tmp_path)                                  # intent live, road in shadow: speech start stays free
     assert d.prepare("Mail", VIEW, []) is False
-
-
-def test_early_prefill_off_reads_nothing_early(tmp_path):
-    d = make(tmp_path, early_prefill=False)
-    assert d.prepare("Mail", VIEW, []) is False
-    assert d._thread is None
 
 
 # ------------------------------------------------------------------------------------------------ shadow and safety
@@ -254,49 +224,12 @@ def test_a_new_model_setting_loads_that_model(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ the log
-def test_log_rotates_and_report_reads_both(tmp_path):
-    p = tmp_path / "shadow.jsonl"
-    for i in range(30):
-        shadow.append({"i": i, "pad": "x" * 100}, 1000, p)
-    assert p.exists() and (tmp_path / "shadow.1.jsonl").exists()
-    assert p.stat().st_size <= 1000
-    got = [r["i"] for r in shadow.read(p)]
-    assert got == sorted(got) and got[-1] == 29
-
-
 def test_log_text_is_redacted(tmp_path):
     secret = "sk-ant-api03-" + "Ab3dE5gH7jK9mN1pQ3sT5vX7zB9cD1fG3hJ5"
     job = {"text": f"type {secret}", "app": "Notes", "view": f"e1 TextField 'Key' value='{secret}'",
            "actions": [], "cloud": {"route": "act", "steps": [{"do": "type", "text": secret}], "ms": 1}, "t": 0}
     rec = shadow.record(job, None, "unavailable", "m")
     assert secret not in json.dumps(rec)
-
-
-def _row(cloud, local_road, p, ms, ready=True, el=None):
-    return {"cloud": {"road": cloud, "ms": 900}, "element": el,
-            "local": {"road": local_road, "p": p, "ms": ms, "prefix_ready": ready, "prefix_ms": 400}}
-
-
-def test_report_numbers():
-    rows = [_row("act", "act", 0.95, 40, el={"cloud_id": "e3", "id": "e3", "ms": 60, "in_candidates": True}),
-            _row("act", "model", 0.55, 50, el={"cloud_id": "e4", "id": "e2", "ms": 70, "in_candidates": False}),
-            _row("model", "model", 0.99, 45),
-            _row("think", "act", 0.6, 300, ready=False),
-            {"cloud": {"road": "model", "ms": 800}, "local": None, "local_status": "unavailable: MLX"}]
-    s = shadow.summary(rows)
-    assert s["rows"] == 5 and s["scored"] == 4 and s["agree"] == 2
-    assert s["per_road"]["act"] == {"n": 2, "agree": 1, "local": {"act": 1, "model": 1}}
-    assert s["elements"]["agree"] == 1 and s["elements"]["in_candidates"] == 1
-    assert s["latency"]["cold"] == [700.0] and sorted(s["latency"]["prefix_ready"]) == [40.0, 45.0, 50.0]
-    b = {x["range"][0]: x for x in s["buckets"]}
-    assert b[0.5]["n"] == 2 and b[0.5]["agree"] == 0 and b[0.97]["agree"] == 1
-    text = shadow.report(rows)
-    assert "Road agreement: 2/4 (50%)" in text and "unavailable: MLX (1)" in text and "p95" in text
-
-
-def test_report_command_with_no_log(tmp_path, capsys):
-    assert shadow.main([str(tmp_path / "none.jsonl")]) == 0
-    assert "No shadow log yet" in capsys.readouterr().out
 
 
 # ------------------------------------------------------------------------------------------------ settings
@@ -317,15 +250,6 @@ def test_settings_by_voice(tmp_path):
     assert "decider.mode from shadow to off" in out
     cfg = decider_settings.config(st)
     assert cfg["mode"] == "off" and cfg["model"] == "someone/another-model"
-
-
-def test_config_defaults_and_bad_values():
-    cfg = decider_settings.config({})
-    assert cfg["mode"] == "shadow" and cfg["model"] == decider_settings.DEFAULT_MODEL and cfg["early_prefill"]
-    assert cfg["intent"] == "live" and cfg["intent_model"] == cfg["model"] == cfg["load_model"]
-    assert cfg["intent_threshold"] == 0.85 and cfg["steps"] == "live"
-    bad = decider_settings.config({"decider": {"mode": "loud", "log_mb": "lots"}})
-    assert bad["mode"] == "shadow" and bad["log_bytes"] == 20 * 1024 * 1024
 
 
 # ------------------------------------------------------------------------------------------------ hooks

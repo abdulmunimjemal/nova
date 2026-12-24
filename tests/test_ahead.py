@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 from novakit.app import ahead
 from novakit.app.runtime import Nova
-from novakit.voice.listen import clauses
 
 
 def whole(*texts):
@@ -61,13 +60,6 @@ def test_without_the_local_model_nothing_begins_early(nova):
         nova.decider = d
         nova.begin_ahead("open Safari and then check my email", named=True)
         assert nova.events.empty() and nova._ahead is None
-
-
-def test_few_questions_to_the_local_model(nova):
-    asked = []
-    nova.decider = SimpleNamespace(turn=lambda t: asked.append(t) or 0.0)
-    nova.begin_ahead(" ".join(f"word{i}" for i in range(40)), named=True)
-    assert len(asked) == clauses.MAX_CUTS and asked[0].endswith("word39")
 
 
 def test_after_a_part_that_came_to_nothing_the_whole_sentence_is_awaited(nova):

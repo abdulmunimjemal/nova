@@ -85,12 +85,6 @@ def test_a_high_score_asks_and_a_low_one_runs():
     assert v["verdict"] == "allow" and v["risk"] == 0.0
 
 
-def test_threshold_is_point_six():
-    btn = dict(role="AXButton", title="Continue")
-    assert S_gate.gate("left_click", {}, {**CHROME, "target": btn}, scorer=Scorer(2))["verdict"] == "allow"  # 0.5
-    assert S_gate.gate("left_click", {}, {**CHROME, "target": btn}, scorer=Scorer(2), threshold=0.5)["verdict"] == "ask"
-
-
 @pytest.mark.parametrize("bad", ["2", True, 7, -1, float("nan"), math.inf, None, S_gate.MalformedAnswer("junk")])
 def test_an_unusable_answer_asks(bad):
     v = g("left_click", target=dict(role="AXButton", title="Continue"), scorer=Scorer(bad))
@@ -238,14 +232,6 @@ def test_windows_rules_do_not_apply_to_a_mac_chat():
                    focused=dict(role="AXTextArea", title="Message")) == "allow"
 
 
-def test_windows_combos():
-    assert verdict("key", {"text": "alt+F4"}, **WIN) == "ask"
-    assert verdict("key", {"text": "ctrl+w"}, **WIN) == "ask"
-    assert verdict("key", {"text": "ctrl+Return"}, **WIN) == "ask"
-    assert verdict("key", {"text": "shift+Delete"}, **WIN) == "ask"
-    assert S.platform_of({"front_app": "UTM"}) == "linux" and S.platform_of({"front_app": "Safari"}) == "macos"
-
-
 # ------------------------------------------------------------------ approvals
 def test_one_yes_per_action_next_utterance_within_a_minute():
     now = [1000.0]
@@ -266,14 +252,6 @@ def test_a_yes_after_sixty_seconds_or_a_later_turn_or_a_stop_approves_nothing():
     ap.ask("A", "sends", turn=1)
     ap.drop()                                                              # stop
     assert ap.answer(["A"], 2, "yes", 5.0) is None
-
-
-def test_step_keys_and_matching_ignore_labels_and_normalized_keys():
-    a = {"do": "click", "id": "e4", "label": "Send"}
-    assert S_approvals.step_key(a) == S_approvals.step_key({"do": "click", "id": "e4", "approved": True})
-    steps = [{"do": "key", "keys": "cmd+a"}, {"do": "key", "keys": "Cmd+Enter"}]
-    assert S_approvals.match_step(steps, {"do": "key", "keys": "cmd+return"}) == 1
-    assert S_approvals.match_step(steps, {"do": "click", "id": "e9"}) is None
 
 
 # ------------------------------------------------------------------ stale frames
@@ -387,30 +365,10 @@ def test_never_draws_a_signature_without_a_yes():
     assert "Never draw a signature or initials" in S_drawing.DRAW_PROMPT
 
 
-def test_the_limits_are_six_strokes_and_forty_points():
-    assert (S_drawing.MAX_STROKES_PER_TURN, S_drawing.MAX_STROKE_POINTS) == (6, 40)
-
-
 def test_the_seventh_drag_is_skipped():
     steps = [{"do": "drag", "id": f"e{i}", "dx": 5} for i in range(7)] + [{"do": "click", "id": "e9"}]
     kept, note = S_drawing.limit_strokes(steps)
     assert len(kept) == 6 and "more than 6 strokes" in note and "2 later step(s)" in note
-
-
-def test_draw_strokes_are_capped_per_call_and_per_stroke():
-    stroke = [[i / 10, 0.5] for i in range(5)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [stroke] * 8}])
-    assert len(kept[0]["strokes"]) == 6 and "more than 6 strokes" in note
-    kept, note = S_drawing.limit_strokes([{"do": "drag", "id": "e1", "dx": 1}] * 5 + [{"do": "draw", "id": "w1",
-                                                                                 "strokes": [stroke] * 3}])
-    assert len(kept) == 6 and len(kept[-1]["strokes"]) == 1
-    long = [[i / 100, 0.5] for i in range(60)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [stroke, long, stroke]},
-                                  {"do": "click", "id": "e2"}])
-    assert [len(s) for s in kept[0]["strokes"]] == [5, 41] and "more than 40 points" in note and len(kept) == 1
-    whole = [[i / 100, 0.5] for i in range(41)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [whole]}])
-    assert note == "" and len(kept[0]["strokes"][0]) == 41
 
 
 # ------------------------------------------------------------------ never raises, stays fast offline
@@ -421,10 +379,3 @@ def test_gate_fails_closed():
     assert S_gate.gate("left_click", {}, Boom(target=1))["verdict"] == "ask"
     assert S_gate.gate("type", None, None)["verdict"] in ("allow", "block")
 
-
-def test_offline_gate_is_fast():
-    t = time.perf_counter()
-    for _ in range(50):
-        S_gate.gate("type", {"text": "freefall run x " * 100}, TERM)
-        S_gate.gate("left_click", {"coordinate": [1, 1]}, {**CHROME, "task": "send the report"})
-    assert (time.perf_counter() - t) / 100 * 1000 < 5

@@ -28,7 +28,7 @@ from novakit.core.log import log
 from novakit.hands.displays import screen_layout
 from novakit.brain.prompts import said_block
 from novakit.voice.listen import own_voice
-from novakit.voice.listen.wake import called_in, wake_match, wake_maybe
+from novakit.voice.listen.wake import called_in, names_it, wake_match, wake_maybe
 from novakit.core import user as user_profile
 from novakit.brain import providers
 
@@ -58,6 +58,7 @@ class Heard:
     named: bool = False                     # with the wake word; rest: what came after it
     rest: str | None = None
     near: bool = False                      # something like the wake word
+    after_name: bool = False                # just after its name was said on its own ("Nova." ... "open my mail")
     tail: bool = False                      # the end of the sentence that sent Nova to sleep
     asked_line: str = ""                    # Nova's question, when these words may answer it
     order: Any = None                       # an order to Nova itself (novakit/brain/decide/orders.py)
@@ -65,6 +66,8 @@ class Heard:
     yes: bool = False
     wrong: str = ""                         # the words say that the last step was not it
     chatting: bool = False
+    was_fresh: bool = False                 # the front app's view was still to be given when these words came
+    told_once: bool = False                 # the request carries something that is said only once (a stop, a drawing event)
 
     def __post_init__(self):
         spec = self.spec or {}
@@ -77,8 +80,13 @@ def _text(words: str) -> dict:
     return {"type": "text", "text": words}
 
 
+PASSED_S = 600.0                # how long talk that was left alone still says what the next words are: a room, or a first half
+
+
 class LoopMixin:
     """Nova: the main loop and sleep."""
+    name_only_at = 0.0                      # when its name was last said on its own, with nothing after it
+
 
     def run_live(self) -> str:
         """Live mode (live.provider set): one realtime speech-to-speech session takes the microphone until it
@@ -152,10 +160,11 @@ class LoopMixin:
             if minutes > 0:
                 self.quiet_for(minutes)
             self.asleep_until = self.quiet_until if minutes > 0 else float("inf")
+            self.reminders_wake = bool(getattr(self.brain, "sleep_reminders", False))
         self.awake_until = 0
         self.listener.show_level = False
         self.overlay.state("sleeping")
-        self.brain.sleep_requested, self.brain.sleep_minutes = False, 0.0
+        self.brain.sleep_requested, self.brain.sleep_minutes, self.brain.sleep_reminders = False, 0.0, False
 
     def _watch_loop(self, every: float = 10.0, stall: float = 90.0, sleep=time.sleep, dump=None):
         """The main loop takes every request. If it has not come round for `stall` seconds and Nova is not in
@@ -235,13 +244,15 @@ class LoopMixin:
                 pass
 
     def _nothing_heard(self):
-        """Half a second with no event: asleep once the follow-up window is over, unless there is a reason to stay."""
+        """Half a second with no event: asleep once the follow-up window (stay_awake_min) is over, so after a quiet while,
+        or after talk that was not for Nova, only its name wakes it. Being at the Mac no longer holds it awake (that kept
+        an evening of room talk going to the model, 20 Dec 2026)."""
         if self.active_idle_check():
             return
         if not (self.awake_until and time.time() > self.awake_until and not self.audio.speaking
                 and not self.listener.in_speech and not self.busy):
             return
-        if self.listening_active() or self.still_with_me():    # listening to everything: stays awake until idle
+        if self.listening_active():    # listening to everything: stays awake until idle
             self.awake_until = time.time() + 30
             return
         log("  (asleep)")
@@ -377,7 +388,7 @@ class LoopMixin:
         h.tail = bool(self.told_asleep() and (self.begun(h.spec) or {}).get("ran"))
         if h.named or h.ptt or h.typed:
             self.called()
-        elif self.told_asleep() and not h.near and not h.tail:
+        elif self.told_asleep() and not h.tail:            # asleep, only its name wakes it, never a near miss
             log(f"  (told to sleep: not answered, {len(h.text.split())} words)")
             return False
         elif self.is_quiet() and not h.tail:
@@ -473,7 +484,11 @@ class LoopMixin:
                 if not h.tail:
                     self.awake_until = time.time() + self.follow_up_s()
                 return False
-        self.no_name = not (h.named or h.ptt or h.typed or h.gated or h.active)  # for Nova: fillers at once, no re-check
+        # For Nova: fillers at once, no re-check, and never marked "without your name".
+        # Its name on its own ("Nova."), then the request: that request was called for by name too.
+        h.after_name = time.time() - self.name_only_at < self.follow_up_s() and not h.named
+        self.name_only_at = 0.0
+        self.no_name = not (h.named or h.after_name or h.ptt or h.typed or h.gated or h.active or names_it(h.said))
         self.wake_named = h.named and not h.near and not h.typed       # "Hey Nova, ...": the filler plays with no wait
         self.keep_voice(h.audio)
         h.yes = bool(h.order and h.order.yes and h.asked_line)
@@ -486,6 +501,7 @@ class LoopMixin:
         self.listener.show_level = not h.tail
         if not query:                 # just "Hey Nova"
             log(f"you: {h.text}")
+            self.name_only_at = time.time()
             self.overlay.state("waking")
             wake_clips = [c for c in (self.ack, getattr(self, "here", None)) if c is not None]
             if wake_clips:                     # made ahead of time: plays at once, before any model call
@@ -524,7 +540,7 @@ class LoopMixin:
             if ctx.get("view"):
                 self.brain.last_view = ctx["view"]
                 content.append(_text("The front app right now (ids work with act):\n" + ctx["view"]))
-            self.fresh_session = False      # the next real request still gets the front app's view
+            h.was_fresh, self.fresh_session = self.fresh_session, False     # the next real request still gets the front app's view
             content.append(_text("What " + user_profile.name() + " had in front of them lately (app: window "
                                  "or page):\n" + self.activity.recent(20, 6)))
         note = getattr(self, "stop_note", None)
@@ -535,11 +551,17 @@ class LoopMixin:
         elif note:
             content.append(_text(f"[{user_profile.fill("{User}")} stopped you. Drop what you were doing unless "
                                  "they ask for it again. If these words ask for nothing else, reply [silent].]"))
-        if getattr(self, "wiring", None):
-            content.extend(self.wiring.feedback_blocks())   # drawings the user cleared, dismissed or moved
+        drawn = self.wiring.feedback_blocks() if getattr(self, "wiring", None) else []   # drawings cleared, dismissed or moved
+        content.extend(drawn)
+        h.told_once = bool(note or drawn)
+        if found := self.recall_ahead(h.query):
+            content.append(_text(found))
+        content.extend(self.screen_ahead(h.query, h.chatting))
+        if before := self.passed_words():
+            content.append(_text(before))
         # The words come last; what is said about them goes right before them.
         content.append(_text(said_block(h.query, self.no_name and note != "wait", typed=h.typed,
-                                        called=h.named or h.ptt and h.audio is not None,
+                                        called=h.named or h.after_name or h.ptt and h.audio is not None,
                                         stranger=h.voice_hint == "other")))
         if h.ahead:
             content.insert(-1, _text(STILL_TALKING))
@@ -614,6 +636,25 @@ class LoopMixin:
                                  "stopped here. Continue from this state, do not start over]\n" + rlog[:6000]))
         return False
 
+    def passed_words(self) -> str:
+        """What was said near the Mac in the last minutes and left alone, as one line for the next request. Measured on a real
+        evening, 20 Dec 2026: room talk left alone 29 of 40 times (33 with every line kept as a silent turn), a request to
+        Nova met with silence 0 of 20 times (5)."""
+        said = [f'"{words}"' for at, words in self._passed if time.time() - at < PASSED_S]
+        return (f"[There is talk near you that is not for you; you have left {len(said)} such sentences alone, the last ones: "
+                f"{'; '.join(said[-4:])}]") if said else ""
+
+    def _leave_out(self, h: Heard):
+        """Words that were not for Nova do not stay in the conversation. An evening of them (74 of 85 turns on 20 Dec 2026)
+        taught the model to stay silent when it was asked something, and each was paid for again with every request."""
+        if not h.ahead:                   # a begun part comes again with the whole sentence (whole_of)
+            self._passed.append((time.time(), h.query))
+        turn = self.brain.history[self._turn_start:]
+        ran = any(b.get("type") == "tool_result" for m in turn if m["role"] == "user" for b in m["content"])
+        if turn and not ran and not h.told_once:
+            del self.brain.history[self._turn_start:]
+            self.fresh_session = self.fresh_session or h.was_fresh
+
     def _after_turn(self, h: Heard, r: str | None):
         """The turn is over (r: what converse returned): what was learned, what was said meanwhile, awake or asleep."""
         self.brain.finish_recording(r is None)
@@ -628,6 +669,7 @@ class LoopMixin:
             self.brain.begin_session()
             self.fresh_session = True
         if r == "silent":                 # not meant for Nova: no reply, and the window is not extended
+            self._leave_out(h)
             self.overlay.state("listening" if self.listening_active() or time.time() < self.awake_until else "sleeping")
             self.ahead_failed()
             self.drop_injected()          # and nothing said along with it
@@ -636,6 +678,7 @@ class LoopMixin:
                 self.go_to_sleep("you asked to be left alone")
                 log("  (asleep)")
             return
+        self._passed.clear()
         self.last_active = time.time()
         for _ in range(3):                # said while Nova was finishing: handle it now
             leftover = self.take_injected()

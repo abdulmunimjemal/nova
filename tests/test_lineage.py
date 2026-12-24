@@ -47,7 +47,7 @@ def test_compacted_conversation_reads_back_whole_from_either_id(store):
     assert [m["text"] for m in store.lineage_messages(a)] == texts
     mem, sk = Memory(store.path.parent / "m"), Skills(store.path.parent / "s")
     for sid in (a, b):
-        r = run_memory_tool("search_history", {"query": "", "session_id": sid, "around_message_id": 0},
+        r = run_memory_tool("recall", {"queries": [], "about": "", "from_date": "", "to_date": "", "include_past": False, "session_id": sid, "around_message_id": 0},
                             mem, sk, store)
         assert "Let's plan the Northwind booth" in r and "Ordered the carpet." in r and "2 parts" in r
 
@@ -82,10 +82,10 @@ def test_scroll_window_crosses_the_split(store):
         "Ordered the carpet."]
     assert store.messages_around(999999) == []
     mem, sk = Memory(store.path.parent / "m"), Skills(store.path.parent / "s")
-    r = run_memory_tool("search_history", {"query": "ignored", "session_id": 0, "around_message_id": target},
+    r = run_memory_tool("recall", {"queries": ["ignored"], "about": "", "from_date": "", "to_date": "", "include_past": False, "session_id": 0, "around_message_id": target},
                         mem, sk, store)
     assert f"around [{target}]" in r and "Ordered the carpet." in r and "Book a table" not in r
-    hit = run_memory_tool("search_history", {"query": "\"carpet too\"", "session_id": 0, "around_message_id": 0},
+    hit = run_memory_tool("recall", {"queries": ["\"carpet too\""], "about": "", "from_date": "", "to_date": "", "include_past": False, "session_id": 0, "around_message_id": 0},
                           mem, sk, store)
     assert f"message {target}" in hit
 

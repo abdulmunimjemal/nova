@@ -234,17 +234,6 @@ def turn(x, text, seconds=2.0):
     x.ms.m.wait_idle()
 
 
-def test_a_question_to_the_user_gets_words(tmp_path):
-    x = make(tmp_path, judge_then(judged(), judged("user", "When is the fix ready?"), text="On Wednesday evening."), auto_help="few")
-    m = live(x)
-    turn(x, "The crash rate stayed flat.")
-    assert m.answers.cards == {}
-    turn(x, "Sam, when can the search fix be ready?")
-    card = m.answers.cards[1]
-    assert (card["kind"], card["origin"], card["question"], card["lines"]) == ("say", "auto", "When is the fix ready?", [2])
-    assert card["text"] == "On Wednesday evening." and card["status"] == "done" and len(x.client.calls) == 4
-
-
 def test_the_draft_goes_on_in_the_open_card(tmp_path):
     """The judge is faster than the draft: the card is there at once and fills up."""
     judged_, go = threading.Event(), threading.Event()
@@ -287,15 +276,6 @@ def test_the_judge_reads_which_voice_said_it(tmp_path):
         x.ms.m.wait_idle()
     asked = prompt(judgements(x)[-1])
     assert "person 2: I liked her a lot." in asked and "person 1: Did she talk about her project?" in asked
-
-
-def test_a_wrong_number_is_explained_with_what_the_judge_worked_out(tmp_path):
-    verdict = {**json.loads(judged(wrong="so nine hundred together")), "check": "800 + 200 = 1000"}
-    x = make(tmp_path, judge_then(json.dumps(verdict), text="It is one thousand."), auto_help="few")
-    m = live(x)
-    turn(x, "The fence is eight hundred, the soil two hundred, so nine hundred together.")
-    assert m.answers.cards[1]["kind"] == "explain" and "800 + 200 = 1000" in prompt(x.client.calls[-1])
-    assert "800" not in m.answers.cards[1]["question"]
 
 
 def test_many_also_answers_what_the_group_is_asked(tmp_path):

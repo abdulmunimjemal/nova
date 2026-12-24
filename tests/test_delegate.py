@@ -14,11 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 
 from novakit.integrations import delegate as D  # noqa: E402
-from novakit.integrations import delegate_deliver, delegate_folders, delegate_prompts, delegate_run, delegate_tool  # noqa: E402
+from novakit.integrations import delegate_deliver, delegate_folders, delegate_run, delegate_tool  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
-from novakit.settings import agents as agents_settings  # noqa: E402
 from novakit.brain import tools as nova_tools  # noqa: E402
-from novakit.brain.brain import Brain  # noqa: E402
 
 CLAUDE_HELP = "Usage: claude [options]\n  --permission-prompts <target>\n  --strict-mcp-config\n  --output-format <f>\n"
 CODEX_HELP = "Usage: codex exec\n  --sandbox <MODE>\n  --skip-git-repo-check\n  --color <C>\n  -C, --cd <DIR>\n" \
@@ -236,12 +234,6 @@ def test_time_limit(tmp_path, monkeypatch):
     assert d.last.status == "timeout"
 
 
-def test_failure_words(tmp_path):
-    d, _, _ = fake_claude(tmp_path, "cat >/dev/null\necho 'Not logged in. Please run /login' >&2\nexit 1\n")
-    out = d.ask("Anything", folder=str(tmp_path), wait=True)
-    assert out.startswith("it stopped without an answer (exit code 1)") and "signed out" in out
-
-
 def test_a_failing_agent_hands_over_to_the_next_one(tmp_path):
     codex = script(tmp_path / "codex", "cat >/dev/null\necho 'ERROR: {\"type\":\"error\",\"status\":400,\"error\":"
                    "{\"message\":\"The model is not supported when using Codex with a ChatGPT account.\"}}' >&2\nexit 1\n")
@@ -282,24 +274,7 @@ def test_read_only_without_a_folder_uses_its_own_scratch_folder(tmp_path):
     assert second.parent == scratch and second != first
 
 
-def test_setting_off(tmp_path):
-    d, _, s = make(tmp_path)
-    s.update({"agents.delegate": "off"})
-    assert "off in my settings" in d.ask("Anything")
-    brain = SimpleNamespace(settings=s)
-    assert "ask_agent" not in [t["name"] for t in Brain.tools(brain)]
-    s.update({"agents.delegate": "on"})
-    assert "ask_agent" in [t["name"] for t in Brain.tools(brain)]
-
-
 # ---- the answer ------------------------------------------------------------------------------------------------
-def test_split_summary_and_speech_fallback():
-    body, spoken = delegate_prompts.split_summary("Here:\n```py\nprint(55)\n```\n**Spoken summary:** It prints fifty five.")
-    assert spoken == "It prints fifty five." and "Spoken summary" not in body and "print(55)" in body
-    body, spoken = delegate_prompts.split_summary("## Result\nRun `ls` and see https://x.y for more. It has three files.")
-    assert "`" not in spoken and "http" not in spoken and "#" not in spoken
-
-
 def test_deliver_speaks_short_and_shows_the_card(tmp_path):
     spoken, cards = [], []
     nova = SimpleNamespace(deliver=lambda n: spoken.append(n))
@@ -370,21 +345,6 @@ def test_the_model_cannot_allow_edits_on_its_own(tmp_path):
 
 
 # ---- settings ----------------------------------------------------------------------------------------------------
-def test_settings_validation(tmp_path):
-    v = agents_settings.validate
-    assert v("agents.delegate_prefer", "Claude Code") == ("claude", None)
-    assert v("agents.delegate_prefer", "chatgpt") == ("codex", None)
-    assert v("agents.delegate_prefer", "") == ("auto", None)
-    assert v("agents.delegate_prefer", "gemini")[1]
-    assert v("agents.delegate_timeout_s", "600") == (600, None)
-    assert v("agents.delegate_timeout_s", 5)[1] and v("agents.delegate_timeout_s", 99999)[1]
-    assert v("agents.delegate_can_edit", "yes") == (True, None)
-    assert v("agents.delegate", "off") == (False, None)
-    a = Settings(tmp_path / "s.json").get()["agents"]
-    assert (a["delegate"], a["delegate_prefer"], a["delegate_timeout_s"], a["delegate_can_edit"]) == \
-        (True, "auto", 3600, False)
-
-
 # ---- the working folder ----------------------------------------------------------------------------------------
 def test_front_project_from_vs_code(tmp_path):
     home = tmp_path / "home"

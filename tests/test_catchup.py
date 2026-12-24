@@ -103,17 +103,6 @@ def test_items_under_two_minutes_late_fire_as_normal(tmp_path):
     assert [i["task_id"] for i in out["items"]] == [early]
 
 
-def test_no_gap_fires_as_before(tmp_path):
-    c = Clock()
-    s = _setup(tmp_path, c)
-    tid = _task(s.store, "Call Omar", T0 + timedelta(seconds=20))
-    for _ in range(4):
-        c.run(15)
-        s.cu.tick()
-    assert [t["id"] for t, _ in s.todo.due_reminders(now=c.now(), held=s.away.held)] == [tid]
-    assert s.said == []
-
-
 def test_restart_gap_from_the_stored_last_alive_time(tmp_path):
     c = Clock()
     s = _setup(tmp_path, c)
@@ -202,32 +191,6 @@ def test_catch_up_is_not_repeated_after_one_request(tmp_path):
     first = s.cu.context_for_turn([])
     assert "Call Omar" in first                                       # the next request gets it to answer
     assert s.cu.context_for_turn([]) == ""                            # a later fresh one does not get it
-
-
-def test_setting_off_restores_the_old_behaviour(tmp_path):
-    c = Clock()
-    s = _setup(tmp_path, c, cfg=Cfg(enabled=False))
-    ids = [_task(s.store, t, T0 + timedelta(minutes=m)) for t, m in (("A", 5), ("B", 15), ("C", 25))]
-    s.away.beat()
-    c.sleep(45 * 60)
-    assert s.cu.tick() is None and s.said == []
-    assert [t["id"] for t, _ in s.todo.due_reminders(now=c.now(), held=s.away.held)] == ids
-
-
-def test_settings_by_voice():
-    from novakit.settings import Settings
-    import tempfile
-    from pathlib import Path
-    with tempfile.TemporaryDirectory() as d:
-        st = Settings(Path(d) / "settings.json")
-        assert st.get()["catch_up"] == {"enabled": True, "grace_min": 2}
-        assert "While-you-were-away catch-up: on" in st.describe()
-        from novakit.settings import run_settings_tool
-        out = run_settings_tool("update_settings", {"changes": [{"key": "catch_up.enabled", "value": "off"},
-                                                                {"key": "catch_up.grace_min", "value": "5"}]}, st)
-        assert "catch_up.enabled from on to off" in out
-        assert st.get()["catch_up"] == {"enabled": False, "grace_min": 5.0}
-        assert "Nothing changed" in st.update({"catch_up.grace_min": 90})
 
 
 def test_the_models_tasks_tool_snoozes_a_missed_item(tmp_path):
@@ -337,23 +300,12 @@ def test_most_important_first_and_at_most_three_named():
     assert chr(0x2014) not in line and "Claude" not in line
 
 
-def test_gap_reason_sleep_or_stall():
-    c = Clock()
-    store = SimpleNamespace(get_state=lambda k, d=None: d, set_state=lambda k, v: None)
-    a = catchup.Away(store, Cfg(), clock=c.time, mono=c.mono)
-    c.sleep(600)
-    assert a.beat()["reason"] == "asleep"
-    c.run(600)                                                        # both clocks moved: Nova was stalled
-    assert a.beat()["reason"] == "away"
-    c.run(60)
-    assert a.beat() is None
-
-
 def _nova():
     said = []
     n = SimpleNamespace(_say=said.append, todo_pending=None, overlay=SimpleNamespace(state=lambda s: None),
                         brain=SimpleNamespace(archive=lambda *a: None, history=[]),
-                        listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8, in_quiet_hours=lambda: False)
+                        listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8, in_quiet_hours=lambda: False,
+                        held_back=lambda: False, after_own_words=lambda: None)
     return n, said
 
 

@@ -45,7 +45,8 @@ TOOL = {
         "dates. When the times have to be looked up, because they change from day to day, with the place or with what "
         "somebody announces: find_times says in words exactly which times to find (what they are, which of them, how long "
         "before or after), and they are searched right now, for where the user is, and kept up to date from then on. Name a "
-        "place in it only when they named one, never today's date, and do not look the times up yourself first. again_min: say it again every so many minutes until they say it is done. Work out what "
+        "place in it only when they named one, never today's date, and do not look the times up yourself first. again_min: say it again every so many minutes until they say it is done. wakes: true only when they say it may speak "
+        "even while you sleep (then you sleep on after it). Work out what "
         "you can from what you know about them; ask only what you cannot know and what changes the result, in one short "
         "question, before you add it. After adding, tell them the next times from the answer in a few words, and that they "
         "can change anything. update (id and only what changes; skip leaves out single days), remove, pause, resume, done (id: "
@@ -72,6 +73,7 @@ TOOL = {
             "required": ["at"]}},
         "find_times": {"type": "string"},
         "again_min": {"type": "integer"},
+        "wakes": {"type": "boolean"},
         "skip": {"type": "array", "items": {"type": "string"}, "description": "Days to leave out, 2026-03-14."}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -129,7 +131,7 @@ READ: dict[str, Callable[[Any], Any]] = {
     "month_days": lambda v: _numbers(v, 1, 31, "no such day of the month", also=(-1,)),
     "months": lambda v: _numbers(v, 1, 12, "no such month"),
     "every_min": lambda v: max(0, int(v or 0)), "every_days": lambda v: max(0, int(v or 0)),
-    "again_min": lambda v: max(0, int(v or 0)),
+    "again_min": lambda v: max(0, int(v or 0)), "wakes": bool,
     "start": lambda v: str(date.fromisoformat(str(v)[:10])) if v else "",
     "until": lambda v: str(date.fromisoformat(str(v)[:10])) if v else "",
     "skip": lambda v: sorted({str(date.fromisoformat(str(x)[:10])) for x in v or []}),
@@ -189,7 +191,7 @@ def words(i: dict, now: datetime) -> str:
     nxt = times(i, now, now + LOOK_AHEAD, 6)
     what = f"do: {i['do']}" if i.get("do") else f"say \"{i['say']}\"" if i.get("say") else "say its own words each time"
     rule = {k: i[k] for k in ("times", "every_min", "between", "days", "month_days", "months", "every_days", "start", "until",
-                              "skip", "again_min", "find_times") if i.get(k)}
+                              "skip", "again_min", "find_times", "wakes") if i.get(k)}
     out = [f"{i['id']}. {i['title']}" + (" (paused)" if i.get("paused") else "") + f": {what}"]
     if rule:
         out.append("rule " + json.dumps(rule, ensure_ascii=False))
@@ -198,6 +200,12 @@ def words(i: dict, now: datetime) -> str:
     if i.get("problem"):
         out.append(f"the times could not be found: {i['problem']}")
     out.append("next: " + ("; ".join(todo_mod.say_when(t, now) + (f" ({s})" if s else "") for t, s in nxt) or "none"))
+    passed = times(i, now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1), now)[-8:]
+    if passed:                  # what is due already and what is not yet, so nothing upcoming is called undone
+        got = {(d.get("for") or "")[:16] for d in i.get("done") or []}
+        out.append("due earlier today: " + "; ".join(f"{t:%H:%M}" + (f" ({s})" if s else "")
+                                                     + (" done" if t.isoformat()[:16] in got else " not done")
+                                                     for t, s in passed))
     if i.get("waiting"):
         out.append(f"waiting for them to say it is done, since {i['waiting']['at'][11:16]}")
     if i.get("done"):

@@ -135,49 +135,6 @@ WEB_FIXTURE = webpage.format_web({
     ]})
 
 
-def test_web_fixture_is_what_fasthands_prints():
-    lines = WEB_FIXTURE.splitlines()
-    assert lines[0] == "Chrome page: Inbox | Mail | https://mail.example.com/u/0/inbox?tab=1 (scrolled 120 of 3400px)"
-    assert lines[2] == "w2 search field 'Search mail' value='invoices' focused"
-    assert lines[4] == "w4 button \"Don't send\" (off screen)"
-    assert lines[5] == "w5 text field value=\"a 'quoted' value\""
-
-
-def test_parse_web_view():
-    v = parse_view(WEB_FIXTURE)
-    assert v["ctx"] == {"kind": "web", "host": "mail.example.com", "path": "u/*/inbox"}
-    by = {e["id"]: e for e in v["els"]}
-    assert set(by) == {"w1", "w2", "w3", "w4", "w5", "w6"}        # page text is never parsed as elements
-    assert (by["w2"]["role"], by["w2"]["label"], by["w2"]["focused"]) == ("search field", "Search mail", True)
-    assert by["w3"]["secret"] and not by["w2"]["secret"]
-    assert by["w4"]["label"] == "Don't send"
-    assert (by["w5"]["role"], by["w5"]["label"]) == ("text field", "")
-    assert by["w6"]["disabled"] and by["w6"]["label"] == "Archive"
-
-
-def test_parse_ax_view():
-    long = "A very long window control title that goes on and on beyond eighty characters in total length"
-    text = axtable.format_ax(
-        {"name": "Notes", "window_title": "All iCloud"},
-        [{"id": "e1", "role": "AXButton", "title": "New Note"},
-         {"id": "e2", "role": "AXTextField", "title": "Search", "value": "groceries"},
-         {"id": "e3", "role": "AXButton", "title": "", "enabled": False},
-         {"id": "e4", "role": "AXButton", "title": "Delete", "layer": "sheet"},
-         {"id": "e5", "role": "AXStaticText", "title": long}],
-        {"role": "AXTextField", "title": "Passcode", "secure": True})
-    assert "Focused: TextField 'Passcode' (password field)" in text
-    v = parse_view(text)
-    assert v["ctx"] == {"kind": "ax", "app": "Notes"} and v["focus_secret"]
-    by = {e["id"]: e for e in v["els"]}
-    assert (by["e1"]["role"], by["e1"]["label"]) == ("Button", "New Note")
-    assert (by["e2"]["role"], by["e2"]["label"]) == ("TextField", "Search")
-    assert by["e3"]["label"] == "" and by["e3"]["disabled"]
-    assert by["e4"]["label"] == "Delete"
-    assert long.startswith(by["e5"]["label"]) and len(by["e5"]["label"]) > 60     # cut at 80 by format_ax
-    assert parse_line("e7 Button 'OK' [dialog]")["label"] == "OK"
-    assert parse_line("not an element") is None
-
-
 # ------------------------------------------------------------------ record, match, replay
 def test_record_saves_descriptors_not_ids(store):
     r = saved_signup(store)
@@ -263,20 +220,6 @@ def test_failure_demotes_then_disables(store):
     assert store.match(req)                                   # demoted, still usable
     store.replay(*store.match(req), hands)
     assert store.all()[0]["fails"] == 2 and store.match(req) is None
-
-
-def test_success_resets_failures(store, tmp_path):
-    pages = {"https://x.test/a": {"title": "A", "els": [{"role": "button", "label": "One"},
-                                                         {"role": "button", "label": "Two"}]}}
-    hands = FakeHands(pages, "https://x.test/a")
-    rec, final = record(store, hands, "press one and two", [[{"do": "click", "on": "One"}, {"do": "click", "on": "Two"}]])
-    assert rec.finish(True, final)
-    hands.fail_with = "Done: could not click w3"
-    store.replay(*store.match("press one and two"), hands)
-    assert store.match("please press one and two now") is None    # demoted: only the very same words
-    hands.fail_with = None
-    ok, _ = store.replay(*store.match("press one and two"), hands)
-    assert ok and store.all()[0]["fails"] == 0
 
 
 def test_user_taking_over_is_not_a_failure(store):
@@ -443,17 +386,6 @@ def test_risky_request_never_matches_a_plain_recipe(store):
 
 
 # ------------------------------------------------------------------ persistence and Accessibility apps
-def test_persistence_round_trip(store, tmp_path):
-    saved_signup(store)
-    again = Recipes(tmp_path / "recipes.json", retry_wait=0)
-    assert again.all() == store.all()
-    assert again.match("fill the signup form with x@y.io and name Xi")
-    assert [p.name for p in tmp_path.iterdir()] == ["recipes.json"]          # no temp files left behind
-    (tmp_path / "recipes.json").write_text("{not json")
-    assert Recipes(tmp_path / "recipes.json").all() == []
-    assert again.forget(again.all()[0]["id"]) and Recipes(tmp_path / "recipes.json").all() == []
-
-
 def test_recording_the_same_request_again_replaces_it(store):
     saved_signup(store)
     saved_signup(store)

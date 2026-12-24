@@ -22,6 +22,8 @@ import json
 import re
 import threading
 
+from novakit.hands import actgrammar
+
 MAX_PENDING = 256
 
 
@@ -152,8 +154,12 @@ class StreamGuard:
 
 
 # ------------------------------------------------------------------ incremental act input
+STEP_LISTS = ("steps", "then")      # an act call's step lists, run in this order
+
+
 class StepParser:
-    """Feeds the act tool's partial JSON; returns each complete step object of "steps" as it closes."""
+    """Feeds the act tool's partial JSON; returns each complete step object of "steps" and then "then" as it
+    closes."""
 
     def __init__(self):
         self.buf = ""
@@ -187,7 +193,7 @@ class StepParser:
             if c == '"':
                 self.in_str, self.str_start = True, self.i
             elif c in "{[":
-                if c == "[" and len(self.stack) == 1 and self.key == "steps" and not self.expect_key:
+                if c == "[" and len(self.stack) == 1 and self.key in STEP_LISTS and not self.expect_key:
                     self.steps_depth = 2          # inside the steps array the stack is ["{", "["]
                 if c == "{" and self.steps_depth is not None and len(self.stack) == self.steps_depth:
                     self.obj_start = self.i       # a step object directly inside the steps array
@@ -347,7 +353,7 @@ class StreamedAct:
                 self._cv.wait(0.05)
         if self._worker is not None:
             self._worker.join(timeout=0.1)
-        steps = (final_input or {}).get("steps")
+        steps = actgrammar.with_then(final_input or {}).get("steps")
         if isinstance(steps, str):
             try:
                 steps = json.loads(steps)

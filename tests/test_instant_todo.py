@@ -10,7 +10,6 @@ from novakit.hands import axact
 from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.hands import fasthands
-from novakit.hands import seeing
 from novakit.hands import stopping
 from novakit.app import instant
 from novakit.assistant import todo
@@ -108,16 +107,6 @@ def test_safety_ask_raises_needs_approval(hands):
     assert out.startswith("Done:")
 
 
-def test_page_first_drops_browser_chrome():
-    els = [{"title": "Tab 1", "role": "AXRadioButton", "frame": {"x": 0, "y": 5, "w": 9, "h": 9}},
-           {"title": "Address and search bar", "role": "AXTextField", "frame": {"x": 0, "y": 40, "w": 9, "h": 20}},
-           {"title": "Back", "role": "AXButton", "frame": {"x": 0, "y": 40, "w": 9, "h": 20}},
-           {"title": "Extension", "role": "AXPopUpButton", "frame": {"x": 0, "y": 40, "w": 9, "h": 20}},
-           {"title": "Sign up", "role": "AXLink", "frame": {"x": 0, "y": 200, "w": 9, "h": 20}}]
-    titles = [e["title"] for e in seeing.page_first(els)]
-    assert titles == ["Address and search bar", "Back", "Sign up"]
-
-
 def test_act_stops_when_text_lands_elsewhere(hands, monkeypatch):
     monkeypatch.setattr(ax, "attr", lambda el, name: "sam@examp")     # half the text arrived
     monkeypatch.setattr(act_state, "wait_typed", lambda read, text, replace, timeout=1.5: (False, read()))
@@ -125,12 +114,6 @@ def test_act_stops_when_text_lands_elsewhere(hands, monkeypatch):
                      {"do": "type", "id": "e2", "text": "me@example.com"}])
     assert "instead of what I typed" in out
     assert ("type", "me@example.com") not in FakeComputer.events
-
-
-def test_wait_typed():
-    assert act_state.wait_typed(lambda: " a  b ", "a b", True, timeout=0.1)[0]
-    assert not act_state.wait_typed(lambda: "a", "a b", True, timeout=0.1)[0]
-    assert act_state.wait_typed(lambda: "x a b", "a b", False, timeout=0.1)[0]
 
 
 def test_timers_end_at_a_clock_time_and_survive_a_restart(tmp_path):

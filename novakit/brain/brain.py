@@ -11,11 +11,11 @@ import anthropic
 from novakit.brain.keyring import KeyRing, account_problem
 from novakit.core.store import Store
 from novakit.core import user as user_profile
-from novakit.brain.memory.memory import Memory, learning_guidance
+from novakit.brain.memory.memory import Memory, learning_guidance, recall_context as recall_pack
 from novakit.brain.memory.wiki import Wiki
 from novakit.brain.memory.skills import Skills
 from novakit.settings import Settings, background_model
-from novakit.brain.memory import reflect
+from novakit.brain.memory import consolidate, reflect
 from novakit.brain import compact
 from novakit.assistant import location as location_mod
 from novakit.brain import recipes as recipes_mod
@@ -39,6 +39,8 @@ from novakit.brain.providers import wire
 
 
 WARM_AFTER_SPEECH_S = 600              # keep_warm runs within 10 minutes of speech (or while awake)
+LINE_FRESH_S = 25       # the model API closes an idle connection after 30 to 60 s (measured 21 Dec 2026): older than this,
+                        # it is opened again while the user is still talking
 
 
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"}
@@ -112,11 +114,12 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
         self.args, self.keys, self.overlay = args, keys, overlay
         self.history: list = []
         self.sleep_requested = False
+        self.sleep_reminders = False         # go_to_sleep: their reminders may still wake it
         self.sleep_minutes = 0.0               # for how long, when they said it
         self.fresh_requested = False        # the user changed the subject: the next request starts a new conversation
         self.nova = None            # set by Nova, for setup flows
         self.store = Store()
-        self.memory = Memory()
+        self.memory = Memory(store=self.store)
         self.wiki = Wiki(self.memory.dir / "wiki")      # meetings, people and projects as linked pages
         self.skills = Skills()
         self.settings = Settings()
@@ -203,9 +206,28 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
                  if safety.ok else ""]
         return "\n\n".join(p for p in parts if p and p.strip())
     def _build_system(self):
-        parts = [self._stable_system(), self.memory.prompt_block(), self.wiki.pointer(), self.skills.prompt_block(),
+        tokens = (self.settings.get().get("memory") or {}).get("active_tokens")
+        parts = [self._stable_system(), self.memory.active_block(getattr(self, "session_id", None), tokens),
+                 self.wiki.pointer(), self.skills.prompt_block(),
                  "Your current schedule and rules:\n" + self.settings.describe(), self._about_self()]
         return "\n\n".join(p for p in parts if p and p.strip())
+    def consolidate_if_due(self):
+        """Memory's daily pass, at most once a day, after a reflection (and in the bench at a change of day)."""
+        try:
+            r = consolidate.consolidate_if_due(self.memory, lambda: self.keys.client,
+                                               background_model(self.settings.get()))
+            if r:
+                log(f"  (memory's daily pass: {', '.join(f'{k} {v}' for k, v in r.items() if k != 'day')})")
+            return r
+        except Exception as e:
+            log(f"  (memory's daily pass failed: {type(e).__name__})")
+            return None
+
+    def recall_context(self, text: str, look=(), past: bool = False) -> str:
+        """The recall pack for one request: what is known that bears on these words (novakit/brain/memory)."""
+        first = not any(m.get("role") == "user" for m in getattr(self, "history", []) or [])
+        return recall_pack(self.memory, self.store, text, look, past, getattr(self, "session_id", None), first)
+
     def model_in_use(self) -> str:
         """The model the brain really talks to: the provider setting's model (args.model only applies to the
         default Anthropic provider). Hands use it to read coordinates the way that model writes them."""
@@ -304,6 +326,26 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
             log(f"  (warmed in {time.perf_counter() - t0:.1f}s, {wire.usage_line(m.usage)})")
         except Exception as e:
             log(f"  (warm-up failed: {type(e).__name__})")
+    line_used_at = 0.0
+
+    def open_line(self, now: float | None = None) -> bool:
+        """Speech began: have the connection to the model open by the time the request goes. Reopening it (TCP and
+        TLS) cost about 0.25 s of the first word, and the server closes an idle one within a minute. A free call (the
+        model list) opens it when nothing went over it for LINE_FRESH_S. True when it was opened."""
+        now = time.time() if now is None else now
+        listing = getattr(getattr(getattr(self.keys, "client", None), "models", None), "list", None)
+        if listing is None or now - self.line_used_at < LINE_FRESH_S:
+            return False
+        self.line_used_at = now
+
+        def go():
+            try:
+                listing(limit=1)
+            except Exception:
+                pass
+        threading.Thread(target=go, daemon=True).start()
+        return True
+
     def warm_wanted(self, now: float | None = None) -> bool:
         """Keep the cache warm only while Nova is awake or busy, or within WARM_AFTER_SPEECH_S of speech: never
         all night, and never on a Mac nobody is talking to."""
@@ -380,6 +422,7 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
             r = reflect.reflect(self.store, self.memory, self.skills, lambda: self.keys.client, sid,
                                 settings=self.settings)
             changes = [m for m in r.get("memory", []) if m.get("applied")]
+            self.consolidate_if_due()
             log(f"  (reflected on conversation {sid}: {r.get('title')!r}, {len(changes)} memory changes"
                 + (f", skill {r['skill'].get('action')} {r['skill'].get('name')}" if r.get("skill") and r["skill"].get("applied") else "")
                 + (f", {r['usage']}" if r.get("usage") else "") + ")")
@@ -493,6 +536,10 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
         if str(((cfg.get("pointer") or {}).get("grounder") or "off")).lower() in ("", "off", "none"):
             off.add("point")
         agents_cfg = cfg.get("agents") or {}
+        if not (cfg.get("hands") or {}).get("shell", True):
+            off.add("shell")      # terminal commands are off (hands.shell)
+        if not (cfg.get("safety") or {}).get("go_ahead", True):
+            off.add("go_ahead")   # one yes for a whole job is off (safety.go_ahead)
         if not agents_cfg.get("delegate", True):
             off.add("ask_agent")  # handing jobs to Claude Code or Codex is off (agents.delegate)
         action = None
@@ -543,6 +590,7 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
                     break
                 try:
                     t_req = time.perf_counter()
+                    self.line_used_at = time.time()
                     result.setdefault("request_at", t_req)
                     result.pop("first_token_at", None)
                     with self.keys.client.beta.messages.stream(**kwargs) as stream:

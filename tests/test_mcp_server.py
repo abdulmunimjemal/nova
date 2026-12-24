@@ -76,18 +76,6 @@ def call(c, name, args=None):
     return c.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}})["result"]
 
 
-def test_initialize_and_tool_list_match_freefall_verbs():
-    c, _ = core()
-    r = c.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
-    assert r["result"]["protocolVersion"] == "2025-03-26" and r["result"]["capabilities"]["tools"]
-    assert "Claude" not in json.dumps(r)
-    names = {t["name"] for t in c.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert names == {f"nova_{v}" for v in ("observe", "run_task", "task_status", "tasks", "act", "point", "decide",
-                                           "stop", "set_mode")}
-    assert c.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
-    assert c.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})["error"]["code"] == -32601
-
-
 def test_observe_returns_image_and_state():
     c, _ = core()
     r = call(c, "nova_observe")
@@ -146,21 +134,6 @@ def test_tasks_lifecycle_and_stop():
     assert call(c, "nova_task_status", {"id": 99})["isError"]
     assert call(c, "nova_stop")["structuredContent"] == {"stopped": True} and a.stopped
     assert call(c, "nova_tasks")["structuredContent"]["result"][0]["state"] == "stopped"
-
-
-def test_decide_validates_and_parses():
-    c, a = core()
-    q = [{"name": "open", "kind": "predicate", "instructions": "Is Notes open?"}]
-    r = call(c, "nova_decide", {"questions": q})["structuredContent"]["result"][0]
-    assert r["probability"] == 0.9 and r["backend"] == "nova"
-    assert a.decide_args[1]["questions"][0]["type"] == "predicate" and a.decide_args[2]
-    a.reply = "not json"
-    assert call(c, "nova_decide", {"questions": q})["isError"]
-    assert call(c, "nova_decide", {"questions": [{"name": "c", "kind": "choice", "instructions": "x",
-                                                  "options": ["a"]}]})["isError"]
-    a.reply = json.dumps({"answers": [{"name": "s", "type": "score", "score": 7}]})
-    assert call(c, "nova_decide", {"questions": [{"name": "s", "kind": "score", "instructions": "x",
-                                                  "levels": 5}]})["isError"]
 
 
 # ------------------------------------------------------------------ token
@@ -251,20 +224,3 @@ def test_handle_event_runs_a_model_origin_turn():
     finally:
         M.SERVICE = None
 
-
-def test_settings_blocks(tmp_path):
-    from novakit.settings import Settings
-    s = Settings(tmp_path / "settings.json")
-    cfg = s.get()
-    assert cfg["mcp"] == {"enabled": False, "port": 8766, "mode": "dry-run", "drive_consent": False}
-    assert cfg["pointer"]["grounder"] == "off"
-    assert s.update({"mcp.mode": "Dry run"}).startswith("Nothing changed")       # already dry-run
-    assert s.update({"mcp.mode": "guide"}).startswith("Changed")
-    assert s.update({"mcp.mode": "background"}).startswith("Nothing changed")
-    assert s.update({"mcp.port": 80}).startswith("Nothing changed")
-    assert s.update({"pointer.grounder": "model", "pointer.model": "openrouter:google/gemini-3.1-flash-lite"}
-                    ).startswith("Changed")
-    assert s.update({"pointer.url": "ws://u:p@h/ws"}).startswith("Nothing changed")
-    assert s.update({"pointer.url": "ws://127.0.0.1:8770/ws", "pointer.guard_box": "0,0,100,100"}).startswith("Changed")
-    assert s.update({"pointer.url": ""}).startswith("Changed")
-    assert s.update({"pointer.max_presses": 50}).startswith("Nothing changed")

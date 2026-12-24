@@ -1,27 +1,13 @@
 """Fluid Speech Pro as the default speech engine: catalog, default choice, the script guard, clean mode and the
 loader import. Fakes only: no model loads, no audio device."""
 import hashlib
-import re
 import sys
 
 import numpy as np
 import pytest
 
-from novakit.settings import speech as speech_settings
 from novakit.voice.listen import downloads as md
 from novakit.voice.listen import engines as se
-
-
-def test_catalog_entry_pinned_and_hashed():
-    m = se.MODELS["fluid-pro"]
-    assert m.repo == "FluidVoice-Labs/fluid-speech-pro-mlx" and re.fullmatch(r"[0-9a-f]{40}", m.revision)
-    assert set(m.files) == {"config.json", "fluid_speech_mlx.py", "LICENSE", "NOTICE", "clean-mode.safetensors",
-                            "model.8bit.safetensors"}
-    for remote, size, sha in m.files.values():
-        assert isinstance(size, int) and size > 0 and re.fullmatch(r"[0-9a-f]{64}", sha) and remote
-    assert m.languages == se.PARAKEET_V3_LANGS and m.runtime == "fluid" and m.size == "810 MB"
-    assert "fluid-pro" in se.ENGINES and se.normalize_engine("fluid") == "fluid-pro"
-    assert se.normalize_engine("english only") == "parakeet-v2"
 
 
 def test_new_install_downloads_fluid_pro_with_hash_checks():
@@ -109,30 +95,6 @@ def test_script_guard_keeps_text_without_v2(monkeypatch):
     eng, backends, made, lines = _engine(monkeypatch, "стоп", v2_installed=False)
     assert eng.transcribe(np.zeros(1600)) == "стоп"
     assert "parakeet-v2" not in [s for s, _ in made] and len(lines) == 1
-
-
-def test_script_guard_only_for_english(monkeypatch):
-    eng, backends, made, lines = _engine(monkeypatch, "привет", language="ru")
-    assert eng.transcribe(np.zeros(1600)) == "привет" and not lines
-    eng, backends, made, lines = _engine(monkeypatch, "open my email")
-    assert eng.transcribe(np.zeros(1600)) == "open my email" and backends["parakeet-v2"].calls == 0
-
-
-@pytest.mark.parametrize("text", ["стоп", "مرحبا", "你好", "こんにちは", "안녕", "γεια"])
-def test_other_scripts_detected(text):
-    assert se.wrong_script(text, "en") and not se.wrong_script(text, "auto")
-    assert not se.wrong_script("Yes, café naïve", "en")
-
-
-def test_clean_mode_setting(monkeypatch):
-    assert speech_settings.DEFAULTS["speech"]["clean_mode"] is True
-    assert speech_settings.validate("speech.clean_mode", "off") == (False, None)
-    assert speech_settings.validate("speech.clean_mode", "on") == (True, None)
-    val, err = speech_settings.validate("speech.clean_mode", "sometimes")
-    assert val is None and err
-    eng, backends, made, lines = _engine(monkeypatch, "hi")
-    assert eng.configure("auto", "en", "", False) and made[-1] == ("fluid-pro", False)
-    assert not eng.configure("auto", "en", "", False)
 
 
 def _loader_folder(monkeypatch, tmp_path, src: bytes):

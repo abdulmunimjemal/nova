@@ -15,6 +15,7 @@ import threading
 import time
 
 from novakit.brain.memory import app_notes as app_notes_mod
+from novakit.hands import actgrammar
 from novakit.hands import app_tips
 from novakit.hands import capture as capture_mod
 from novakit.brain.decide import decide as decide_mod
@@ -24,6 +25,7 @@ from novakit.hands import streamguard
 from novakit.hands import verify as verify_mod
 from novakit.core import user as user_profile
 from novakit.core.log import log
+from novakit.hands.act_state import SHORT_WAIT_S
 from novakit.hands.displays import screen_layout
 from novakit.hands import worktasks as worktasks_mod
 from novakit import settings
@@ -232,6 +234,9 @@ class ScreenRunMixin:
     def last_view(self, value):
         self._last_view = value
         self.last_view_t = time.time()
+        look = getattr(self, "_look_ahead", None)
+        if look is not None and value:
+            look(value)                          # its controls are judged while the model reads it
 
     def _cfg(self, group: str) -> dict:
         try:
@@ -499,10 +504,8 @@ class ScreenRunMixin:
         early = run is not None and not first_round and run.early_start()
         addressed = None
         nova = getattr(self, "nova", None)
-        just_asked = bool(said_last and said_last.strip().endswith("?")
-                          and time.time() - getattr(nova, "_said_at", 0.0) < 45)
-        if just_asked:
-            no_name = False                     # an answer to Nova's own question is always for Nova
+        if heard_gate.just_asked(said_last, getattr(nova, "_said_at", 0.0)):
+            no_name = False                     # a reply to what Nova just said: the model judges it
         if first_round and no_name and self._cfg("fast_model").get("addressed_check", True) and run is not None:
             box = {"event": threading.Event(), "p": None}
             text = f"Nova last said: {said_last or '(nothing)'}\n{user_profile.fill('{User}')} said: {run.request}"
@@ -584,10 +587,15 @@ class ScreenRunMixin:
             parts.append("The screen now (ids work with act):\n" + view)
         return "[screen check] " + "\n".join(parts)
 
+    def waits_for_yes(self) -> bool:
+        """A step is waiting for the user's spoken yes: a reply asking for it is the task's next step, not a give-up."""
+        ap = getattr(self, "approvals", None)
+        return bool(ap is not None and getattr(ap, "pending", None))
+
     def done_check(self, spoken: str) -> str:
         """The model ended its reply. Returns "done", "continue" (feedback queued) or a failure status."""
         run = self.run
-        if run is None or run.judged or not (run.acted or run.routine):
+        if run is None or run.judged or not (run.acted or run.routine) or self.waits_for_yes():
             return "done"                      # nothing to check, or it was checked before it was said (push_on)
         most = int(run.cfg.get("max_rounds") or 0)
         left = most <= 0 or run.rounds < most
@@ -597,10 +605,15 @@ class ScreenRunMixin:
         run.rounds_said_not_done = run.rounds_said_not_done + 1 if verdict == "continue" else 0
         return verdict
 
+    def quits_unacted(self, reply: str) -> bool:
+        """The reply ended the request before anything was tried and gives up: True when the task goes on (verify.py)."""
+        run = self.run
+        return run is not None and not self.waits_for_yes() and run.quits_unacted(reply)
+
     def push_on(self, reply: str) -> bool:
         """The closing reply of a screen task, before it is said: True when the task goes on instead."""
         run = self.run
-        if run is None:
+        if run is None or self.waits_for_yes():
             return False
         left = self.checklist_left()
         if left:
@@ -663,12 +676,13 @@ class ScreenRunMixin:
         f = self.fast
         self._view_before = self.last_view or ""
         f.changed_since = self.run.changed_since if self.run is not None else None
-        f.clicked_at, f.missed_click, f.clicks = None, None, [0, 0]
+        f.stepped = self.run.note_done_dispatch if self.run is not None else None
+        f.clicked_at, f.missed_click, f.clicks, f.acted_at = None, None, [0, 0], None
 
     def act_guarded(self, inp: dict, final: bool = True, guarded: bool = False) -> str:
         """run_act inside the screen-task checks: private mode, a fresh look after a stop, the stuck guard, the
         refusal limit, settle on a real screen change and changed-nothing feedback (verify.py)."""
-        inp = dict(inp or {})
+        inp = actgrammar.with_then(dict(inp or {}))
         app = str(inp.get("app") or "")
         run = self.run
         if run is not None:
@@ -744,7 +758,7 @@ class ScreenRunMixin:
             s = float(st["seconds"]) if st.get("seconds") is not None else float(st.get("ms") or 500) / 1000
         except (TypeError, ValueError):
             return steps
-        if s > 3:
+        if s > SHORT_WAIT_S:
             return steps                          # a real wait (a download, a timer)
         run.wait_s = max(run.wait_s, s)
         return steps[:-1]
@@ -962,7 +976,7 @@ class ScreenRunMixin:
             if name == "recent_activity":
                 out = redact.fence("What was on screen lately", out, cap=6000,
                                    note="page titles and addresses come from apps and web pages.")
-            elif name == "search_history":
+            elif name == "recall":
                 out = redact.fence("Earlier conversations", out, cap=12000,
                                    note="they are records of past talk; the current request wins.")
         return self.after_screen_tool(name, inp, out)

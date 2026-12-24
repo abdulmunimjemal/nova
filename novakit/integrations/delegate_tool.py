@@ -32,13 +32,14 @@ _JOB_PROPS = {
 ASK_AGENT_TOOL = {
     "name": "ask_agent",
     "description": (
-        "Hand a job your own tools cannot do, or do badly, to the user's own coding agent on this Mac (Claude Code "
-        "or Codex, whichever is installed and signed in). Prefer it over doing such work on screen. A named app is "
-        "still done on screen, not handed to an agent. Two modes for action ask. mode answer (the default): a "
+        "Hand a coding job to the user's own coding agent on this Mac (Claude Code or Codex, whichever is installed "
+        "and signed in): writing, fixing or changing code in a project, building an app, a script that has to keep "
+        "running, or anything the user gives to the agent by name. Everything else (files, documents, decks, "
+        "sheets, pictures, settings, apps, pages) you do yourself with shell and the screen, however long. Two "
+        "modes for action ask. mode answer (the default): a "
         "question or a check that makes nothing new: questions about a project's files, a deep question that needs "
         "research, how to do something; read-only unless the user allowed changes (agents.delegate_can_edit). "
-        "mode build: the user wants something MADE: a slide deck, a document or report, a script, a small app, "
-        "research written up to files, data cleaned into a file. The agent researches what it needs, writes the "
+        "mode build: code to be MADE or changed: an app, a script, a tool, a change to a project. The agent researches what it needs, writes the "
         "files, runs its code and commands and checks its own output in a fresh folder under Nova Work, then a "
         "second review pass checks the result against the request and fixes what it finds, like a human reviewer. "
         "Leave folder empty for build unless the user named an existing project to change. question is the "
@@ -48,7 +49,7 @@ ASK_AGENT_TOOL = {
         "scratch folder). Jobs run in the background and in parallel, and time does not matter: they run until "
         "done. When the user asks for several independent things, start them together: put each one in jobs in "
         "a single call, and they run side by side (jobs in the same folder run one after another). First tell the "
-        "user in a few words what you are doing (\"I'll have Claude Code make the deck\"), then keep working on "
+        "user in a few words what you are doing (\"I'll have Claude Code build that\"), then keep working on "
         "anything else; do not wait or check on it. Each result arrives on its own when done: then say the short "
         "version; the full result goes on screen by itself. agent: empty to pick automatically, or the one the "
         "user named (claude, codex; hermes and openclaw go through their own bridge). action status: what is "

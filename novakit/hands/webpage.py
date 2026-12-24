@@ -4,6 +4,8 @@ Chrome is behind other windows. chrome.py handles tabs and windows; ids starting
 """
 from __future__ import annotations
 
+import re
+
 import json
 import subprocess
 import threading
@@ -48,8 +50,21 @@ def applescript(src: str, timeout_s: int = AS_TIMEOUT_S) -> str:
     return str(res.stringValue() or "")
 
 
+# Pages built from web components keep much of what they show inside shadow roots, which document.querySelector does
+# not reach. Every script gets these two: __novaAll(sel, inner) lists the matches in the page and in every open shadow
+# root, in page order (inner: the selector inside shadow roots, for selectors that name the body); __novaById(id).
+DEEP_JS = (
+    "window.__novaAll = (sel, inner) => { const out = [];"
+    " const walk = (root, s) => { for (const e of root.querySelectorAll('*')) {"
+    " if (e.matches(s)) out.push(e); if (e.shadowRoot) walk(e.shadowRoot, inner || sel); } };"
+    " walk(document, sel); return out; };"
+    " window.__novaById = id => { const q = '[data-nova-id=\"' + id + '\"]';"
+    " return document.querySelector(q) || __novaAll(q)[0] || null; };\n")
+
+
 def chrome_js(js: str, tab: str = "active") -> str:
-    """Run JavaScript in a Chrome tab ("active", or "w.t" window.tab) of the front window."""
+    """Run JavaScript in a Chrome tab ("active", or "w.t" window.tab) of the front window, with DEEP_JS."""
+    js = DEEP_JS + js
     if JS_RUNNER is not None:
         return JS_RUNNER(js)
     target = "active tab of window 1" if tab == "active" else \
@@ -87,14 +102,19 @@ _JS_LIST = r"""
   const inView = e => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; };
   const sel = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],' +
     '[role=checkbox],[role=switch],[role=textbox],[role=combobox],[role=option],[contenteditable=true],[onclick],[tabindex="0"],canvas,[draggable=true]';
-  let n = window.__novaN || 0; const out = []; let more = 0;
-  for (const e of document.querySelectorAll(sel)) {
+  let n = window.__novaN || 0; const out = []; let more = 0; const rows = new Set();
+  const norm = t => (t || '').replace(/\s+/g, ' ').trim();
+  for (const e of __novaAll(sel)) {
     if (!vis(e)) continue;
     if (out.length >= %MAX%) { more++; continue; }
     if (!e.dataset.novaId) e.dataset.novaId = 'w' + (++n);
     const t = (e.getAttribute('type') || '').toLowerCase(), tag = e.tagName.toLowerCase();
     const secret = t === 'password' || /one-time-code|cc-number|cc-csc/.test(e.autocomplete || '');
-    let label = e.getAttribute('aria-label') || (tag === 'input' || tag === 'textarea' ? '' : e.innerText) ||
+    // Its own name: aria-label, the elements aria-labelledby points at, then a <label> tied to it (for= or around it).
+    const by = (e.getAttribute('aria-labelledby') || '').split(/\s+/).map(i => i && document.getElementById(i))
+      .filter(Boolean).map(l => l.innerText).join(' ');
+    const tied = e.labels && e.labels.length ? [...e.labels].map(l => l.innerText).join(' ') : '';
+    let label = e.getAttribute('aria-label') || by || tied || (tag === 'input' || tag === 'textarea' || tag === 'select' ? '' : e.innerText) ||
       e.getAttribute('placeholder') || e.getAttribute('title') || e.getAttribute('alt') || e.name || '';
     if (!label.trim()) {   // no text of its own: named by its visible icon, a table cell also by row and column
       label = [...e.querySelectorAll('[aria-label],img[alt]')].filter(vis)
@@ -108,8 +128,22 @@ _JS_LIST = r"""
     const role = e.getAttribute('role') || (tag === 'a' ? 'link' : tag === 'input' ? (t || 'text') + ' field' :
       tag === 'textarea' || e.isContentEditable ? 'text box' : tag);
     const o = {id: e.dataset.novaId, role, label, view: inView(e)};
+    // A control in a list item, card or table row carries that item's other words once (a price, a date, a sender).
+    const row = e.closest('li,article,tr,[role=listitem],[role=row],[role=article]');
+    if (row && !rows.has(row)) {
+      rows.add(row);
+      let rest = norm(row.innerText);
+      if (rest.length <= 400) {
+        if (label) rest = norm(rest.split(label).join(' '));
+        if (rest) o.row = rest.slice(0, 120);
+      }
+    }
     if (secret) o.secret = true;
-    else if ((tag === 'input' || tag === 'textarea') && e.value && t !== 'hidden') o.value = e.value.slice(0, 40);
+    else if ((tag === 'input' || tag === 'textarea') && e.value && t !== 'hidden')
+      o.value = e.value.slice(0, tag === 'textarea' ? 1200 : 80);   // a text box may hold a whole document: page text leaves it out
+    if (tag === 'select') {               // a dropdown: what it shows now and what it offers
+      const cur = e.options[e.selectedIndex]; if (cur) o.value = norm(cur.text).slice(0, 40);
+      o.options = [...e.options].map(x => norm(x.text).slice(0, 30)).filter(Boolean).slice(0, 15); }
     if (e.disabled || e.getAttribute('aria-disabled') === 'true') o.disabled = true;
     if (document.activeElement === e) o.focused = true;
     out.push(o);
@@ -129,13 +163,33 @@ def web_view(tab="active", max_items=90, text_chars=1500) -> dict:
     return json.loads(raw)
 
 
-def format_web(v: dict) -> str:
-    """web_view as the model reads it: one line per control, its id first."""
+SEARCH_ITEMS = 300          # a search reads the whole page, then lists what fits
+
+
+def matching(elements: list, query: str) -> list:
+    """The controls whose name or item details hold any word of the query, best first."""
+    words = [w for w in re.findall(r"\w+|[^\w\s]", query.lower()) if len(w) > 1 or not w.isalnum()]
+    scored = [(sum(w in f"{e.get('label', '')} {e.get('row', '')}".lower() for w in words), i, e) for i, e in enumerate(elements)]
+    return [e for n, i, e in sorted(scored, key=lambda t: (-t[0], t[1])) if n]
+
+
+def format_web(v: dict, query: str = "") -> str:
+    """web_view as the model reads it: one line per control, its id first. With a query: the controls that fit it,
+    else every control on the page."""
     lines = [f"Chrome page: {v['title']} | {v['url']} (scrolled {v['scroll']} of {v['height']}px)"]
-    for e in v["elements"]:
+    elements = v["elements"]
+    if query:
+        hits = matching(elements, query)
+        lines.append(f"{len(hits)} controls match {query!r}:" if hits else f"Nothing matches {query!r}; the whole page:")
+        elements, v = hits or elements, {**v, "more": 0}
+    for e in elements:
         bits = [e["id"], e["role"], repr(e["label"]) if e["label"] else ""]
         if e.get("value"):
             bits.append(f"value={e['value']!r}")
+        if e.get("options"):
+            bits.append("options: " + ", ".join(e["options"]))
+        if e.get("row"):
+            bits.append(f"| {e['row']}")
         for flag in ("focused", "disabled", "secret"):
             if e.get(flag):
                 bits.append(flag)
@@ -151,7 +205,11 @@ def format_web(v: dict) -> str:
 
 _JS_DESCRIBE = r"""
 (() => { const out = {};
-  for (const id of %IDS%) { const e = document.querySelector('[data-nova-id="' + id + '"]'); if (!e) continue;
+  // What a dialog says: its words, not the names of its buttons and fields ("Delete" on a button of an edit dialog).
+  const said = (d) => { const c = d.cloneNode(true);
+    c.querySelectorAll('button,select,option,input,textarea,label,a,[role=button],[role=link],[role=menuitem]').forEach(x => x.remove());
+    return (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim(); };
+  for (const id of %IDS%) { const e = __novaById(id); if (!e) continue;
     const tag = e.tagName.toLowerCase(), t = (e.getAttribute('type') || '').toLowerCase(), r = e.getAttribute('role') || '';
     const role = (tag === 'button' || r === 'button' || (tag === 'input' && /submit|button|image|reset/.test(t))) ? 'AXButton'
       : (tag === 'a' || r === 'link') ? 'AXLink' : (tag === 'textarea' || e.isContentEditable || r === 'textbox') ? 'AXTextArea'
@@ -160,8 +218,21 @@ _JS_DESCRIBE = r"""
     const label = (e.getAttribute('aria-label') || (tag === 'input' ? (/submit|button/.test(t) ? e.value : '') : e.innerText) ||
       e.getAttribute('title') || e.getAttribute('placeholder') || e.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
     const dlg = e.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]');
+    // What it belongs to: the start of the nearest part of the page with a heading (the open message: its subject,
+    // sender and date; the item: its name and details).
+    let near = '', part = null;
+    for (let a = e.parentElement; a && a !== document.body && !near; a = a.parentElement) {
+      const h = a.querySelector('h1,h2,h3,h4,legend,[role=heading]');
+      if (h && !h.contains(e)) { near = (a.innerText || '').slice((a.innerText || '').indexOf(h.innerText)); part = a; } }
+    // What its form holds (To, Subject, ...): page text leaves out what is typed into fields. Never a password.
+    const box = e.closest('form') || part;
+    const filled = box ? [...box.querySelectorAll('input,textarea,select')].filter((i) => i !== e && i.value
+        && !/^(password|hidden|checkbox|radio|file|submit|button)$/i.test(i.type || ''))
+      .map((i) => ((i.labels && i.labels[0] ? i.labels[0].innerText : '') || i.getAttribute('aria-label') || i.name || i.placeholder || '')
+                  .trim() + ': ' + String(i.value).replace(/\s+/g, ' ').slice(0, 80)).join('; ') : '';
     out[id] = {role, title: label, secure: t === 'password',
-      disabled: !!(e.disabled || e.getAttribute('aria-disabled') === 'true'), description: dlg ? (dlg.innerText || '').slice(0, 200) : ''}; }
+      disabled: !!(e.disabled || e.getAttribute('aria-disabled') === 'true'), description: dlg ? said(dlg).slice(0, 200) : '',
+      near: near.replace(/\s+/g, ' ').trim().slice(0, 160), filled: filled.slice(0, 300), page: document.title.slice(0, 80)}; }
   return JSON.stringify(out); })()
 """
 
@@ -177,19 +248,42 @@ def web_describe(ids) -> dict:
         return {}
 
 
+# An element by the words it shows or is known by: its text, and for a field also its placeholder, its label and its
+# accessible name. The one whose name is exactly the words wins; otherwise the smallest that contains them.
+# typing: only places that take text.
 _JS_FIND_TEXT = r"""
-(() => { const want = %T%.trim().toLowerCase(); let best = null, bl = 1e9; let n = window.__novaN || 0;
-  for (const el of document.querySelectorAll('body *')) { const tx = (el.innerText || '').trim().toLowerCase();
-    if (!tx || !tx.includes(want)) continue; const q = el.getBoundingClientRect(); if (q.width < 2 || q.height < 2) continue;
-    const sc = tx.length + (tx === want ? 0 : 500); if (sc < bl) { bl = sc; best = el; } }
+(() => { const norm = s => String(s || '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[:*.]+$/, '');
+  const want = norm(%T%), typing = %TYPING%; let best = null, bl = 1e9, exact = false; let n = window.__novaN || 0;
+  const editable = e => e.isContentEditable || e.tagName === 'TEXTAREA' || /^(textbox|searchbox|combobox)$/.test(e.getAttribute('role') || '') ||
+    (e.tagName === 'INPUT' && !/^(button|submit|reset|image|checkbox|radio|range|color|file|hidden)$/.test(e.type));
+  for (const el of __novaAll('body *', '*')) {
+    if (typing && !editable(el)) continue;
+    const names = [el.innerText, el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('title'),
+      el.getAttribute('alt'), ...[...(el.labels || [])].map(l => l.innerText)].map(norm).filter(Boolean);
+    if (!names.some(t => t.includes(want))) continue;
+    const q = el.getBoundingClientRect(); if (q.width < 2 || q.height < 2) continue;
+    const hit = names.includes(want);
+    // Exact first, then a name that starts with the words, then the shortest that holds them.
+    const sc = Math.min(...names.filter(t => t.includes(want)).map(t => t.length + (t.startsWith(want) ? 0 : 250))) +
+      (hit ? 0 : 500);
+    if (sc < bl) { bl = sc; best = el; exact = hit; } }
   if (!best) return ''; if (!best.dataset.novaId) { best.dataset.novaId = 'w' + (++n); window.__novaN = n; }
-  return best.dataset.novaId; })()
+  return JSON.stringify({id: best.dataset.novaId, exact}); })()
 """
 
 
+def find_text(text: str, typing: bool = False) -> dict:
+    """{"id", "exact"} for the element known by these words (exact: its name is just these words), or {}."""
+    raw = chrome_js(_JS_FIND_TEXT.replace("%T%", json.dumps(text)).replace("%TYPING%", "true" if typing else "false"))
+    try:
+        return json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+
+
 def id_of_text(text: str) -> str:
-    """The id of the smallest element that shows this text, or ""."""
-    return chrome_js(_JS_FIND_TEXT.replace("%T%", json.dumps(text)))
+    """The id of the element known by these words, or ""."""
+    return find_text(text).get("id", "")
 
 
 # Whether a text field has the keyboard focus, through frames and shadow roots (a frame of another site cannot be
@@ -209,7 +303,7 @@ def text_has_focus() -> bool:
 
 def web_value(i: str) -> str:
     """What a field holds now."""
-    return chrome_js("(() => { const e = document.querySelector('[data-nova-id=\"%s\"]');"
+    return chrome_js("(() => { const e = __novaById('%s');"
                      " return e ? String(e.value !== undefined ? e.value : e.innerText) : ''; })()" % i)
 
 
@@ -237,7 +331,7 @@ def web_to_screen(rect: dict, m: dict, win: dict | None = None) -> dict:
 
 
 _JS_RECTS = r"""(() => { const out = {};
-  for (const i of %IDS%) { const e = document.querySelector('[data-nova-id="' + i + '"]'); if (!e) continue;
+  for (const i of %IDS%) { const e = __novaById(i); if (!e) continue;
     const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) continue;
     out[i] = {l: r.left, t: r.top, w: r.width, h: r.height}; }
   return JSON.stringify({rects: out, iw: innerWidth, ih: innerHeight, ow: outerWidth, oh: outerHeight,
@@ -270,12 +364,23 @@ def web_frames(ids) -> dict:
 _JS_ACT = r"""
 (() => {
   const steps = %STEPS%; const done = [];
-  const find = id => document.querySelector('[data-nova-id="' + id + '"]');
+  const find = id => __novaById(id);
   const setVal = (e, v) => {
     if (e.isContentEditable) { e.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, v); return; }
     const proto = e.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, 'value').set.call(e, v);
     e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true}));
+  };
+  // A dropdown's option by its shown words or value: exact, then starting with them, then holding them.
+  const pick = (e, want) => {
+    const w = String(want || '').replace(/\s+/g, ' ').trim().toLowerCase(), opts = [...e.options];
+    const t = o => o.text.replace(/\s+/g, ' ').trim().toLowerCase(), v = o => String(o.value).toLowerCase();
+    const o = opts.find(o => t(o) === w || v(o) === w) || opts.find(o => t(o).startsWith(w)) || opts.find(o => w && t(o).includes(w));
+    if (!o) return 'no option ' + JSON.stringify(String(want || '')) + ' in ' + e.dataset.novaId + ' (its options: ' +
+      opts.map(x => x.text.trim()).filter(Boolean).slice(0, 15).join(', ') + ')';
+    e.focus(); e.selectedIndex = opts.indexOf(o);
+    e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true}));
+    return 'chose ' + JSON.stringify(o.text.trim()) + ' in ' + e.dataset.novaId;
   };
   for (const s of steps) {
     try {
@@ -322,6 +427,7 @@ _JS_ACT = r"""
           e.dispatchEvent(t.startsWith('pointer') ? new PointerEvent(t, {...o, pointerId: 1, isPrimary: true, pointerType: 'mouse'})
                                                   : new MouseEvent(t, o)); }
         e.click(); done.push('clicked ' + s.id);
+      } else if (s.do === 'type' && e.tagName === 'SELECT') { done.push(pick(e, s.text));
       } else if (s.do === 'type') {
         e.focus(); setVal(e, s.text || '');
         if (s.submit) { const f = e.form; if (f && f.requestSubmit) f.requestSubmit();
@@ -336,7 +442,7 @@ _JS_ACT = r"""
         let t = s.to ? find(s.to) : null; const r = e.getBoundingClientRect();
         if (!t && s.to_text) {     // drop on visible text (a column title, a folder name): the smallest match
           const want = String(s.to_text).trim().toLowerCase(); let best = null, bl = 1e9;
-          for (const el of document.querySelectorAll('body *')) { if (el === e || e.contains(el)) continue;
+          for (const el of __novaAll('body *', '*')) { if (el === e || e.contains(el)) continue;
             const tx = (el.innerText || '').trim().toLowerCase(); if (!tx || !tx.includes(want)) continue;
             const q = el.getBoundingClientRect(); if (q.width < 2 || q.height < 2) continue;
             const score = tx.length + (tx === want ? 0 : 500); if (score < bl) { bl = score; best = el; } }
@@ -375,7 +481,7 @@ _JS_ACT = r"""
             for (let k = 1; k <= 8; k++) fire('move', a + (c - a) * k / 8, b + (d - b) * k / 8, 1); }
           const l = st[st.length - 1]; fire('up', l[0], l[1], 0); n++; }
         done.push('drew ' + n + ' stroke' + (n === 1 ? '' : 's') + ' on ' + s.id); }
-      else if (s.do === 'select') { e.value = s.text; e.dispatchEvent(new Event('change', {bubbles: true})); done.push('selected'); }
+      else if (s.do === 'select') done.push(e.tagName === 'SELECT' ? pick(e, s.text) : 'not a dropdown: ' + s.id + '; click it, then the option');
       else done.push('unknown ' + s.do);
     } catch (err) { done.push('error: ' + err.message); break; }
   }

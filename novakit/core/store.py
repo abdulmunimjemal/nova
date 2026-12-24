@@ -1,4 +1,4 @@
-"""Nova's local database: conversations, searchable history, tasks, notices, seen items, state.
+"""Nova's local database: conversations, searchable history, tasks, notices, seen items, state, and memory.
 
 One SQLite file (WAL mode) at ~/Library/Application Support/Nova/nova.db. Safe to share one
 Store between threads (one connection guarded by a lock); other processes (the UI server) can
@@ -119,6 +119,71 @@ CREATE TABLE IF NOT EXISTS state (
     value TEXT,
     updated_at TEXT NOT NULL
 );
+""" + """
+-- What Nova knows about the person (novakit/brain/memory/memory.py, docs/design/memory.md section 5).
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,                       -- fact | preference | opinion | event | procedure
+    text TEXT NOT NULL,                       -- never holds a date mark; dates are in the fields below
+    cues TEXT NOT NULL DEFAULT '',            -- words the person might say later when this matters
+    importance INTEGER NOT NULL DEFAULT 2,    -- 1..5
+    pinned INTEGER NOT NULL DEFAULT 0,
+    happens_at TEXT,                          -- events
+    ends_at TEXT,                             -- the last day of an event over several days
+    private INTEGER NOT NULL DEFAULT 0,       -- told in confidence, or about health, money or intimate life
+    precision TEXT NOT NULL DEFAULT '',       -- time | day | week | month | year
+    follow_up TEXT NOT NULL DEFAULT '',       -- '' | open | asked | closed
+    valid_from TEXT,
+    valid_until TEXT,                         -- NULL = still true
+    superseded_by INTEGER REFERENCES memories(id),
+    status TEXT NOT NULL DEFAULT 'live',      -- live | faded | merged
+    merged_into INTEGER REFERENCES memories(id),
+    half_life_days REAL,                      -- NULL = does not fade
+    last_used_at TEXT NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 0,
+    key TEXT UNIQUE,                          -- a line code keeps current (keep_line)
+    source TEXT NOT NULL,                     -- said | reflect | consolidate | migrated | code | a caller's name
+    source_session INTEGER,
+    source_messages TEXT NOT NULL DEFAULT '[]',
+    section TEXT NOT NULL DEFAULT '',         -- the section it was written under, by a caller that thinks in sections
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_live ON memories(status, valid_until);
+CREATE INDEX IF NOT EXISTS idx_memories_when ON memories(happens_at);
+CREATE TABLE IF NOT EXISTS entities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,     -- id 1 = the person themselves
+    type TEXT NOT NULL,                       -- self | person | place | project | thing
+    name TEXT NOT NULL,
+    aliases TEXT NOT NULL DEFAULT '[]',
+    relation TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    consolidated_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memory_entities (
+    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    entity_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+    role TEXT NOT NULL DEFAULT 'about',       -- about | with | at
+    PRIMARY KEY (memory_id, entity_id, role)
+);
+CREATE INDEX IF NOT EXISTS idx_memory_entities_entity ON memory_entities(entity_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+    text, cues, names, tokenize='porter unicode61'
+);
+CREATE TABLE IF NOT EXISTS memory_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    action TEXT NOT NULL,                     -- add | refine | change | correct | use | fade | merge | forget | migrate
+    memory_id INTEGER,
+    old_text TEXT,                            -- NULL for forget
+    new_text TEXT,
+    source TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS forgotten_marks (
+    mark TEXT PRIMARY KEY                     -- a one-way digest of a word that picked out something forgotten
+);
 """
 
 # ---- FTS5 query sanitizing (adapted from Hermes) -------------------------------------------
@@ -190,9 +255,11 @@ class Store:
                     time.sleep(0.02 * (attempt + 1))
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.executescript(_SCHEMA + meetings.SCHEMA)
-            # a deleted meeting leaves none of its words behind in the search index or in free pages
-            if not self._db.execute("SELECT 1 FROM meeting_lines_fts_config WHERE k = 'secure-delete'").fetchone():
-                self._db.execute("INSERT INTO meeting_lines_fts(meeting_lines_fts, rank) VALUES ('secure-delete', 1)")
+            # a deleted meeting, a forgotten memory or a wiped line leaves none of its words behind in the search index
+            # or in free pages
+            for fts in ("meeting_lines_fts", "memories_fts", "messages_fts", "sessions_fts"):
+                if not self._db.execute(f"SELECT 1 FROM {fts}_config WHERE k = 'secure-delete'").fetchone():
+                    self._db.execute(f"INSERT INTO {fts}({fts}, rank) VALUES ('secure-delete', 1)")
             self._db.execute("PRAGMA secure_delete=ON")
             self._migrate()
 
@@ -201,15 +268,17 @@ class Store:
         defaults), so old rows keep every value and an older Nova can still read the file. Runs
         inside BEGIN IMMEDIATE and re-checks the columns, so two processes opening the same file
         at once cannot both add a column."""
-        want = (("parent_id", "INTEGER"), ("source", "TEXT NOT NULL DEFAULT 'voice'"))
-        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
-        if any(c not in cols for c, _ in want):
+        for table, want in (("sessions", (("parent_id", "INTEGER"), ("source", "TEXT NOT NULL DEFAULT 'voice'"))),
+                            ("memories", (("ends_at", "TEXT"), ("private", "INTEGER NOT NULL DEFAULT 0")))):
+            cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+            if all(c in cols for c, _ in want):
+                continue
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
+                cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
                 for col, decl in want:
                     if col not in cols:
-                        self._db.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+                        self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
                 self._db.execute("COMMIT")
             except Exception:
                 self._db.execute("ROLLBACK")
@@ -219,8 +288,11 @@ class Store:
     # ---- helpers ------------------------------------------------------------------------
     @contextmanager
     def transaction(self):
-        """Everything inside is written together or not at all."""
+        """Everything inside is written together or not at all. A transaction inside another is part of the outer one."""
         with self._lock:
+            if self._db.in_transaction:
+                yield
+                return
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -281,6 +353,22 @@ class Store:
             source = row["source"] if row else None
         return self._exec("INSERT INTO sessions(started_at, parent_id, source) VALUES (?,?,?)",
                           (now_iso(), parent_id or None, source or "voice")).lastrowid
+
+    WIPED = "[forgotten on request]"
+
+    def wipe_messages(self, ids: list[int]) -> int:
+        """Replaces the text of these messages for good (the search index follows); for forgetting on request."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return 0
+        return self._exec(f"UPDATE messages SET text = ?, meta = NULL WHERE id IN ({','.join('?' for _ in ids)}) "
+                          "AND text != ?", [self.WIPED, *ids, self.WIPED]).rowcount
+
+    def clear_summaries(self, sids: list[int]) -> None:
+        """Empties the title and summary of these conversations (for forgetting on request); a later learning step may
+        write new ones."""
+        for sid in sids or []:
+            self._exec("UPDATE sessions SET title = '', summary = '' WHERE id = ?", (int(sid),))
 
     def end_session(self, sid: int, title: str | None = None, summary: str | None = None) -> None:
         """Marks the session ended (first call wins for the end time) and sets title/summary."""
@@ -365,7 +453,7 @@ class Store:
         return [self._meta_out(r) for r in list(reversed(before)) + rest]
 
     def search(self, query: str, limit: int = 8, session_id: int | None = None,
-               roles: tuple[str, ...] = ("user", "nova", "event")) -> list[dict]:
+               roles: tuple[str, ...] = ("user", "nova", "event"), skip: int | None = None) -> list[dict]:
         """FTS5 search over message text and session titles/summaries. Best matches first,
         newest first on ties. Each hit: session_id, message_id (None for a summary hit), ts,
         role ('summary' for a summary hit), snippet, session_title, root_id (the chain the
@@ -373,22 +461,26 @@ class Store:
         All terms must match; if that finds nothing, any term may match.
         Across conversations: one hit per conversation chain, so a conversation split by
         compaction counts once, and scheduled or agent check-in sessions rank lower. With
-        session_id: every hit inside that conversation's whole chain."""
+        session_id: every hit inside that conversation's whole chain. skip: a conversation (its whole chain) left out,
+        before the any-term retry, so a question never only finds itself."""
         q = sanitize_fts5_query(query)
         if not q:
             return []
-        hits = self._search_once(q, limit, session_id, roles)
+        hits = self._search_once(q, limit, session_id, roles, skip)
         if not hits and (relaxed := _or_relaxed(q)):
-            hits = self._search_once(relaxed, limit, session_id, roles)
+            hits = self._search_once(relaxed, limit, session_id, roles, skip)
         return hits
 
     def _search_once(self, q: str, limit: int, session_id: int | None,
-                     roles: tuple[str, ...]) -> list[dict]:
+                     roles: tuple[str, ...], skip: int | None = None) -> list[dict]:
         scan = max(limit * 4, 20)
         chain = self.lineage(session_id) if session_id else []
+        out_ids = self.lineage(skip) if skip else []
         role_sql = f" AND m.role IN ({','.join('?' for _ in roles)})" if roles else ""
         sess_sql = f" AND m.session_id IN ({','.join('?' for _ in chain)})" if chain else ""
-        args: list[Any] = [q, *roles, *chain, scan]
+        skip_sql = f" AND m.session_id NOT IN ({','.join('?' for _ in out_ids)})" if out_ids else ""
+        skip_sum = f" AND s.id NOT IN ({','.join('?' for _ in out_ids)})" if out_ids else ""
+        args: list[Any] = [q, *roles, *chain, *out_ids, scan]
         try:
             msg_rows = self._all(
                 "SELECT m.session_id, m.id AS message_id, m.ts, m.role, "
@@ -396,7 +488,7 @@ class Store:
                 "s.title AS session_title, s.source AS source, bm25(messages_fts) AS score "
                 "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
                 "JOIN sessions s ON s.id = m.session_id "
-                f"WHERE messages_fts MATCH ?{role_sql}{sess_sql} "
+                f"WHERE messages_fts MATCH ?{role_sql}{sess_sql}{skip_sql} "
                 "ORDER BY score ASC, m.id DESC LIMIT ?", args)
             sum_rows = [] if session_id else self._all(
                 "SELECT s.id AS session_id, NULL AS message_id, COALESCE(s.ended_at, s.started_at) AS ts, "
@@ -405,7 +497,7 @@ class Store:
                 "ELSE s.title END AS snippet, "
                 "s.title AS session_title, s.source AS source, bm25(sessions_fts) AS score "
                 "FROM sessions_fts JOIN sessions s ON s.id = sessions_fts.rowid "
-                "WHERE sessions_fts MATCH ? ORDER BY score ASC, s.id DESC LIMIT ?", (q, scan))
+                f"WHERE sessions_fts MATCH ?{skip_sum} ORDER BY score ASC, s.id DESC LIMIT ?", (q, *out_ids, scan))
         except sqlite3.OperationalError:
             return []
         roots: dict[int, int] = {}

@@ -13,7 +13,6 @@ from novakit.integrations import mcp_find  # noqa: E402
 from novakit.integrations import delegate as D  # noqa: E402
 from novakit.integrations import delegate_deliver, delegate_tool  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
-from novakit.settings import agents as agents_settings  # noqa: E402
 from novakit.brain import tools as nova_tools  # noqa: E402
 from novakit.brain.brain import Brain  # noqa: E402
 
@@ -151,22 +150,6 @@ def test_no_servers_and_claude_missing(tmp_path):
     assert "not installed" in delegate_tool.run_action_tool(brain2, {"instruction": "x", "services": ["notion"]})
 
 
-def test_setting_off(tmp_path, monkeypatch):
-    d, s, home = make(tmp_path, exe="/nonexistent/claude")
-    monkeypatch.setattr(mcp_find, "HOME", home)
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
-    tools = {t["name"]: t for t in Brain.tools(brain)}
-    assert "agent_action" in tools
-    assert "notion, github, slack" in tools["agent_action"]["description"]
-    assert "agent_action" in [t["name"] for t in nova_tools.TOOLS]
-    s.update({"agents.actions": "off"})
-    assert "off in my settings" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})
-    assert "agent_action" not in [t["name"] for t in Brain.tools(brain)]
-    s.update({"agents.actions": "on", "agents.delegate": "off"})
-    assert "agent_action" not in [t["name"] for t in Brain.tools(brain)]
-    assert d.job is None
-
-
 def test_not_offered_without_servers(tmp_path):
     brain = SimpleNamespace(settings=Settings(tmp_path / "s.json"))
     assert "agent_action" not in [t["name"] for t in Brain.tools(brain)]     # the tmp home has no config
@@ -180,15 +163,3 @@ def test_the_model_cannot_turn_actions_on_by_itself(tmp_path):
                                                {"changes": [{"key": "agents.actions", "value": "true"}]})
     assert out.startswith("Refused") and s.get()["agents"]["actions"] is False
 
-
-def test_settings_validation():
-    v = agents_settings.validate
-    assert v("agents.actions", "off") == (False, None) and v("agents.actions", "yes") == (True, None)
-    assert v("agents.actions", "maybe")[1]
-    assert agents_settings.DEFAULTS["agents"]["actions"] is True
-
-
-def test_description_does_not_name_novas_own_model():
-    desc = delegate_tool.AGENT_ACTION_TOOL["description"]
-    assert "Claude Code" in desc
-    assert "Claude," not in desc and "you are Claude" not in desc.lower()

@@ -57,6 +57,13 @@ def wake_match(text: str):
     return None
 
 
+def names_it(text: str) -> bool:
+    """Its name is somewhere in the words ("Do you remember her, Nova?", "Now heinova"), spelled as speech to text spells it. No wake word
+    (the name alone is also talk about it): the model is only not told that the name was missing."""
+    return any(_close(w, "nova", 0.88) or (len(w) >= 6 and w.endswith("nova") and _close(w, "heynova", 0.8))
+               for w in (t.lower() for t in re.findall(r"[A-Za-z\u00C0-\u024F']+", text)))
+
+
 def called_in(text: str):
     """"Hey Nova" anywhere in what was said ("Wake up. Hey Nova, wake up."), for when Nova sleeps. After the first words the
     greeting and the name must both be there: the name alone is also talk about it. Returns the rest, or None."""

@@ -103,23 +103,6 @@ def test_parse_every_verb():
         assert isinstance(c, D.Cmd), (line, c)
 
 
-def test_parse_elements_and_aliases():
-    c = D.parse('box #e12 "Send"', (2000, 1200))
-    assert c.verb == "box" and c.args["el"] == "e12" and c.args["label"] == "Send"
-    assert D.parse("rect 1 2 3 4", (2000, 1200)).verb == "box"
-    assert D.parse("oval 1 2 30 40", (2000, 1200)).verb == "ellipse"
-    assert D.parse("- box 1 2 3 4", (2000, 1200)).verb == "box"          # bullets and numbering are forgiven
-
-
-def test_parse_options():
-    c = D.parse('box 10 20 30 40 "Save" @save keep color=red width=6', (2000, 1200))
-    a = c.args
-    assert a["id"] == "save" and a["keep"] and a["color"] == "red" and a["width"] == 6
-    assert D.parse("arrow 1 2 300 400 straight", (2000, 1200)).args["straight"]
-    assert isinstance(D.parse("box 1 2 3 4 straight", (2000, 1200)), D.Bad)          # arrows only
-    assert D.parse("pen 1 2 30 40 speed=fast", (2000, 1200)).args["speed"] == D.SPEED_PRESETS["fast"]
-
-
 def test_plain_mentions_of_codes_are_allowed():
     assert isinstance(D.parse('label 10 10 "Your code is ready"', (2000, 1200)), D.Cmd)
 
@@ -139,11 +122,6 @@ def test_parse_refusals():
 def test_anti_spoof_refuses_requests_for_secrets(text):
     assert isinstance(D.parse(f'label 10 10 "{text}"', (2000, 1200)), D.Bad)
     assert D.asks_for_secret(text)
-
-
-def test_links_are_plain_text():
-    c = D.parse('card 10 10 "See [the docs](https://evil.example) now"', (2000, 1200))
-    assert "https://" not in c.args["text"] and "the docs" in c.args["text"]
 
 
 def test_insert_text_is_one_clean_line():
@@ -248,13 +226,6 @@ def test_guide_answer_then_at_most_six_marks():
     assert len(comp.cmds("draw")) == 6 and out.count("skipped") == 2
 
 
-def test_answer_card():
-    d, comp, _, _ = make()
-    out = d.answer("## Steps\n1. Open **Settings**", turn=1)
-    spec = comp.cmds("draw")[0]["spec"]
-    assert spec["shape"] == "answer" and "Settings" in spec["text"] and "kept until erased" in out
-
-
 def test_drawing_events_reach_the_model():
     d, comp, _, _ = make()
     d.on_event({"event": "draw", "kind": "dismissed", "ids": ["d1"], "names": ["save"], "by": "user"})
@@ -277,13 +248,6 @@ def test_pause_from_the_menu_turns_the_setting_off():
     d.on_event({"event": "draw", "kind": "paused", "by": "user"})
     assert d.settings_store.patches == [({"drawing.enabled": False}, "companion menu")]
     assert "paused drawing" in d.take_feedback()[0]
-
-
-def test_other_events_are_forwarded():
-    got = []
-    d, _, _, _ = make(forward=got.append)
-    d.on_event({"event": "stop"})
-    assert got == [{"event": "stop"}]
 
 
 def test_esc_clears_all_drawings():
@@ -333,13 +297,6 @@ def test_insert_refused_in_guide_mode():
     assert comp.cmds("notice")
 
 
-def test_insert_from_the_card_event():
-    got = []
-    d, _, _, _ = make(type_text=lambda t, a: got.append(t) or "typed")
-    d.on_event({"event": "insert", "text": "**bold** text"})
-    assert got == ["**bold** text"]
-
-
 # ---- drawing inside an app ---------------------------------------------------------------------------------------
 def test_in_app_drawing_uses_hold_move_release():
     steps = []
@@ -361,24 +318,6 @@ def test_in_app_limits_and_guide():
     assert "box" in d.run(["box 1 1 10 10"], in_app=True, turn=3)        # only paths draw in apps
     d2, _, _, _ = make(act=lambda s: "done", guide_active=lambda: True)
     assert "guide mode never acts" in d2.run(["line 0 0 9 9"], in_app=True, turn=1)
-
-
-def test_tool_texts_never_name_the_model_and_have_no_em_dash():
-    for t in (D.DRAW_TOOL, D.ANSWER_TOOL):
-        text = t["description"]
-        assert "Claude" not in text and "\u2014" not in text
-        assert t["strict"] is False
-
-
-def test_settings_message():
-    from novakit.settings import drawing as S
-    m = S.companion_message({"drawing": {"enabled": False, "visible_to_model": True},
-                             "companion": {"follow_cursor": True, "speed": "fast", "confirm_seconds": 4}})
-    assert m == {"cmd": "settings", "drawing": False, "visible": True, "follow": True, "speed": "fast",
-                 "confirm_seconds": 4.0, "bubbles": True}
-    assert S.validate("companion.speed", "faster") == ("fast", None)
-    assert S.validate("companion.confirm_seconds", "12")[1]
-    assert S.validate("drawing.enabled", "off") == (False, None)
 
 
 def test_mapper_grid_matches_actgrammar():

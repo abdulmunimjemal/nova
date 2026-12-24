@@ -13,7 +13,9 @@ The six clocks for one action (milliseconds), as Nova measures them:
   app_response  input posted -> the app settled (page load or a short settle)
   feedback      app settled -> the next model request that includes the result
 `line` (tool call start -> complete: how long the model took to write it) and `total` (observation start ->
-posted) are recorded too, like Freefall.
+posted) are recorded too, like Freefall. Observation is split three ways, to see where it goes: `view_tools` (view
+read -> the last tool of that round done: checks after the view and other tools), `view_reply` (view read -> the
+model's reply that started it fully written) and `round_prep` (last tool done -> next request sent).
 
 Nothing here posts input. Nova installs it with one call, instrument(nova), which wraps a few methods on the
 running instances (archive, converse, the model stream, run_tool, settle and the view readers).
@@ -69,6 +71,8 @@ class ActionTiming:
     dispatched_t: float | None = None
     app_response_t: float | None = None
     feedback_t: float | None = None
+    tools_done_t: float | None = None       # the round before this request: its last tool finished
+    reply_done_t: float | None = None       # the round before this request: the model's reply fully written
     waited_ms: float | None = None          # time spent waiting for the user (an approval)
     extra: dict = field(default_factory=dict)
 
@@ -82,6 +86,9 @@ class ActionTiming:
             "app_response": ms(self.dispatched_t, self.app_response_t),
             "feedback": ms(self.app_response_t, self.feedback_t),
             "line": ms(self.line_start_t, self.line_done_t),
+            "view_tools": ms(self.frame_t, self.tools_done_t),
+            "view_reply": ms(self.frame_t, self.reply_done_t),
+            "round_prep": ms(self.tools_done_t, self.request_t),
             "total": ms(self.frame_t if self.frame_t is not None else self.request_t,
                         self.app_response_t if self.app_response_t is not None else self.dispatched_t),
         }
@@ -231,6 +238,8 @@ class History:
         self._timings: list[ActionTiming] = []
         self._turn = 0
         self._last_frame_t: float | None = None
+        self._tools_done_t: float | None = None
+        self._reply_done_t: float | None = None
         self._await_feedback: list[ActionTiming] = []
         self._local = threading.local()
         self.typed: list[tuple[str, bool]] = []
@@ -313,12 +322,13 @@ class History:
             self._await_feedback = []
             self._turn += 1
             rec = {"turn": self._turn, "request_t": now, "frame_t": self._last_frame_t, "headers_t": None,
-                   "blocks": {}, "order": []}
+                   "tools_done_t": self._tools_done_t, "reply_done_t": self._reply_done_t, "blocks": {}, "order": []}
         self._local.rec = rec
         return rec
 
     def request_finished(self):
         self._local.rec = None
+        self._reply_done_t = self.clock()
 
     def stream_headers(self):
         rec = getattr(self._local, "rec", None)
@@ -362,6 +372,7 @@ class History:
                              command=f"{name} {json.dumps(redact_input(name, inp, self.keep_text))[:120]}")
             if rec:
                 a.frame_t, a.request_t, a.headers_t = rec["frame_t"], rec["request_t"], rec["headers_t"]
+                a.tools_done_t, a.reply_done_t = rec.get("tools_done_t"), rec.get("reply_done_t")
             if block:
                 a.line_start_t, a.line_done_t = block["start"], block["stop"]
             else:
@@ -393,6 +404,7 @@ class History:
         settled = getattr(self._local, "settled", None)
         self._local.posted = self._local.settled = None
         with self._lock:
+            self._tools_done_t = now
             a: ActionTiming = token["timing"]
             a.dispatched_t = posted if posted is not None and posted >= token["t"] else now
             a.app_response_t = settled if settled is not None and settled >= a.dispatched_t else now

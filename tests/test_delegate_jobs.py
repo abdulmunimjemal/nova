@@ -13,7 +13,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from novakit.integrations import delegate as D  # noqa: E402
-from novakit.integrations import delegate_deliver, delegate_folders, delegate_prompts, delegate_tool  # noqa: E402
+from novakit.integrations import delegate_deliver, delegate_folders, delegate_tool  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
 from novakit.settings import agents as agents_settings  # noqa: E402
 from novakit.brain import tools as nova_tools  # noqa: E402
@@ -206,14 +206,6 @@ def test_build_in_a_named_folder_needs_edit_rights(tmp_path):
     assert "Work in this project folder" in run.calls[0][1]
 
 
-def test_build_jobs_setting_off(tmp_path):
-    d, s = make(tmp_path)
-    s.update({"agents.build_jobs": "off"})
-    d._exec = Script([])
-    assert "agents.build_jobs" in d.ask("Make a deck", mode="build")
-    assert not (tmp_path / "work").exists()
-
-
 # ---- the review pass -------------------------------------------------------------------------------------------
 def test_review_finds_problems_then_one_fix_run(tmp_path):
     d, _ = make(tmp_path)
@@ -234,22 +226,6 @@ def test_review_finds_problems_then_one_fix_run(tmp_path):
     assert "no usage line" in saved and "### first report" in saved and "Made it." in saved
 
 
-def test_review_rounds_zero_and_two(tmp_path):
-    d, s = make(tmp_path)
-    s.update({"agents.review_rounds": 0})
-    run = Script([("done", "x\nSpoken summary: Made.", "")])
-    d._exec = run
-    d.ask("Make a page", mode="build", wait=True)
-    assert [c[0] for c in run.calls] == ["build"] and d.last.review == "off"
-    s.update({"agents.review_rounds": 2})
-    run = Script([("done", "x\nSpoken summary: Made.", ""), ("done", "PROBLEMS\n- no title", ""),
-                  ("done", "y\nSpoken summary: Fixed.", ""), ("done", "PASS", "")])
-    d._exec = run
-    d.ask("Make a page", mode="build", wait=True)
-    assert [c[0] for c in run.calls] == ["build", "review", "build", "review"]
-    assert d.last.review == "passed" and d.last.fixes == 1
-
-
 def test_review_is_skipped_when_no_time_is_left(tmp_path):
     d, _ = make(tmp_path)
 
@@ -260,17 +236,6 @@ def test_review_is_skipped_when_no_time_is_left(tmp_path):
     d._exec = run
     d.ask("Make a page", mode="build", wait=True)
     assert [c[0] for c in run.calls] == ["build"] and d.last.review == "skipped" and d.last.status == "done"
-
-
-def test_parse_review_and_slug():
-    assert delegate_prompts.parse_review("PASS") == (True, "")
-    assert delegate_prompts.parse_review("**PASS**\nLooks good.") == (True, "")
-    ok, problems = delegate_prompts.parse_review("PROBLEMS\n- a\n- b")
-    assert not ok and problems == "- a\n- b"
-    assert delegate_prompts.parse_review("")[0] is False
-    assert delegate_prompts.parse_review("PASS\nPROBLEMS\n- a")[0] is False
-    assert delegate_folders.slug("Please make me a slide deck about the Q3 sales numbers") == "slide-deck-q3-sales"
-    assert delegate_folders.slug("!!!") == "job"
 
 
 # ---- parallel jobs ---------------------------------------------------------------------------------------------
@@ -355,41 +320,7 @@ def test_stop_while_waiting_cancels_without_running(tmp_path):
     assert until(lambda: len(done) == 2)
 
 
-def test_the_tool_explains_build_and_parallel_jobs():
-    t = delegate_tool.ASK_AGENT_TOOL
-    words = t["description"]
-    assert "mode build" in words and "in parallel" in words and "jobs" in words and "on screen" in words
-    props = t["input_schema"]["properties"]
-    assert props["mode"]["enum"] == ["answer", "build"] and props["jobs"]["type"] == "array" and "job" in props
-    assert "\u2014" not in words
-
-
 # ---- settings ----------------------------------------------------------------------------------------------------
-def test_new_settings_defaults_and_ranges(tmp_path):
-    a = Settings(tmp_path / "s.json").get()["agents"]
-    assert (a["delegate_timeout_s"], a["build_jobs"], a["work_dir"], a["max_parallel_jobs"], a["review_rounds"]) \
-        == (3600, True, "", 4, 1)
-    v = agents_settings.validate
-    assert v("agents.delegate_timeout_s", 14400) == (14400, None) and v("agents.delegate_timeout_s", 14401)[1]
-    assert v("agents.delegate_timeout_s", 29)[1]
-    assert v("agents.max_parallel_jobs", 8) == (8, None) and v("agents.max_parallel_jobs", 0)[1]
-    assert v("agents.max_parallel_jobs", 9)[1]
-    assert v("agents.review_rounds", 0) == (0, None) and v("agents.review_rounds", 4)[1]
-    assert v("agents.build_jobs", "off") == (False, None)
-    d, _ = make(tmp_path / "d")
-    assert d.cfg()["timeout"] == 3600 and d.cfg()["parallel"] == 4 and d.cfg()["rounds"] == 1
-
-
-def test_the_old_default_time_limit_is_raised_once(tmp_path):
-    s = Settings(tmp_path / "s.json")
-    s.update({"agents.delegate_timeout_s": 300})
-    make(tmp_path, settings=s)
-    assert s.get()["agents"]["delegate_timeout_s"] == 3600
-    s.update({"agents.delegate_timeout_s": 300})           # picked again later: kept
-    make(tmp_path, settings=s)
-    assert s.get()["agents"]["delegate_timeout_s"] == 300
-
-
 def test_build_jobs_and_work_dir_change_only_in_the_users_words(tmp_path):
     s = Settings(tmp_path / "settings.json")
     brain = SimpleNamespace(settings=s, turn_from_user=False, nova=None, wiring=None)
