@@ -1,19 +1,9 @@
-"""The JSON shapes the window reads: sessions, messages, search hits, tasks, notices, memory sections and skills. Each
+"""The JSON shapes the window reads: sessions, messages, search hits, tasks, notices, memory items and skills. Each
 norm_* function accepts what the store or its sample stand-in returns and always gives the same keys."""
 from __future__ import annotations
 
 import json
 from datetime import datetime
-
-SECTION_LABELS = {"user": "About you", "people": "People", "projects": "Projects", "tools": "Tools and accounts", "nova": "Nova's notes"}
-SECTION_HINTS = {
-    "user": "Who you are, how you like things, your routines.",
-    "people": "The people in your life and work, and how to deal with each.",
-    "projects": "What you are working on and where each thing stands.",
-    "tools": "Which tools and accounts you use for what, what failed and what worked.",
-    "nova": "Lessons Nova has learned about working with you.",
-}
-
 
 def to_ts(value) -> float | None:
     """Accept epoch seconds or milliseconds, ISO 8601, or SQLite 'YYYY-MM-DD HH:MM:SS'."""
@@ -119,44 +109,21 @@ def norm_notice(n: dict) -> dict:
     }
 
 
-def _split_entries(value) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, list):
-        return [str(e) for e in value if str(e).strip()]
-    s = str(value)
-    if "§" in s:
-        parts = s.split("§")
-    else:
-        parts = s.splitlines()
-    return [p.strip().lstrip("-* ").strip() for p in parts if p.strip()]
-
-
-def norm_memory(raw) -> list[dict]:
-    raw = raw or {}
-    order = [k for k in SECTION_LABELS if k in raw] + [k for k in raw if k not in SECTION_LABELS]
-    out = []
-    for key in order:
-        val = raw[key]
-        limit = None
-        chars = None
-        if isinstance(val, dict):
-            entries = _split_entries(first(val, "entries", "items", "text", default=[]))
-            limit = first(val, "limit", "max_chars", "cap")
-            chars = first(val, "chars", "used", "size")
-        else:
-            entries = _split_entries(val)
-        if chars is None:
-            chars = sum(len(e) for e in entries)
-        out.append({
-            "key": key,
-            "label": SECTION_LABELS.get(key, key.replace("_", " ").capitalize()),
-            "hint": SECTION_HINTS.get(key, ""),
-            "entries": entries,
-            "chars": chars,
-            "limit": limit or 2500,
-        })
-    return out
+def norm_memory_item(it: dict, strength: float) -> dict:
+    """One thing Nova knows, as the memory page shows it."""
+    about = [a for a in it.get("about") or [] if a.get("type") != "self"]
+    state = "ended" if it.get("valid_until") else ("faded" if it.get("status") == "faded" else "live")
+    return {
+        "id": it["id"],
+        "text": it["text"],
+        "kind": it.get("kind") or "fact",
+        "date": (it.get("happens_at") or it.get("valid_from") or it.get("created_at") or "")[:10],
+        "about": [{"id": a["id"], "name": a["name"], "relation": a.get("relation") or ""} for a in about],
+        "strength": round(float(strength), 2),
+        "pinned": bool(it.get("pinned")),
+        "state": state,
+        "session": it.get("source_session") or None,
+    }
 
 
 def norm_skill(s: dict) -> dict:

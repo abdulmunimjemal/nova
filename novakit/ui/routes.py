@@ -57,11 +57,11 @@ def _data(b, method, parts, q, body):
         case ("PATCH", ["schedules", n]):
             return b.change_schedule(_id(n), str(body.get("action") or ""))
         case ("GET", ["memory"]):
-            return {"sections": b.memory_view()}
-        case ("POST", ["memory", section]):
-            res = b.memory_action(section, body)
-            res["sections"] = b.memory_view()
-            return res
+            return {"items": b.memory_items(q.get("past") in ("1", "true"))}
+        case ("POST", ["memory"]):
+            return b.memory_add(body)
+        case ("POST", ["memory", mid]):
+            return b.memory_item_action(_id(mid), body)
         case ("GET", ["skills"]):
             return {"skills": b.skills_index()}
         case ("GET", ["skills", name]):

@@ -16,6 +16,7 @@ MOUSE_STEPS = {"drag", "double_click", "right_click", "move"}
 PAGE_FIELDS = {"do", "id", "text", "submit", "direction", "amount", "select", "strokes", "to", "to_text", "dx", "dy",
                "replace"}                                                        # what webpage.web_act understands
 NO_ID_FIELDS = {"do", "keys", "text", "submit", "direction", "amount"}
+FIELD_WAIT_S = 1.0     # after clicking a button to type: how long its field may take to get the focus
 
 
 # ------------------------------------------------------------------ the headless bench
@@ -52,6 +53,9 @@ def page_step(run: ActRun, step: Step) -> str:
     if run.dry:
         run.flush_web()
         return run.next(f"would {step.name} {target}")
+    if do == "type" and (webpage.web_describe([target]).get(target) or {}).get("role") == "AXPopUpButton":
+        step.update(do="select")                        # typing into a dropdown chooses an option, as a person picks one
+        do = step.do = "select"
     if do == "type" and hands.web_only and webpage.BENCH_INPUT is not None:
         return _type_bench(run, step)
     if run.mode == "drive" and not hands.web_only:
@@ -64,6 +68,30 @@ def page_step(run: ActRun, step: Step) -> str:
     run.clicking = False            # counted when the page runs it (flush_web)
     run.queue_web({k: v for k, v in step.fields.items() if k in PAGE_FIELDS})
     return NEXT
+
+
+def opens_field(run: ActRun, step: Step) -> str | bool:
+    """A type step aimed at a button or link (a search icon that opens the search field): click it as any click, wait
+    for the screen, and say whether a text field has the focus now, so the text goes there, as a person would type
+    after the click. False when the target is not a button or link: it is typed into as it is."""
+    role = (webpage.web_describe([step.target]).get(step.target) or {}).get("role")
+    if role not in ("AXButton", "AXLink"):
+        return False
+    if page_step(run, Step({"do": "click", "id": step.target}, "click", step.target)) == STOP:
+        return STOP
+    run.stepped(time.monotonic())
+    run.until_still()
+    end = time.monotonic() + FIELD_WAIT_S              # the field it opens can take the focus a moment later
+    while not run.dry:
+        if webpage.text_has_focus():
+            return True
+        if time.monotonic() >= end:
+            break
+        run.hands._sleep(0.05, run.t_mark)
+    if run.dry:
+        return True
+    return run.stop(f"{step.target} is a {role[2:].lower()}, not a field, and clicking it put no field in focus; "
+                    "read the page again")
 
 
 def _judge(run: ActRun, step: Step) -> str | None:

@@ -58,6 +58,7 @@ class Heard:
     named: bool = False                     # with the wake word; rest: what came after it
     rest: str | None = None
     near: bool = False                      # something like the wake word
+    after_name: bool = False                # just after its name was said on its own ("Nova." ... "open my mail")
     tail: bool = False                      # the end of the sentence that sent Nova to sleep
     asked_line: str = ""                    # Nova's question, when these words may answer it
     order: Any = None                       # an order to Nova itself (novakit/brain/decide/orders.py)
@@ -84,6 +85,8 @@ PASSED_S = 600.0                # how long talk that was left alone still says w
 
 class LoopMixin:
     """Nova: the main loop and sleep."""
+    name_only_at = 0.0                      # when its name was last said on its own, with nothing after it
+
 
     def run_live(self) -> str:
         """Live mode (live.provider set): one realtime speech-to-speech session takes the microphone until it
@@ -157,10 +160,11 @@ class LoopMixin:
             if minutes > 0:
                 self.quiet_for(minutes)
             self.asleep_until = self.quiet_until if minutes > 0 else float("inf")
+            self.reminders_wake = bool(getattr(self.brain, "sleep_reminders", False))
         self.awake_until = 0
         self.listener.show_level = False
         self.overlay.state("sleeping")
-        self.brain.sleep_requested, self.brain.sleep_minutes = False, 0.0
+        self.brain.sleep_requested, self.brain.sleep_minutes, self.brain.sleep_reminders = False, 0.0, False
 
     def _watch_loop(self, every: float = 10.0, stall: float = 90.0, sleep=time.sleep, dump=None):
         """The main loop takes every request. If it has not come round for `stall` seconds and Nova is not in
@@ -384,7 +388,7 @@ class LoopMixin:
         h.tail = bool(self.told_asleep() and (self.begun(h.spec) or {}).get("ran"))
         if h.named or h.ptt or h.typed:
             self.called()
-        elif self.told_asleep() and not h.near and not h.tail:
+        elif self.told_asleep() and not h.tail:            # asleep, only its name wakes it, never a near miss
             log(f"  (told to sleep: not answered, {len(h.text.split())} words)")
             return False
         elif self.is_quiet() and not h.tail:
@@ -481,7 +485,10 @@ class LoopMixin:
                     self.awake_until = time.time() + self.follow_up_s()
                 return False
         # For Nova: fillers at once, no re-check, and never marked "without your name".
-        self.no_name = not (h.named or h.ptt or h.typed or h.gated or h.active or names_it(h.said))
+        # Its name on its own ("Nova."), then the request: that request was called for by name too.
+        h.after_name = time.time() - self.name_only_at < self.follow_up_s() and not h.named
+        self.name_only_at = 0.0
+        self.no_name = not (h.named or h.after_name or h.ptt or h.typed or h.gated or h.active or names_it(h.said))
         self.wake_named = h.named and not h.near and not h.typed       # "Hey Nova, ...": the filler plays with no wait
         self.keep_voice(h.audio)
         h.yes = bool(h.order and h.order.yes and h.asked_line)
@@ -494,6 +501,7 @@ class LoopMixin:
         self.listener.show_level = not h.tail
         if not query:                 # just "Hey Nova"
             log(f"you: {h.text}")
+            self.name_only_at = time.time()
             self.overlay.state("waking")
             wake_clips = [c for c in (self.ack, getattr(self, "here", None)) if c is not None]
             if wake_clips:                     # made ahead of time: plays at once, before any model call
@@ -546,14 +554,14 @@ class LoopMixin:
         drawn = self.wiring.feedback_blocks() if getattr(self, "wiring", None) else []   # drawings cleared, dismissed or moved
         content.extend(drawn)
         h.told_once = bool(note or drawn)
-        if found := self.history_ahead(h.query):
+        if found := self.recall_ahead(h.query):
             content.append(_text(found))
         content.extend(self.screen_ahead(h.query, h.chatting))
         if before := self.passed_words():
             content.append(_text(before))
         # The words come last; what is said about them goes right before them.
         content.append(_text(said_block(h.query, self.no_name and note != "wait", typed=h.typed,
-                                        called=h.named or h.ptt and h.audio is not None,
+                                        called=h.named or h.after_name or h.ptt and h.audio is not None,
                                         stranger=h.voice_hint == "other")))
         if h.ahead:
             content.insert(-1, _text(STILL_TALKING))

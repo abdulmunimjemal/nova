@@ -62,6 +62,7 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         self.last_pid = None             # the app the last view was read from
         self.last_app = ""               # and its name
         self.web_only = web_only         # test bench: a headless page, no real input
+        self.downloads = None            # the folder downloads arrive in (the app sets it): act says what came
         self.mode = "drive"              # input mode: drive, background, dry_run, guide (settings hands.input_mode)
         self.tolerance = "standard"      # how much pointer drift counts as the user taking over
         self.coord_space = "auto"        # pixels, norm1000, or auto (by model name)
@@ -84,6 +85,8 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         self._last_hid = 0.0             # when real keystrokes or clicks were last queued
         self.changed_since = None        # hook: callable(t, seconds) -> did the screen change after t (None: cannot tell)
         self.clicked_at = None           # when the last click went out, while no other step followed it
+        self.acted_at = None             # when the last step that can change the screen went out (act_state.until_still)
+        self.stepped = None              # hook: callable() when a step that can change the screen went out
         self.click_step = None           # the last click step
         self.missed_click = None         # the click step that missed, once keys after it were held back
         self.clicks = [0, 0]             # click steps that ran, and those that failed (clickstats.py)

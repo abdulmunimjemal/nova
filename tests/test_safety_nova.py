@@ -20,6 +20,8 @@ import subprocess  # noqa: E402
 from novakit.safety import approvals as safety_approvals
 from novakit.safety import gate as safety_gate
 from novakit.safety import remembered as safety_remembered
+from novakit.safety import judged as safety_judged
+from novakit.brain.decide import decide as dq
 
 
 class FakeSettings:
@@ -58,8 +60,21 @@ class FakeFast:
         return "Done: ok\n\nNow:\nVIEW"
 
 
+def _step(text):
+    return text.rsplit("The step: ", 1)[-1]
+
+
+# A stand-in for the judge model (novakit/safety/judged.py): what a step in these tests does, as the model would
+# read it, and nothing their request asked for. Tests only: the product has no such list.
+LASTING = ("Submit", "Send", "Pay", "Delete", "Sign in", "Post", "Enviar", "Empty", "OK", "press Return", "rm ")
+JUDGE = {"consequential": lambda q, t: 0.9 if any(w in _step(t) for w in LASTING) else 0.1,
+         "asked_for": 0.0,
+         "credential": lambda q, t: 0.9 if "password" in _step(t).lower() else 0.0}
+
+
 def brain(fast=None, **safety_over):
     b = object.__new__(nova_brain.Brain)
+    b.decider = dq.FakeDecider(dict(JUDGE))
     b.settings = FakeSettings(**safety_over)
     b.approvals = safety_approvals.Approvals()
     b.said, b.held, b._yes_once, b._scorer = [], set(), False, None
@@ -74,10 +89,13 @@ def brain(fast=None, **safety_over):
 # ------------------------------------------------------------------ fail closed
 def test_safety_fails_closed(monkeypatch):
     b = brain()
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: 1 / 0)
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: {"reason": "no verdict"})
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: ({"reason": "no verdict"}, False))
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
+    b2 = brain()
+    b2.decider = dq.FakeDecider({})                                           # the judge gives no answer: it asks
+    assert b2._safety("left_click", {}, {"target": {"role": "AXButton", "title": "Go"}})["verdict"] == "ask"
     monkeypatch.setattr(safety_loaded, "ok", False)
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
 
@@ -89,7 +107,8 @@ def test_a_yes_covers_one_ask_and_never_a_block():
     assert b._safety("left_click", {}, send)["verdict"] == "allow"
     assert b._safety("left_click", {}, send)["verdict"] == "ask"          # used up
     b._yes_once = True
-    assert b._safety("type", {"text": "sudo rm -rf /"}, {"secure_input": False})["verdict"] == "block"
+    assert b._safety("type", {"text": "x"}, {"secure_input": False,
+                                             "focused": {"role": "AXSecureTextField"}})["verdict"] == "block"
 
 
 def test_stale_frame_blocks_pixel_clicks(monkeypatch):
@@ -410,7 +429,7 @@ def test_a_new_recipient_still_asks(tmp_path):
 def test_a_block_stays_a_block(tmp_path, monkeypatch):
     b, f = remembering(tmp_path)
     assert asks_then(b, "yes") and click(b).startswith("Done")
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: {"verdict": "block", "reason": "no", "control": True})
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: ({"verdict": "block", "reason": "no", "control": True}, False))
     assert click(b) == "no"
     assert safety_remembered.step_for("left_click", {}, {"front_app": "Hours", "target": SUBMIT},
                                       {"verdict": "block", "control": True}) is None

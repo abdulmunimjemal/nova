@@ -24,7 +24,6 @@ from novakit.hands import axtable
 from novakit.brain.decide import direct, handover
 from novakit.brain.decide import local as local_mod
 from novakit.brain.decide import road as road_mod
-from novakit.brain.memory.memory import history_matches
 from novakit.brain.decide import router as router_mod
 
 
@@ -74,9 +73,11 @@ class CommandsMixin:
     _step: tuple | None = None          # ((the words, the app in front), the same for the one step)
     screen_shown_at: float = 0.0        # when a picture of the screen last went with a request
 
-    def free_for_work(self) -> bool:
-        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet."""
-        return not (self.quiet_for_call() or self.is_quiet() or self.other_listener()) and proactive.screen_is_on()
+    def free_for_work(self, wakes: bool = False) -> bool:
+        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet or to
+        sleep (wakes: the user said this one may wake it)."""
+        return not (self.quiet_for_call() or self.held_back(reminder=True, wakes=wakes) or self.other_listener()) \
+            and proactive.screen_is_on()
 
     def on_schedule(self, item, at, words, kind):
         """Something the user scheduled is due. Runs on the main loop, so never in the middle of a task."""
@@ -90,7 +91,8 @@ class CommandsMixin:
         if kind == "again":
             text = f"Still open: {text}" if not text.endswith("?") else text
         notify(item["title"], text[:180])
-        if self.is_quiet() or self.quiet_for_call() or self.other_listener() or kind != "due" and self.in_quiet_hours():
+        if self.held_back(reminder=True, wakes=bool(item.get("wakes"))) or self.quiet_for_call() or self.other_listener() \
+                or kind != "due" and self.quiet_hours_now():
             self.overlay.caption(text[:60])                # shown, not spoken
             return
         self.overlay.state("waking")
@@ -99,15 +101,12 @@ class CommandsMixin:
                                    f"[notice] (you said this on your own: schedule {item['id']}, {item['title']}) {text}"}]})
         self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
         self.brain.archive("event", f"[schedule] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()
 
     def _do_scheduled(self, item, at):
         """Carry out a scheduled request, as a turn of its own. What they said when they set it up counts as their word for
         it, as with any request: the safety gate judges each step against that."""
-        if not self.free_for_work():
+        if not self.free_for_work(wakes=bool(item.get("wakes"))):
             if all(i["id"] != item["id"] for i, *_ in self._later):
                 self._later.append((item, at, "", "due"))
             return
@@ -129,6 +128,8 @@ class CommandsMixin:
         text = p.get("spoken") or ""
         if not text:
             return
+        if self.held_back():
+            return self.show_catch_up(p)
         log(f"  [catch-up] {text}")
         notify("Nova", text[:180])
         self.overlay.state("speaking")
@@ -139,10 +140,7 @@ class CommandsMixin:
                       "[notice] (you said this on your own) " + (p.get("context") or text)}]})
             h.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
         self.brain.archive("event", f"[catch-up] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()
 
     def show_catch_up(self, p):
         """Quiet hours: Nova's own missed items are shown, not spoken; they wait for the end of quiet hours or the
@@ -265,25 +263,27 @@ class CommandsMixin:
             self._road = (key, ask)
         return self._road[1] if self._road else None
 
-    def history_ahead(self, query: str) -> str:
-        """The local model says these words refer to something from before (decider.past_cut, asked with the road, in the
-        same pass as which of the words name it): the history is searched now for those words, and the matches go with the
-        request, so the model answers from them without a search of its own first (one round trip less). "" when not, or
-        nothing matched."""
+    def recall_ahead(self, query: str) -> str:
+        """What is known that bears on these words goes with the request (the recall pack, no model call, a few ms), so
+        the model answers from it without a lookup of its own first. The local model's answer for these words (asked
+        with the road) adds which of them name the thing, and whether they refer to something from before; then lines
+        from past conversations come too. Asked again only when the words changed (partial, then final). "" when
+        nothing bears on them."""
         try:
+            key = " ".join(query.split())
+            memo = getattr(self, "_recall_memo", None)
+            if memo and memo[0] == key:
+                return memo[1]
             ask = self.ask_road(query)
-            got = ask.wait(PAST_WAIT_S) if ask is not None else None
-            p = (got or {}).get("past")
+            got = (ask.wait(PAST_WAIT_S) if ask is not None else None) or {}
+            p = got.get("past")
             cut = float(((self.brain.settings.get().get("decider") or {}).get("past_cut", 0.5)))
-            if p is None or p < cut or cut >= 1:
-                return ""
-            words = " OR ".join(f'"{g}"' for g in look_words((got or {}).get("look") or []))
-            found = history_matches(self.brain.store, words, skip=self.brain.session_id, read_first=True) if words else ""
-            log(f"  (past: p={p:.2f}, history searched ahead for '{words}': {'found' if found else 'nothing'})")
-            return (f"[These words seem to refer to something from before, so your history was searched for them already. "
-                    f"If this is not it, search_history with other words; if they are about nothing from before, leave this be.]\n{found}") if found else ""
+            past = p is not None and p >= cut and cut < 1
+            out = self.brain.recall_context(query, look=look_words(got.get("look") or []), past=past)
+            self._recall_memo = (key, out)
+            return out
         except Exception as e:                       # it never stands in the way of the request
-            log(f"  (no search ahead: {type(e).__name__})")
+            log(f"  (no recall ahead: {type(e).__name__})")
             return ""
 
     def screen_ahead(self, query: str, chatting: bool) -> list[dict]:

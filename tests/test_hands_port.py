@@ -143,7 +143,7 @@ def test_held_keys_are_let_go_when_the_batch_ends(hands):
 
 @pytest.mark.parametrize("do, button, clicks", [("click", "left", 1), ("double_click", "left", 2), ("right_click", "right", 1)])
 def test_a_target_only_the_picture_shows_is_clicked_where_the_grounder_points(hands, monkeypatch, do, button, clicks):
-    monkeypatch.setattr(hands, "resolve_target", lambda desc, pid: {"point": (300.0, 400.0)})
+    monkeypatch.setattr(hands, "resolve_target", lambda desc, pid, typing=False: {"point": (300.0, 400.0)})
     assert hands.act([{"do": do, "target": "the blue shape"}]).startswith("Done:")
     assert len(downs(hands)) == clicks and all(e.get("button", "left") == button for e in downs(hands))
 
@@ -234,3 +234,47 @@ def test_all_mouse_event_builders_carry_the_same_movement_and_click_fields(monke
         for k, x, y in ((move, 100, 100), (move, 107, 96), (down, 107, 96), (drag, 110, 90), (up, 110, 90)):
             build(k, x, y)
         assert [fields(e) for e in posted[1:]] == [(7, -4, 0, 0.0), (0, 0, 1, 1.0), (3, -6, 1, 1.0), (0, 0, 1, 0.0)]
+
+
+def moving_screen(hands, start_after=0.1, moves_for=0.3):
+    """A screen that answers each press: it starts moving a moment later and keeps moving for a while."""
+    import time
+    pressed = []
+    real_press = axact.press
+
+    def press(i):
+        pressed.append((i, time.monotonic()))
+        return real_press(i)
+
+    def changed(t, seconds=0.0):
+        if not pressed:
+            return None
+        begin = pressed[-1][1] + start_after
+        moves = [begin + k * 0.02 for k in range(int(moves_for / 0.02))]
+        hit = next((m for m in moves if m > t), None)
+        if hit is None or hit > time.monotonic() + seconds:
+            time.sleep(max(0.0, min(seconds, (hit or 0) - time.monotonic())) if hit else seconds)
+            return False
+        time.sleep(max(0.0, hit - time.monotonic()))
+        return True
+    hands.changed_since = changed
+    return press, pressed
+
+
+def test_a_step_on_the_next_screen_acts_on_that_screen_not_the_one_before(hands, monkeypatch):
+    import time
+    press, pressed = moving_screen(hands)
+    monkeypatch.setattr(axact, "press", press)
+    shown = lambda: pressed and time.monotonic() > pressed[-1][1] + 0.4     # the new screen once it is still
+    monkeypatch.setattr(hands, "resolve_target", lambda desc, pid, typing=False: {"id": "e_new" if shown() else "e_old"})
+    assert hands.act([{"do": "click", "id": "e1"}, {"do": "click", "target": "Save"}]).startswith("Done:")
+    assert [i for i, _ in pressed] == ["e1", "e_new"]
+
+
+def test_a_short_wait_ends_once_the_screen_has_answered(hands, monkeypatch):
+    import time
+    press, _ = moving_screen(hands)
+    monkeypatch.setattr(axact, "press", press)
+    t = time.monotonic()
+    hands.act([{"do": "click", "id": "e1"}, {"do": "wait", "seconds": 3}])
+    assert time.monotonic() - t < 1.5

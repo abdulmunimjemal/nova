@@ -20,7 +20,6 @@ from novakit.brain import parallel
 from novakit.brain.decide import heard_gate
 from novakit.brain.decide import direct, intent as intent_mod, orders
 from novakit.core import user as user_profile
-from novakit.brain.providers import runtime_errors
 
 
 ONCE_PER_REPLY = {"ask_agent", "agent_action", "think_hard"}     # long jobs: one per reply, whatever the wording
@@ -90,6 +89,7 @@ class ConversationMixin(AheadMixin):
     _halted = -1                        # the listener's number of the utterance that stopped Nova before it ended
     quiet_until = 0.0                   # told to be silent until then (time.time(); inf: until told)
     asleep_until = 0.0                  # told to sleep until then (time.time(); inf: until called)
+    reminders_wake = False              # told to sleep, but their reminders and timers may still speak; it sleeps on after
 
     def ask_order(self, text: str, during: bool = False):
         """Ask the model on this Mac whether these words are for Nova itself: stop, be quiet, yes (novakit/brain/decide/orders.py).
@@ -117,15 +117,36 @@ class ConversationMixin(AheadMixin):
         return time.time() < self.quiet_until
 
     def told_asleep(self) -> bool:
-        """Sent to sleep and not called since: only its name, the talk key and the command box reach Nova. Not while the
-        window after its own words is open (a reminder that rang may be answered)."""
-        return self.awake_until <= time.time() < self.asleep_until and not self.listening_active()
+        """Sent to sleep and not called since: only its name, the talk key and the command box reach Nova, also right after
+        something it said on its own."""
+        return time.time() < self.asleep_until and not self.listening_active()
+
+    def held_back(self, reminder: bool = False, wakes: bool = False) -> bool:
+        """What Nova would say on its own now is shown, not spoken: told to be quiet, or told to sleep. A reminder speaks
+        in its sleep only when the user said so (wakes: this one; reminders_wake: all of them, said when it went to sleep).
+        A quiet they asked for apart from the sleep still holds it."""
+        asleep = self.told_asleep()
+        may_wake = asleep and (wakes or reminder and self.reminders_wake)
+        quiet = self.is_quiet() and not (may_wake and self.quiet_until == self.asleep_until)
+        return quiet or asleep and not may_wake
+
+    def after_own_words(self) -> None:
+        """After Nova spoke on its own: their answer is listened for, unless they told it to sleep; then it sleeps on."""
+        self.last_active = time.time()
+        if self.told_asleep():
+            self.listener.show_level = False
+            self.overlay.state("sleeping")
+            return
+        self.awake_until = time.time() + self.follow_up_s()
+        self.listener.show_level = True
+        self.overlay.state("listening")
 
     def called(self) -> None:
         """Its name, the talk key or the command box: the sleep it was told to take is over, and its silence with it."""
         if self.quiet_until == self.asleep_until < float("inf"):
             self.quiet_until = 0.0
         self.asleep_until = 0.0
+        self.reminders_wake = False
 
     def halt(self, text: str, what: str):
         """Stop, wait, be quiet or go to sleep, at once: the voice and the running task end here."""
@@ -397,6 +418,9 @@ class ConversationMixin(AheadMixin):
                 if left and not self.interrupt.is_set():
                     log("  (checklist: items left; carrying on)")
                     self.brain.history.append({"role": "user", "content": [{"type": "text", "text": left}]})
+                    continue
+                if getattr(self.brain, "quits_unacted", lambda _s: False)(spoken):   # stopped short, nothing done yet
+                    self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
                     continue
                 verdict = self.brain.done_check(spoken)     # a quick look at the screen before it counts as done
                 if verdict == "continue":

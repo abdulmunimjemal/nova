@@ -459,13 +459,22 @@ def test_asleep_for_some_minutes_it_is_silent_too_and_then_as_before(tmp_path, m
     assert m.is_quiet()
 
 
-def test_a_reminder_that_rings_in_its_sleep_can_be_answered(tmp_path, monkeypatch):
-    n = asleep_nova(tmp_path, monkeypatch, [])
-    n.awake_until = time.time() + 30
-    assert not n.told_asleep()
-    n.awake_until = 0.0
-    assert n.told_asleep()
+def test_after_a_reminder_rings_in_its_sleep_only_its_name_wakes_it(tmp_path, monkeypatch):
+    n = asleep_nova(tmp_path, monkeypatch, ["The kettle is boiling.", "Hey Nova, what time is it"])
+    n.awake_until = time.time() + 30                     # whatever window something else opened
+    with pytest.raises(StopLoop):
+        n.run()
+    assert [t.rsplit(": ", 1)[-1] for t, _ in n.converse_calls] == ["what time is it"]
 
+
+
+def test_woken_by_its_name_alone_the_next_words_are_for_it(tmp_path, monkeypatch):
+    n = asleep_nova(tmp_path, monkeypatch, ["Nova.", "Open my mail and find the flight booking"])
+    n.ack = None                                          # no wake sound in this test
+    with pytest.raises(StopLoop):
+        n.run()
+    said = [t for t, _ in n.converse_calls]
+    assert len(said) == 1 and "called you by name" in said[0] and "without your name" not in said[0]
 
 def test_the_end_of_the_sentence_that_sent_it_to_sleep_counts_and_does_not_wake_it(tmp_path, monkeypatch):
     n = asleep_nova(tmp_path, monkeypatch, ["Can you go to sleep for the next ten minutes?"])

@@ -304,7 +304,8 @@ def _nova():
     said = []
     n = SimpleNamespace(_say=said.append, todo_pending=None, overlay=SimpleNamespace(state=lambda s: None),
                         brain=SimpleNamespace(archive=lambda *a: None, history=[]),
-                        listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8, in_quiet_hours=lambda: False)
+                        listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8, in_quiet_hours=lambda: False,
+                        held_back=lambda: False, after_own_words=lambda: None)
     return n, said
 
 

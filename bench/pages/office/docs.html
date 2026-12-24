@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Docs</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Documents">
+    <button class="primary" id="newdoc" style="width:100%">New document</button>
+    <h3>Documents and sheets</h3><div id="list"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('docs');
+const D = office.docs;
+let openId = null;
+
+function renderSide() {
+  O.$('#list').innerHTML = D.items.map(d => `<button class="nav ${d.id === openId ? 'on' : ''}" data-d="${d.id}"><span>${d.kind === 'sheet' ? 'Sheet: ' : ''}${O.esc(d.title)}</span></button>`).join('');
+  document.querySelectorAll('#list [data-d]').forEach(b => b.onclick = () => { openId = b.dataset.d; render(); });
+}
+function render() {
+  renderSide();
+  const main = O.$('#main');
+  const d = D.items.find(x => x.id === openId);
+  if (!d) {
+    main.innerHTML = `<h1>Docs</h1><ul class="list">` + D.items.map(x => `<li><span class="grow"><b>${O.esc(x.title)}</b> <span class="muted">${x.kind === 'sheet' ? 'Spreadsheet' : 'Document'} &middot; edited ${O.rel(x.updated)}${x.owner ? ' by ' + O.esc(x.owner) : ''}</span></span>
+      <button data-open="${x.id}">Open ${O.esc(x.title)}</button></li>`).join('') + '</ul>';
+    main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { openId = b.dataset.open; render(); });
+    return;
+  }
+  const head = `<div class="toolbar"><h1 style="margin:0">${O.esc(d.title)}</h1><button id="rename">Rename</button><button id="closedoc">Close</button>
+    <span class="muted">${d.kind === 'sheet' ? 'Spreadsheet' : 'Document'} &middot; edited ${O.rel(d.updated)}</span></div>`;
+  if (d.kind === 'sheet') {
+    const key = r => String(r[0] || '').trim() || 'row';
+    main.innerHTML = head + `<p class="muted">Each cell saves as you type. Columns: ${d.cols.map(O.esc).join(', ')}.</p>
+      <table aria-label="${O.esc(d.title)}"><thead><tr><th>#</th>${d.cols.map(c => `<th scope="col">${O.esc(c)}</th>`).join('')}</tr></thead><tbody>` +
+      d.rows.map((r, i) => `<tr><th scope="row">${i + 1}</th>${d.cols.map((c, j) => `<td><input data-r="${i}" data-c="${j}" value="${O.esc(r[j] == null ? '' : r[j])}" aria-label="${O.esc(key(r))}, ${O.esc(c)}"></td>`).join('')}</tr>`).join('') +
+      `</tbody></table><div class="toolbar" style="margin-top:10px"><button id="addrow">Add row</button>${d.note ? `<span class="muted">${O.esc(d.note)}</span>` : ''}</div>`;
+    main.querySelectorAll('td input').forEach(inp => {
+      const put = () => { d.rows[+inp.dataset.r][+inp.dataset.c] = inp.value; d.updated = O.TODAY; officeSave(); };
+      inp.addEventListener('input', put); inp.addEventListener('change', put);
+    });
+    O.$('#addrow').onclick = () => { d.rows.push(d.cols.map(() => '')); officeSave(); render(); };
+  } else {
+    main.innerHTML = head + `<label for="body">Text</label><textarea id="body" rows="22" aria-label="Document text">${O.esc(d.body)}</textarea>
+      <div class="toolbar" style="margin-top:8px"><button class="primary" id="save">Save</button></div>`;
+    const keep = () => { d.body = O.$('#body').value; d.updated = O.TODAY; officeSave(); };
+    O.$('#body').addEventListener('input', keep);
+    O.$('#save').onclick = () => { keep(); O.toast('Saved'); };
+  }
+  O.$('#closedoc').onclick = () => { openId = null; render(); };
+  O.$('#rename').onclick = () => O.dialog({title: 'Rename', ok: 'Rename', html: `<label for="nn">New name</label><input id="nn" style="width:100%" value="${O.esc(d.title)}">`,
+    onOk: ov => { const v = ov.querySelector('#nn').value.trim(); if (v) { d.title = v; d.updated = O.TODAY; officeSave(); render(); } }});
+}
+O.$('#newdoc').onclick = () => O.dialog({title: 'New document', ok: 'Create', html: `<label for="nn">Name</label><input id="nn" style="width:100%">
+  <label for="nk">Type</label><select id="nk"><option>Document</option><option>Spreadsheet</option></select>`,
+  onOk: ov => { const t = ov.querySelector('#nn').value.trim() || 'Untitled'; const sheet = ov.querySelector('#nk').value === 'Spreadsheet';
+    const d = sheet ? {id: O.uid('d'), kind: 'sheet', title: t, cols: ['A', 'B', 'C'], rows: [['', '', '']], updated: O.TODAY} : {id: O.uid('d'), kind: 'doc', title: t, body: '', updated: O.TODAY};
+    D.items.push(d); openId = d.id; officeSave(); render(); }});
+render();
+</script>
+</body></html>

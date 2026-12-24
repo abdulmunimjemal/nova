@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Notes</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Note folders">
+    <button class="primary" id="new" style="width:100%">New note</button>
+    <form id="sform" role="search" style="margin-top:10px"><input id="q" placeholder="Search notes" aria-label="Search notes" style="width:100%"></form>
+    <h3>Folders</h3><div id="folders"></div>
+    <button id="newfolder" style="width:100%;margin-top:10px">New folder</button>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('notes');
+const N = office.notes;
+let folder = 'All notes', openId = null, query = '';
+
+function renderSide() {
+  O.$('#folders').innerHTML = ['All notes'].concat(N.folders).map(f => `<button class="nav ${f === folder && !query ? 'on' : ''}" data-f="${O.esc(f)}"><span>${O.esc(f)}</span>
+    <span class="muted">${f === 'All notes' ? N.items.length : N.items.filter(n => n.folder === f).length}</span></button>`).join('');
+  document.querySelectorAll('#folders [data-f]').forEach(b => b.onclick = () => { folder = b.dataset.f; query = ''; openId = null; render(); });
+}
+function render() {
+  renderSide();
+  let items = folder === 'All notes' ? N.items : N.items.filter(n => n.folder === folder);
+  if (query) items = N.items.filter(n => (n.title + ' ' + n.body).toLowerCase().includes(query.toLowerCase()));
+  items = items.slice().sort((a, b) => (b.updated || '').localeCompare(a.updated || ''));
+  const n = openId && N.items.find(x => x.id === openId);
+  const main = O.$('#main');
+  main.innerHTML = (n ? `<section class="card" aria-label="Note editor">
+      <label for="nt">Title</label><input id="nt" style="width:100%;font-size:17px" value="${O.esc(n.title)}">
+      <label for="nb">Note</label><textarea id="nb" rows="14">${O.esc(n.body)}</textarea>
+      <div class="toolbar" style="margin-top:10px"><button class="primary" id="save">Save</button><button id="close">Close</button>
+        <label class="inline">Folder <select id="nf" aria-label="Move note to folder">${N.folders.map(f => `<option ${f === n.folder ? 'selected' : ''}>${O.esc(f)}</option>`).join('')}</select></label>
+        <button class="danger" id="del">Delete note</button><span class="muted">Last edited ${O.rel(n.updated || O.TODAY)}</span></div></section>` : '') +
+    `<h1>${query ? 'Search: "' + O.esc(query) + '"' : O.esc(folder)}</h1><ul class="list" aria-label="Notes">` + items.map(x => `<li class="${x.id === openId ? 'sel' : ''}">
+      <button class="grow" style="text-align:left;border:0;background:none" data-open="${x.id}"><b>${O.esc(x.title)}</b> <span class="muted">${O.esc(x.folder)} &middot; ${O.rel(x.updated || O.TODAY)}</span>
+      <div class="muted">${O.esc(x.body.replace(/\s+/g, ' ').slice(0, 100))}</div></button></li>`).join('') + '</ul>' + (items.length ? '' : '<p class="muted">No notes.</p>');
+  main.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { openId = b.dataset.open; render(); });
+  if (n) {
+    const keep = () => { n.title = O.$('#nt').value; n.body = O.$('#nb').value; n.updated = O.TODAY; officeSave(); };
+    O.$('#nt').addEventListener('input', keep); O.$('#nb').addEventListener('input', keep);
+    O.$('#save').onclick = () => { keep(); O.toast('Note saved'); render(); };
+    O.$('#close').onclick = () => { keep(); openId = null; render(); };
+    O.$('#nf').onchange = () => { n.folder = O.$('#nf').value; officeSave(); render(); };
+    O.$('#del').onclick = () => O.dialog({title: 'Delete note?', html: `<p>Delete "${O.esc(n.title)}"? It cannot be undone.</p>`, ok: 'Delete', okClass: 'danger',
+      onOk: () => { N.items.splice(N.items.indexOf(n), 1); openId = null; officeSave(); render(); }});
+  }
+}
+O.$('#new').onclick = () => { const f = N.folders.includes(folder) ? folder : N.folders[0];
+  const n = {id: O.uid('n'), folder: f, title: 'Untitled', body: '', updated: O.TODAY}; N.items.push(n); openId = n.id; query = ''; officeSave(); render();
+  O.$('#nt').select(); };
+O.$('#sform').onsubmit = e => { e.preventDefault(); query = O.$('#q').value.trim(); openId = null; render(); };
+O.$('#newfolder').onclick = () => O.dialog({title: 'New folder', ok: 'Create', html: '<label for="fn">Name</label><input id="fn">',
+  onOk: ov => { const v = ov.querySelector('#fn').value.trim(); if (v && !N.folders.includes(v)) { N.folders.push(v); folder = v; officeSave(); render(); } }});
+render();
+</script>
+</body></html>

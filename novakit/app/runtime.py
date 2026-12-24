@@ -130,6 +130,7 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
         self.keys = KeyRing(args.key)
         self.brain = Brain(args, self.keys, self.overlay)
         self.brain.nova = self
+        self.brain.fast.downloads = Path.home() / "Downloads"      # act says which files a step saved there
         user_profile.attach(self.brain.settings)      # the name every prompt and label reads (user.name)
         for what in migrate_settings_once(self.brain.settings):
             log(f"  (settings: {what}, once)")
@@ -764,8 +765,12 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
         return self.other_listener() or mic_users.elsewhere(self.own_pids(), meetings_settings.config(self._settings())["ignore_apps"])
 
     def in_quiet_hours(self) -> bool:
-        if self.quiet_for_call() or self.is_quiet() or self.other_listener():
-            return True     # nothing Nova says on its own is spoken over a call, into a dictation, or when told to be quiet
+        if self.quiet_for_call() or self.held_back() or self.other_listener():
+            return True     # nothing Nova says on its own is spoken over a call, into a dictation, or when told to be quiet or sleep
+        return self.quiet_hours_now()
+
+    def quiet_hours_now(self) -> bool:
+        """The clock is inside the quiet hours the user set."""
         try:
             a, b = self.brain.settings.get().get("quiet_hours") or [None, None]
             if not (a and b):
@@ -816,6 +821,11 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
         spoken = notice.get("spoken") or notice.get("body") or ""
         if not spoken:
             return
+        if self.held_back():                  # told to sleep or be quiet: shown, kept for when they talk again
+            notify(f"Nova: {notice.get('title') or 'Update'}", (notice.get("body") or spoken)[:240])
+            self.overlay.caption((notice.get("title") or spoken)[:60])
+            self.pending_notices.append(notice)
+            return
         log(f"  [notice] {spoken}")
         self.overlay.state("speaking")
         self._say(spoken)
@@ -823,7 +833,4 @@ class Nova(LoopMixin, ConversationMixin, CommandsMixin, TranscribeMixin, SpeechM
                                    f"[notice] (you said this on your own) {notice.get('title')}: {notice.get('body')}"}]})
         self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": spoken}]})
         self.brain.archive("event", f"[notice] {spoken}", {"notice_id": notice.get("id")})
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.after_own_words()

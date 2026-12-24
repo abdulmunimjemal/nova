@@ -9,7 +9,7 @@
   };
   const S = {
     token: null, view: 'thread', version: 0, seq: 0, nova: {}, state: {}, fake: false,
-    threadLimit: 8, search: '', pending: false, skill: null, showAllDone: false, showDropped: false,
+    threadLimit: 8, search: '', pending: false, skill: null, showAllDone: false, showDropped: false, memPast: false,
   };
   const $ = (id) => document.getElementById(id);
   const viewEl = () => $('view');
@@ -532,32 +532,50 @@
   }
 
   // ------------------------------------------------------------------ memory
-  async function memAction(section, body) {
+  const KIND_LABEL = { fact: 'Fact', preference: 'Preference', opinion: 'Opinion', event: 'Event', procedure: 'How to' };
+
+  async function memPost(path, body, done) {
     try {
-      const r = await api('/api/memory/' + encodeURIComponent(section), { method: 'POST', body });
-      if (r.ok) toast({ add: 'Saved', replace: 'Updated', remove: 'Removed' }[body.action]);
-      else { toast(r.message || 'Nothing changed.', true); render({ soft: true }); }
+      const r = await api('/api/memory' + path, { method: 'POST', body });
+      if (r.ok) { if (done) toast(done); render({ soft: true }); }
+      else toast(r.message || 'Nothing changed.', true);
       return r.ok;
     } catch (e) { toast(e.message, true); return false; }
   }
 
-  function memEntry(sec, text) {
-    const li = h('li', { class: 'entry' });
+  function memWhen(it) {
+    if (!it.date) return '';
+    const d = new Date(it.date + 'T12:00:00');
+    const o = { day: 'numeric', month: 'short' };
+    if (d.getFullYear() !== new Date().getFullYear()) o.year = 'numeric';
+    return d.toLocaleDateString(undefined, o);
+  }
+
+  function memEntry(it) {
+    const li = h('li', { class: 'entry' + (it.state !== 'live' ? ' past' : '') });
+    const meta = () => h('div', { class: 'e-meta' },
+      h('span', { text: KIND_LABEL[it.kind] || it.kind }),
+      it.date ? h('span', { text: memWhen(it) }) : null,
+      it.pinned ? h('span', { class: 'tag', text: 'Kept' })
+        : it.state === 'ended' ? h('span', { class: 'tag', text: 'No longer true' })
+          : it.state === 'faded' || it.strength < 0.3 ? h('span', { class: 'tag', text: 'Fading' }) : null,
+      it.session ? h('button', { class: 'linkish', type: 'button', text: 'Where from', onclick: () => openSession(it.session) }) : null);
     const show = () => {
-      li.className = 'entry';
-      li.replaceChildren(h('span', { text }),
+      li.className = 'entry' + (it.state !== 'live' ? ' past' : '');
+      li.replaceChildren(h('span', { text: it.text }), meta(),
         h('span', { class: 'e-actions' },
-          h('button', { class: 'btn quiet', type: 'button', text: 'Edit', onclick: edit }),
-          h('button', { class: 'btn quiet danger', type: 'button', text: 'Remove', onclick: confirmRemove })));
+          it.state === 'live' ? h('button', { class: 'btn quiet', type: 'button', text: 'Edit', onclick: edit }) : null,
+          h('button', { class: 'btn quiet', type: 'button', text: it.pinned ? 'Let fade' : 'Keep', title: it.pinned ? 'Let it fade with time like other things' : 'Keep it: it will not fade', onclick: () => memPost('/' + it.id, { action: it.pinned ? 'unpin' : 'pin' }, it.pinned ? 'It can fade now' : 'Kept') }),
+          h('button', { class: 'btn quiet danger', type: 'button', text: 'Forget', onclick: confirmForget })));
     };
     const edit = () => {
-      const ta = h('textarea', { class: 'field', rows: '2', 'aria-label': 'Edit note' });
-      ta.value = text;
+      const ta = h('textarea', { class: 'field', rows: '2', 'aria-label': 'Correct this' });
+      ta.value = it.text;
       li.className = 'entry editing';
       const save = async () => {
         const v = ta.value.trim();
-        if (!v || v === text) { show(); maybeRefresh(); return; }
-        if (await memAction(sec.key, { action: 'replace', old: text, new: v })) render({ soft: true });
+        if (!v || v === it.text) { show(); maybeRefresh(); return; }
+        await memPost('/' + it.id, { action: 'edit', text: v }, 'Corrected');
       };
       ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || !e.shiftKey)) { e.preventDefault(); save(); } if (e.key === 'Escape') { show(); maybeRefresh(); } });
       li.replaceChildren(ta, h('div', { class: 'edit-row' },
@@ -565,52 +583,58 @@
         h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: save })));
       ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
     };
-    const confirmRemove = () => {
-      li.replaceChildren(h('span', { text }), h('div', { class: 'confirm' }, 'Remove this note?',
-        h('button', { class: 'btn danger', type: 'button', text: 'Remove', onclick: async () => { if (await memAction(sec.key, { action: 'remove', old: text })) render({ soft: true }); } }),
+    const confirmForget = () => {
+      li.replaceChildren(h('span', { text: it.text }), h('div', { class: 'confirm' }, 'Forget this, and the lines it came from?',
+        h('button', { class: 'btn danger', type: 'button', text: 'Forget', onclick: () => memPost('/' + it.id, { action: 'forget' }, 'Forgotten') }),
         h('button', { class: 'btn', type: 'button', text: 'Keep', onclick: () => { show(); maybeRefresh(); } })));
     };
     show();
     return li;
   }
 
-  function memCard(sec) {
-    const pct = Math.min(100, Math.round((sec.chars / (sec.limit || 2500)) * 100));
-    const addBox = h('div', { class: 'mem-add' });
-    const showAdd = () => {
-      addBox.replaceChildren(h('button', { class: 'btn quiet', type: 'button', onclick: openAdd }, icon('plus'), 'Add a note'));
-    };
-    const openAdd = () => {
-      const ta = h('textarea', { class: 'field', rows: '2', placeholder: 'Something Nova should remember', 'aria-label': 'New note' });
-      const save = async () => { const v = ta.value.trim(); if (!v) return; if (await memAction(sec.key, { action: 'add', entry: v })) render({ soft: true }); };
-      ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') { showAdd(); maybeRefresh(); } });
-      addBox.replaceChildren(ta, h('div', { class: 'edit-row' },
-        h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { showAdd(); maybeRefresh(); } }),
+  function memGroups(items) {
+    // things about the user alone first, then one card per person, place or thing, the most talked about first
+    const groups = new Map([['you', { label: 'About you', items: [] }]]);
+    for (const it of items) {
+      const who = it.about.length ? it.about[0] : null;
+      const key = who ? 'e' + who.id : 'you';
+      if (!groups.has(key)) groups.set(key, { label: who.name + (who.relation ? ', ' + who.relation : ''), items: [] });
+      groups.get(key).items.push(it);
+    }
+    const you = groups.get('you');
+    groups.delete('you');
+    return [you, ...[...groups.values()].sort((a, b) => b.items.length - a.items.length)].filter((g) => g.items.length);
+  }
+
+  function memAddBox() {
+    const box = h('div', { class: 'mem-add' });
+    const closed = () => box.replaceChildren(h('button', { class: 'btn quiet', type: 'button', onclick: open }, icon('plus'), 'Tell Nova something to keep'));
+    const open = () => {
+      const ta = h('textarea', { class: 'field', rows: '2', placeholder: 'Something Nova should remember', 'aria-label': 'New memory' });
+      const save = async () => { const v = ta.value.trim(); if (v) await memPost('', { text: v }, 'Kept'); };
+      ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') { closed(); maybeRefresh(); } });
+      box.replaceChildren(ta, h('div', { class: 'edit-row' },
+        h('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: () => { closed(); maybeRefresh(); } }),
         h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: save })));
-      addBox.classList.add('editing');
       ta.focus();
     };
-    showAdd();
-    return h('section', { class: 'card mem' },
-      h('div', { class: 'mem-head' }, h('h2', { text: sec.label }),
-        h('span', { class: 'meter' + (pct >= 85 ? ' high' : ''), title: `${sec.chars.toLocaleString()} of ${sec.limit.toLocaleString()} characters` },
-          h('span', { class: 'bar' }, h('i', { style: null, dataset: { pct } })), `${pct}% full`)),
-      sec.hint ? h('p', { class: 'mem-hint', text: sec.hint }) : null,
-      sec.entries.length ? h('ul', { class: 'entries' }, sec.entries.map((e) => memEntry(sec, e)))
-        : h('div', { class: 'list-empty', text: 'Nothing here yet.' }),
-      addBox);
+    closed();
+    return box;
   }
 
   async function renderMemory() {
-    const { sections } = await api('/api/memory');
-    const node = h('div', { class: 'page' },
+    const { items } = await api('/api/memory' + (S.memPast ? '?past=1' : ''));
+    const groups = memGroups(items);
+    return h('div', { class: 'page' },
       h('div', { class: 'page-head' }, h('div', { class: 'grow' },
         h('h1', { text: 'Memory' }),
-        h('p', { class: 'sub', text: 'What Nova remembers between conversations. Each part has a size limit, so Nova merges older notes as it learns more. Edit anything that is wrong.' }))),
-      h('div', { class: 'mem-grid' }, sections.map(memCard)));
-    // widths are set from data attributes so no inline style is needed in markup
-    node.querySelectorAll('.bar i').forEach((i) => { i.style.width = i.dataset.pct + '%'; });
-    return node;
+        h('p', { class: 'sub', text: 'What Nova knows about you and the people and things in your life. Small things fade with time unless they come up again; what you keep never fades. Correct anything that is wrong, or make Nova forget it.' })),
+        h('button', { class: 'btn quiet', type: 'button', text: S.memPast ? 'Hide faded and past' : 'Show faded and past', onclick: () => { S.memPast = !S.memPast; render({ soft: true }); } })),
+      memAddBox(),
+      groups.length ? h('div', { class: 'mem-grid' }, groups.map((g) => h('section', { class: 'card mem' },
+        h('div', { class: 'mem-head' }, h('h2', { text: g.label }), h('span', { class: 'meter', text: g.items.length + (g.items.length === 1 ? ' thing' : ' things') })),
+        h('ul', { class: 'entries' }, g.items.map(memEntry)))))
+        : h('div', { class: 'list-empty', text: 'Nova does not know anything about you yet. Talk to it, or tell it something to keep.' }));
   }
 
   // ------------------------------------------------------------------ skills

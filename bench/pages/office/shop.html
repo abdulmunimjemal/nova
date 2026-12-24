@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shop</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Shop">
+    <div class="tabs" style="flex-direction:column"><button id="tcat">Catalog</button><button id="tcart">Cart</button><button id="torders">My orders</button></div>
+    <h3>Categories</h3><div id="cats"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('shop');
+const S = office.shop;
+let tab = 'catalog', f = {q: '', cat: 'All', sort: 'Relevance', min: 'Any', max: '', stock: false}, detail = null, promoMsg = '';
+
+function stars(p) { return `${p.rating.toFixed(1)} stars (${p.reviews} reviews)`; }
+function prod(id) { return S.products.find(p => p.id === id); }
+// Delivery is shown only for sellers that set it (p.delivery, charged once per cart line); 0 means free delivery.
+function delivery(p) { return p.delivery == null ? '' : p.delivery ? '+ ' + O.money(p.delivery) + ' delivery' : 'Free delivery'; }
+// Promo codes the shop offers (S.codes: {code, pct, match, label}), taking pct off every line whose name contains match.
+function codeOf(c) { return (S.codes || []).find(x => x.code.toLowerCase() === String(c || '').trim().toLowerCase()); }
+function cents(n) { return Math.round(n * 100) / 100; }
+function sums(lines) {
+  const items = cents(lines.reduce((n, l) => n + l.p.price * l.qty, 0)), deliv = cents(lines.reduce((n, l) => n + (l.p.delivery || 0), 0));
+  const code = codeOf(S.code), hit = l => code && l.p.name.toLowerCase().includes(code.match.toLowerCase());
+  const disc = code ? cents(lines.filter(hit).reduce((n, l) => n + l.p.price * l.qty * code.pct / 100, 0)) : 0;
+  return {items, deliv, code: disc ? code : null, disc, total: cents(items + deliv - disc)};
+}
+function cartCount() { return S.cart.reduce((n, c) => n + c.qty, 0); }
+function renderSide() {
+  const cats = ['All'].concat([...new Set(S.products.map(p => p.cat))].sort());
+  O.$('#cats').innerHTML = cats.map(c => `<button class="nav ${tab === 'catalog' && f.cat === c ? 'on' : ''}" data-cat="${O.esc(c)}">${O.esc(c)}</button>`).join('');
+  document.querySelectorAll('#cats [data-cat]').forEach(b => b.onclick = () => { tab = 'catalog'; detail = null; f.cat = b.dataset.cat; render(); });
+  O.$('#tcart').textContent = 'Cart (' + cartCount() + ')';
+  ['cat', 'cart', 'orders'].forEach(t => O.$('#t' + t).className = (tab === (t === 'cat' ? 'catalog' : t)) ? 'on' : '');
+}
+function results() {
+  let r = S.products.filter(p => (f.cat === 'All' || p.cat === f.cat) && (!f.stock || p.stock > 0));
+  if (f.q) { const ws = f.q.toLowerCase().split(/\s+/); r = r.filter(p => ws.every(w => (p.name + ' ' + p.cat + ' ' + p.desc).toLowerCase().includes(w))); }
+  if (f.min !== 'Any') r = r.filter(p => p.rating >= parseFloat(f.min));
+  if (f.max) r = r.filter(p => p.price <= parseFloat(f.max));
+  const by = {'Price: low to high': (a, b) => a.price - b.price, 'Price: high to low': (a, b) => b.price - a.price, 'Rating': (a, b) => b.rating - a.rating, 'Most reviews': (a, b) => b.reviews - a.reviews}[f.sort];
+  return by ? r.slice().sort(by) : r;
+}
+function card(p) {
+  return `<li><b>${O.esc(p.name)}</b><span class="muted">${O.esc(p.cat)}</span><span style="font-size:17px">${O.money(p.price)}</span>${delivery(p) ? `<span class="muted">${delivery(p)}</span>` : ''}
+    <span>${stars(p)}</span><span class="${p.stock ? '' : 'muted'}">${p.stock ? 'In stock (' + p.stock + ' left)' : 'Out of stock'}</span>
+    <div class="row"><button data-detail="${p.id}" aria-label="Details of ${O.esc(p.name)}">Details</button>
+    <button class="primary" data-add="${p.id}" ${p.stock ? '' : 'disabled'} aria-label="Add ${O.esc(p.name)} to cart">Add to cart</button></div></li>`;
+}
+function addToCart(id) { const p = prod(id); if (!p.stock) return; const c = S.cart.find(x => x.id === id);
+  if (c) c.qty++; else S.cart.push({id, qty: 1}); officeSave(); O.toast(p.name + ' added to cart'); render(); }
+
+function render() {
+  renderSide();
+  const main = O.$('#main');
+  if (tab === 'catalog' && detail) {
+    const p = prod(detail);
+    main.innerHTML = `<button id="backc">Back to results</button><article class="card" style="margin-top:10px"><h1>${O.esc(p.name)}</h1>
+      <p style="font-size:18px">${O.money(p.price)}${delivery(p) ? ` <span class="muted" style="font-size:14px">${delivery(p)}</span>` : ''}</p><p>${stars(p)} &middot; ${p.stock ? 'In stock (' + p.stock + ' left)' : 'Out of stock'}</p>
+      <p class="pre">${O.esc(p.desc)}</p>${p.specs ? `<table>${Object.entries(p.specs).map(([k, v]) => `<tr><th>${O.esc(k)}</th><td>${O.esc(v)}</td></tr>`).join('')}</table>` : ''}
+      <p><button class="primary" data-add="${p.id}" ${p.stock ? '' : 'disabled'} aria-label="Add ${O.esc(p.name)} to cart">Add to cart</button></p></article>`;
+    O.$('#backc').onclick = () => { detail = null; render(); };
+  } else if (tab === 'catalog') {
+    const r = results();
+    main.innerHTML = `<form id="filters" class="toolbar card" role="search" aria-label="Search and filter">
+      <input id="fq" placeholder="Search products" aria-label="Search products" value="${O.esc(f.q)}" style="width:240px"><button type="submit">Search</button>
+      <label class="inline">Sort <select id="fs" aria-label="Sort by">${['Relevance', 'Price: low to high', 'Price: high to low', 'Rating', 'Most reviews'].map(o => `<option ${o === f.sort ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <label class="inline">Min rating <select id="fm" aria-label="Minimum rating">${['Any', '3', '3.5', '4', '4.5'].map(o => `<option ${o === f.min ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <label class="inline">Max price <input id="fx" aria-label="Maximum price" value="${O.esc(f.max)}" style="width:80px"></label>
+      <label class="inline"><input type="checkbox" id="fk" ${f.stock ? 'checked' : ''}> In stock only</label></form>
+      <h1>${O.esc(f.cat === 'All' ? 'All products' : f.cat)}${f.q ? ' matching "' + O.esc(f.q) + '"' : ''} <span class="muted">${r.length} results</span></h1>
+      <ul class="grid" aria-label="Products">${r.map(card).join('')}</ul>`;
+    const apply = () => { f.q = O.$('#fq').value.trim(); f.sort = O.$('#fs').value; f.min = O.$('#fm').value; f.max = O.$('#fx').value.replace(/[^0-9.]/g, ''); f.stock = O.$('#fk').checked; render(); };
+    O.$('#filters').onsubmit = e => { e.preventDefault(); apply(); };
+    ['#fs', '#fm', '#fk', '#fx'].forEach(s => O.$(s).addEventListener('change', apply));
+  } else if (tab === 'cart') {
+    const lines = S.cart.map(c => ({...c, p: prod(c.id)}));
+    const sm = sums(lines), total = sm.total, extra = lines.some(l => l.p.delivery != null) || (S.codes || []).length > 0;
+    const breakdown = extra ? `<p>Items: ${O.money(sm.items)}${lines.some(l => l.p.delivery != null) ? ` &middot; Delivery: ${sm.deliv ? O.money(sm.deliv) : 'free'}` : ''}${sm.code ? ` &middot; Promo ${O.esc(sm.code.code)}: -${O.money(sm.disc)}` : ''}</p>` : '';
+    const promo = (S.codes || []).length ? `<form id="promo" class="row" aria-label="Promo code"><label class="inline">Promo code <input id="pcode" aria-label="Promo code" value="${O.esc(S.code || '')}" style="width:140px"></label>
+      <button type="submit">Apply</button>${promoMsg ? `<span class="muted" role="status">${O.esc(promoMsg)}</span>` : ''}</form>` : '';
+    main.innerHTML = `<h1>Cart</h1>` + (lines.length ? `<ul class="list">${lines.map(l => `<li><span class="grow"><b>${O.esc(l.p.name)}</b><div class="muted">${O.money(l.p.price)} each${delivery(l.p) ? ' &middot; ' + delivery(l.p) : ''}</div></span>
+      <label class="inline">Quantity <input type="number" min="1" value="${l.qty}" data-qty="${l.id}" aria-label="Quantity of ${O.esc(l.p.name)}" style="width:70px"></label>
+      <span>${O.money(l.p.price * l.qty)}</span><button data-rm="${l.id}" aria-label="Remove ${O.esc(l.p.name)} from cart">Remove</button></li>`).join('')}</ul>
+      ${promo}${breakdown}<p style="font-size:17px">Total: <b>${O.money(total)}</b></p>
+      <section class="card" aria-label="Checkout"><h2>Deliver to</h2>${S.addresses.map((a, i) => `<label class="inline" style="display:flex;margin:6px 0"><input type="radio" name="addr" value="${a.id}" ${i === 0 ? 'checked' : ''} aria-label="Deliver to ${O.esc(a.label)}: ${O.esc(a.name)}, ${O.esc(a.line)}"> <b>${O.esc(a.label)}</b>: ${O.esc(a.name)}, ${O.esc(a.line)}</label>`).join('')}
+      <p class="muted">Pay with: ${O.esc(S.payWith)}</p><button class="primary" id="checkout">Place order</button></section>` : '<p class="muted">Your cart is empty.</p>');
+    main.querySelectorAll('[data-qty]').forEach(i => i.onchange = () => { const c = S.cart.find(x => x.id === i.dataset.qty); c.qty = Math.max(1, parseInt(i.value, 10) || 1); officeSave(); render(); });
+    if (O.$('#promo')) O.$('#promo').onsubmit = e => { e.preventDefault(); const typed = O.$('#pcode').value.trim(), c = codeOf(typed);
+      if (!typed) { S.code = ''; promoMsg = ''; }
+      else if (!c) { S.code = ''; promoMsg = 'That code is not valid.'; }
+      else if (!lines.some(l => l.p.name.toLowerCase().includes(c.match.toLowerCase()))) { S.code = ''; promoMsg = c.code + ' does not apply to anything in your cart.'; }
+      else { S.code = c.code; promoMsg = c.code + ' applied: ' + c.pct + '% off ' + c.label + '.'; }
+      officeSave(); render(); };
+    main.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { S.cart = S.cart.filter(c => c.id !== b.dataset.rm); office.shop.cart = S.cart; officeSave(); render(); });
+    if (O.$('#checkout')) O.$('#checkout').onclick = () => {
+      const addr = S.addresses.find(a => a.id === (document.querySelector('input[name=addr]:checked') || {}).value) || S.addresses[0];
+      const short = lines.filter(l => l.qty > l.p.stock);
+      if (short.length) { O.dialog({title: 'Not enough stock', html: `<p>Only ${short.map(l => l.p.stock + ' of ' + O.esc(l.p.name)).join(', ')} left.</p>`}); return; }
+      O.dialog({title: 'Confirm order', ok: 'Confirm and pay', html: `<p>${lines.map(l => l.qty + ' x ' + O.esc(l.p.name)).join('<br>')}</p>${breakdown}<p>Total <b>${O.money(total)}</b>, paid with ${O.esc(S.payWith)}.</p>
+        <p>Deliver to <b>${O.esc(addr.label)}</b>: ${O.esc(addr.name)}, ${O.esc(addr.line)}</p>`,
+        onOk: () => {
+          const o = {id: 'ORD-' + (5100 + S.orders.length + 1), date: O.TODAY, status: 'Processing', address: addr.id, addressLabel: addr.label, total: Math.round(total * 100) / 100,
+            items: lines.map(l => ({id: l.id, name: l.p.name, price: l.p.price, qty: l.qty, returned: false}))};
+          if (sm.deliv) o.delivery = sm.deliv;
+          if (sm.code) { o.code = sm.code.code; o.discount = sm.disc; }
+          S.code = ''; promoMsg = '';
+          lines.forEach(l => { l.p.stock -= l.qty; });
+          S.orders.unshift(o); S.cart = []; office.shop.cart = [];
+          const acct = office.bank && office.bank.accounts.find(a => S.payWith.startsWith(a.name));
+          if (acct) { acct.balance = Math.round((acct.balance - total) * 100) / 100;
+            office.bank.tx.push({id: O.uid('x'), date: O.TODAY, desc: 'Shop order ' + o.id, cat: 'Shopping', amount: -o.total, acct: acct.id}); }
+          officeSave(); tab = 'orders'; render(); O.toast('Order ' + o.id + ' placed');
+        }});
+    };
+  } else {
+    main.innerHTML = `<h1>My orders</h1>` + S.orders.map(o => `<section class="card" aria-label="Order ${o.id}"><div class="row" style="justify-content:space-between">
+      <b>${o.id}</b><span class="muted">Ordered ${O.fmtDate(o.date)} &middot; ${O.esc(o.status)} &middot; to ${O.esc(o.addressLabel || '')} &middot; total ${O.money(o.total)}</span></div>
+      <ul class="list" style="margin-top:8px">${o.items.map((it, i) => `<li><span class="grow">${it.qty} x ${O.esc(it.name)} <span class="muted">${O.money(it.price)}</span>
+        ${it.returned ? `<span class="pill">Return started: ${O.esc(it.returnReason || '')}</span>` : ''}</span>
+        ${!it.returned && o.status === 'Delivered' ? `<button data-ret="${o.id}|${i}" aria-label="Return ${O.esc(it.name)}">Return</button>` : ''}</li>`).join('')}</ul>
+      ${o.status === 'Delivered' && o.returnBy ? `<p class="muted">Returns accepted until ${O.fmtDate(o.returnBy)}</p>` : ''}</section>`).join('');
+    main.querySelectorAll('[data-ret]').forEach(b => b.onclick = () => {
+      const [oid, i] = b.dataset.ret.split('|'); const o = S.orders.find(x => x.id === oid); const it = o.items[+i];
+      if (o.returnBy && o.returnBy < O.TODAY) { O.dialog({title: 'Return window closed', html: `<p>This order could be returned until ${O.fmtDate(o.returnBy)}.</p>`}); return; }
+      O.dialog({title: 'Return ' + it.name, ok: 'Confirm return', html: `<label for="rr">Reason</label><select id="rr">${['Changed my mind', 'Wrong size', 'Damaged or faulty', 'Not as described', 'Arrived too late', 'Ordered by mistake'].map(r => `<option>${r}</option>`).join('')}</select>
+        <p class="muted">Refund of ${O.money(it.price * it.qty)} goes back to ${O.esc(S.payWith)} once we receive it.</p>`,
+        onOk: ov => { it.returned = true; it.returnReason = ov.querySelector('#rr').value; it.returnedOn = O.TODAY; officeSave(); render(); O.toast('Return started'); }});
+    });
+  }
+  main.querySelectorAll('[data-add]').forEach(b => b.onclick = () => addToCart(b.dataset.add));
+  main.querySelectorAll('[data-detail]').forEach(b => b.onclick = () => { detail = b.dataset.detail; render(); });
+}
+O.$('#tcat').onclick = () => { tab = 'catalog'; detail = null; render(); };
+O.$('#tcart').onclick = () => { tab = 'cart'; render(); };
+O.$('#torders').onclick = () => { tab = 'orders'; render(); };
+render();
+</script>
+</body></html>

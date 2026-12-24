@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Bank</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Banking">
+    <div class="tabs" style="flex-direction:column" id="tabs"></div>
+    <p class="muted">Demo bank. Accounts and amounts are invented.</p>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('bank');
+const B = office.bank;
+let tab = 'accounts', tf = {acct: 'All accounts', cat: 'All categories', month: 'All months', q: ''}, month = O.TODAY.slice(0, 7);
+const TABS = [['accounts', 'Accounts'], ['tx', 'Transactions'], ['spending', 'Spending by category'], ['bills', 'Bills'], ['transfer', 'Move money']];
+
+function acctName(id) { const a = B.accounts.find(x => x.id === id); return a ? a.name : id; }
+function money(n) { return `<span class="money ${n < 0 ? 'neg' : 'pos'}">${O.money(n)}</span>`; }
+function months() { return [...new Set(B.tx.map(t => t.date.slice(0, 7)))].sort().reverse(); }
+function render() {
+  O.$('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${n}</button>`).join('');
+  document.querySelectorAll('#tabs [data-t]').forEach(b => b.onclick = () => { tab = b.dataset.t; render(); });
+  const main = O.$('#main');
+  if (tab === 'accounts') {
+    main.innerHTML = `<h1>Accounts</h1><ul class="list">${B.accounts.map(a => `<li><span class="grow"><b>${O.esc(a.name)}</b><div class="muted">${O.esc(a.kind || 'Account')} &middot; ${O.esc(a.number)}</div></span>
+      <span style="font-size:17px">${O.money(a.balance)}</span><button data-see="${a.id}" aria-label="See ${O.esc(a.name)} transactions">Transactions</button></li>`).join('')}</ul>
+      <h2 style="margin-top:18px">Latest activity</h2>` + txTable(B.tx.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8));
+    main.querySelectorAll('[data-see]').forEach(b => b.onclick = () => { tf.acct = acctName(b.dataset.see); tab = 'tx'; render(); });
+  } else if (tab === 'tx') {
+    const cats = [...new Set(B.tx.map(t => t.cat))].sort();
+    let r = B.tx.filter(t => (tf.acct === 'All accounts' || acctName(t.acct) === tf.acct) && (tf.cat === 'All categories' || t.cat === tf.cat) &&
+      (tf.month === 'All months' || O.monthName(t.date.slice(0, 7)) === tf.month) && (!tf.q || t.desc.toLowerCase().includes(tf.q.toLowerCase())));
+    r = r.sort((a, b) => b.date.localeCompare(a.date));
+    const sum = r.reduce((n, t) => n + t.amount, 0);
+    main.innerHTML = `<h1>Transactions</h1><form id="tff" class="toolbar card" role="search" aria-label="Filter transactions">
+      <select id="fa" aria-label="Account">${['All accounts'].concat(B.accounts.map(a => a.name)).map(o => `<option ${o === tf.acct ? 'selected' : ''}>${O.esc(o)}</option>`).join('')}</select>
+      <select id="fc" aria-label="Category">${['All categories'].concat(cats).map(o => `<option ${o === tf.cat ? 'selected' : ''}>${O.esc(o)}</option>`).join('')}</select>
+      <select id="fm" aria-label="Month">${['All months'].concat(months().map(O.monthName)).map(o => `<option ${o === tf.month ? 'selected' : ''}>${o}</option>`).join('')}</select>
+      <input id="fq" placeholder="Search description" aria-label="Search transactions" value="${O.esc(tf.q)}"><button type="submit">Filter</button></form>
+      <p>${r.length} transactions, net ${money(Math.round(sum * 100) / 100)}</p>` + txTable(r);
+    const apply = () => { tf = {acct: O.$('#fa').value, cat: O.$('#fc').value, month: O.$('#fm').value, q: O.$('#fq').value.trim()}; render(); };
+    O.$('#tff').onsubmit = e => { e.preventDefault(); apply(); };
+    ['#fa', '#fc', '#fm'].forEach(s => O.$(s).addEventListener('change', apply));
+  } else if (tab === 'spending') {
+    const out = B.tx.filter(t => t.date.slice(0, 7) === month && t.amount < 0 && t.cat !== 'Transfer');
+    const by = {}; out.forEach(t => { by[t.cat] = (by[t.cat] || 0) - t.amount; });
+    const rows = Object.entries(by).sort((a, b) => b[1] - a[1]);
+    const income = B.tx.filter(t => t.date.slice(0, 7) === month && t.amount > 0 && t.cat !== 'Transfer').reduce((n, t) => n + t.amount, 0);
+    main.innerHTML = `<h1>Spending by category</h1><div class="toolbar"><label class="inline">Month <select id="sm" aria-label="Month">${months().map(m => `<option ${m === month ? 'selected' : ''}>${O.monthName(m)}</option>`).join('')}</select></label>
+      ${month === O.TODAY.slice(0, 7) ? '<span class="muted">This month so far</span>' : ''}</div>
+      <table aria-label="Spending in ${O.monthName(month)}"><thead><tr><th>Category</th><th>Spent</th><th>Payments</th></tr></thead><tbody>` +
+      rows.map(([c, v]) => `<tr><td>${O.esc(c)}</td><td>${O.money(Math.round(v * 100) / 100)}</td><td>${out.filter(t => t.cat === c).length}</td></tr>`).join('') +
+      `</tbody><tfoot><tr><th>Total spent</th><th>${O.money(Math.round(rows.reduce((n, r) => n + r[1], 0) * 100) / 100)}</th><th></th></tr>
+      <tr><th>Money in</th><th>${O.money(Math.round(income * 100) / 100)}</th><th></th></tr></tfoot></table><p class="muted">Transfers between your own accounts are not counted.</p>`;
+    O.$('#sm').onchange = () => { month = months().find(m => O.monthName(m) === O.$('#sm').value) || month; render(); };
+  } else if (tab === 'bills') {
+    const bills = B.bills.slice().sort((a, b) => a.paid - b.paid || a.due.localeCompare(b.due));
+    main.innerHTML = `<h1>Bills</h1><ul class="list">${bills.map(b => `<li><span class="grow"><b>${O.esc(b.payee)}</b><div class="muted">${O.esc(b.ref || '')}${b.ref ? ' &middot; ' : ''}due ${O.rel(b.due)}${b.paid ? ' &middot; paid ' + O.rel(b.paidOn) + ' from ' + O.esc(acctName(b.paidFrom)) : ''}</div></span>
+      <span>${O.money(b.amount)}</span>${b.paid ? '<span class="pill low">Paid</span>' : `<button class="primary" data-pay="${b.id}" aria-label="Pay ${O.esc(b.payee)} ${O.money(b.amount)}">Pay</button>`}</li>`).join('')}</ul>`;
+    main.querySelectorAll('[data-pay]').forEach(btn => btn.onclick = () => payBill(B.bills.find(b => b.id === btn.dataset.pay)));
+  } else {
+    main.innerHTML = `<h1>Move money between your accounts</h1><form id="mv" class="card" aria-label="Move money">
+      <label for="mf">From</label><select id="mf">${B.accounts.map(a => `<option value="${a.id}">${O.esc(a.name)} (${O.money(a.balance)})</option>`).join('')}</select>
+      <label for="mt">To</label><select id="mt">${B.accounts.map((a, i) => `<option value="${a.id}" ${i === 1 ? 'selected' : ''}>${O.esc(a.name)} (${O.money(a.balance)})</option>`).join('')}</select>
+      <label for="ma">Amount</label><input id="ma" placeholder="0.00" aria-label="Amount">
+      <label for="mn">Note (optional)</label><input id="mn" style="width:100%"><p id="merr" style="color:#b02a2a" role="alert"></p>
+      <button type="submit" class="primary">Continue</button></form>
+      <h2>Recent moves</h2><ul class="list">${B.transfers.map(t => `<li>${O.fmtDate(t.date)}: ${O.money(t.amount)} from ${O.esc(acctName(t.from))} to ${O.esc(acctName(t.to))} ${t.note ? '(' + O.esc(t.note) + ')' : ''}</li>`).join('') || '<li class="muted">None yet</li>'}</ul>`;
+    O.$('#mv').onsubmit = e => { e.preventDefault();
+      const from = O.$('#mf').value, to = O.$('#mt').value, amt = Math.round(parseFloat(O.$('#ma').value.replace(/[^0-9.]/g, '')) * 100) / 100, note = O.$('#mn').value.trim();
+      const fa = B.accounts.find(a => a.id === from), ta = B.accounts.find(a => a.id === to);
+      if (from === to) { O.$('#merr').textContent = 'Pick two different accounts.'; return; }
+      if (!(amt > 0)) { O.$('#merr').textContent = 'Enter an amount.'; return; }
+      if (amt > fa.balance) { O.$('#merr').textContent = 'Not enough money in ' + fa.name + '.'; return; }
+      O.dialog({title: 'Confirm move', ok: 'Move money', html: `<p>Move <b>${O.money(amt)}</b> from ${O.esc(fa.name)} to ${O.esc(ta.name)}?</p>`,
+        onOk: () => { fa.balance = Math.round((fa.balance - amt) * 100) / 100; ta.balance = Math.round((ta.balance + amt) * 100) / 100;
+          B.transfers.unshift({date: O.TODAY, from, to, amount: amt, note});
+          B.tx.push({id: O.uid('x'), date: O.TODAY, desc: 'To ' + ta.name + (note ? ': ' + note : ''), cat: 'Transfer', amount: -amt, acct: from});
+          B.tx.push({id: O.uid('x'), date: O.TODAY, desc: 'From ' + fa.name + (note ? ': ' + note : ''), cat: 'Transfer', amount: amt, acct: to});
+          officeSave(); render(); O.toast('Money moved'); }}); };
+  }
+}
+function txTable(r) {
+  return `<table aria-label="Transactions"><thead><tr><th>Date</th><th>Description</th><th>Category</th><th>Account</th><th>Amount</th></tr></thead><tbody>` +
+    r.map(t => `<tr><td>${O.fmtDate(t.date)}</td><td>${O.esc(t.desc)}</td><td>${O.esc(t.cat)}</td><td>${O.esc(acctName(t.acct))}</td><td>${money(t.amount)}</td></tr>`).join('') + '</tbody></table>';
+}
+function payBill(b) {
+  O.dialog({title: 'Pay ' + b.payee, ok: 'Pay now', html: `<p>${O.money(b.amount)} to <b>${O.esc(b.payee)}</b>${b.ref ? ' (' + O.esc(b.ref) + ')' : ''}, due ${O.fmtDate(b.due)}.</p>
+    <label for="pf">Pay from</label><select id="pf">${B.accounts.map(a => `<option value="${a.id}">${O.esc(a.name)} (${O.money(a.balance)})</option>`).join('')}</select><p id="perr" style="color:#b02a2a"></p>`,
+    onOk: ov => { const a = B.accounts.find(x => x.id === ov.querySelector('#pf').value);
+      if (a.balance < b.amount) { ov.querySelector('#perr').textContent = 'Not enough money in ' + a.name + '.'; return false; }
+      a.balance = Math.round((a.balance - b.amount) * 100) / 100; b.paid = true; b.paidFrom = a.id; b.paidOn = O.TODAY;
+      B.tx.push({id: O.uid('x'), date: O.TODAY, desc: b.payee + (b.ref ? ' ' + b.ref : ''), cat: b.cat || 'Bills', amount: -b.amount, acct: a.id});
+      officeSave(); render(); O.toast('Paid ' + b.payee); }});
+}
+render();
+</script>
+</body></html>

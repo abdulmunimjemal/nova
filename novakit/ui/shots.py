@@ -1,4 +1,4 @@
-"""Screenshots of Nova's menu bar box, Settings, History and first run, rendered offscreen.
+"""Screenshots of Nova's menu bar box, Settings, History, Memory and first run, rendered offscreen.
 
 Ported from Freefall's `--shot popover|onboarding|settings|history [--theme light|dark]` and
 `--render-onboarding DIR`: every screen to PNG with sample data and no visible window. Here the pages are drawn
@@ -28,6 +28,7 @@ PAGES = {   # name: (path and query, section, width, height)
     "popover": ("popover.html?shot=1", None, 360, 620),
     "settings": ("?shot=1", "settings", 1180, 1500),
     "history": ("?shot=1", "history", 1180, 780),
+    "memory": ("?shot=1", "memory", 1180, 900),
     "onboarding": ("?shot=1", "setup", 1000, 760),
     "window": ("?shot=1", "thread", 1180, 780),
 }

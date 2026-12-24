@@ -112,7 +112,9 @@ RISKY = re.compile(
     r"payments?|checkout|plac(?:e|es|ing)\s+(?:an?\s+|the\s+|your\s+)?orders?|order\s+now|transfer(?:s|ring)?|"
     r"wires?|passwords?|passcodes?|passphrases?|credentials?|(?:api|secret|private)\s+keys?|"
     r"unsubscrib(?:e|es|ing)|sign(?:s|ing)?[\s-]*in|log(?:s|ging)?[\s-]*in|logins?|resend(?:s|ing)?|"
-    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order))\b",
+    r"cancel(?:s|ing|ling)?\s+(?:my\s+|the\s+|your\s+)?(?:subscriptions?|membership|plan|account|order)|"
+    r"(?:audio|video|voice|phone)\s+call(?:s|ing)?|call(?:s|ing)?\s+(?:back|now)|start(?:s|ing)?\s+(?:a\s+)?(?:call|meeting)|"
+    r"meet\s+now|dial(?:s|ing|ling)?|join(?:s|ing)?(?:\s+(?:the\s+|a\s+)?(?:call|meeting))?)\b",
     re.I,
 )
 # Button names that back out of a dialog. A button in a dialog whose text is
@@ -711,6 +713,7 @@ def own_name(el: dict | None) -> str:
 
 
 ANCESTOR_MAX_WORDS = 6     # "Send message" names a button; "Shapes Try ... Share Library ..." is a whole toolbar
+CONTROL_MAX_WORDS = 8      # "Delete selected" names what a click does; a whole message preview is what it opens
 
 
 def element_names(el: dict | None) -> list[str]:
@@ -760,7 +763,7 @@ def floor(target: dict | None) -> str:
     text is risky (OK under "Delete Report 12?"), unless it backs out."""
     if not target:
         return ""
-    if any(risky(n) for n in element_names(target)):
+    if any(risky(n) for n in element_names(target) if len(n.split()) <= CONTROL_MAX_WORDS):
         return f"{describe(target)} can send, delete, pay or sign in"
     d = element_dialog(target)
     if d and risky(d) and not backs_out(own_name(target)):

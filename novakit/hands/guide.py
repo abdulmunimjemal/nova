@@ -32,7 +32,7 @@ CLICK_SLACK = 4.0  # points around the frame that still count as "on it"
 
 
 _JS_PROBE = r"""
-(() => { const e = document.querySelector('[data-nova-id="%ID%"]'); if (!e) return 'null';
+(() => { const e = __novaById('%ID%'); if (!e) return 'null';
   const r = e.getBoundingClientRect(), t = (e.getAttribute('type') || '').toLowerCase();
   let v = null;
   if (e.isContentEditable) v = (e.innerText || '').slice(0, 2000);

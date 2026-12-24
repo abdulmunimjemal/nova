@@ -252,8 +252,11 @@ class Backend(AppMixin):
     def notices(self, limit: int, unread_only: bool) -> list:
         return [api_shapes.norm_notice(n) for n in self._need("store").list_notices(limit=limit, unread_only=unread_only)]
 
-    def memory_view(self) -> list:
-        return api_shapes.norm_memory(self._need("memory").as_dict())
+    def memory_items(self, past: bool = False) -> list:
+        """What Nova knows, newest first; with past, also what faded or is no longer true."""
+        mem = self._need("memory")
+        return [api_shapes.norm_memory_item(i, mem.strength(i)) for i in reversed(mem.items())
+                if i["status"] != "merged" and (past or (i["status"] == "live" and not i["valid_until"]))]
 
     def skills_index(self) -> list:
         return [api_shapes.norm_skill(s) for s in self._need("skills").index()]
@@ -334,42 +337,43 @@ class Backend(AppMixin):
         self.bump("tasks")
         return {"id": tid}
 
-    def memory_action(self, section: str, body: dict) -> dict:
+    def memory_add(self, body: dict) -> dict:
+        text = " ".join(str(body.get("text", "")).split())
+        if not text:
+            raise BadRequest("Write something to remember.")
         mem = self._need("memory")
-        action = body.get("action")
-        if section not in {s["key"] for s in self.memory_view()}:
-            raise NotFound("No memory section with that name.")
-        before = self._entries(section)
+        before = len(mem.items())
         try:
-            if action == "add":
-                entry = str(body.get("entry", "")).strip()
-                if not entry:
-                    raise BadRequest("Write something to remember.")
-                msg = window_edits.call_with_source(mem.add, section, entry)
-            elif action == "replace":
-                old, new = str(body.get("old", "")), str(body.get("new", "")).strip()
-                if not old or not new:
-                    raise BadRequest("Both the old and the new text are needed.")
-                msg = window_edits.call_with_source(mem.replace, section, old, new)
-            elif action == "remove":
-                old = str(body.get("old", ""))
-                if not old:
-                    raise BadRequest("Say which entry to remove.")
-                msg = window_edits.call_with_source(mem.remove, section, old)
-            else:
-                raise BadRequest("Action must be add, replace or remove.")
+            mem.remember(text, importance=3, pinned=True, source="window")
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
-        changed = self._entries(section) != before
+        changed = len(mem.items()) != before
         if changed:
             self.bump("memory")
-        return {"ok": changed, "message": "" if changed else window_edits.friendly_memory_message(str(msg or ""))}
+        return {"ok": changed, "message": "" if changed else "Nova already remembers that."}
 
-    def _entries(self, section):
-        for s in self.memory_view():
-            if s["key"] == section:
-                return list(s["entries"])
-        return []
+    def memory_item_action(self, mid: int, body: dict) -> dict:
+        """edit (text), pin, unpin or forget one thing Nova knows."""
+        mem = self._need("memory")
+        if mem.item(mid) is None:
+            raise NotFound("Nova does not know that any more.")
+        action = body.get("action")
+        try:
+            if action == "edit":
+                text = " ".join(str(body.get("text", "")).split())
+                if not text:
+                    raise BadRequest("Write the corrected text, or forget it instead.")
+                mem.relate(mid, "correct", text, source="window")
+            elif action in ("pin", "unpin"):
+                mem.pin(mid, action == "pin")
+            elif action == "forget":
+                mem.forget([mid], "window")
+            else:
+                raise BadRequest("Action must be edit, pin, unpin or forget.")
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+        self.bump("memory")
+        return {"ok": True, "message": ""}
 
     def update_settings(self, body: dict) -> dict:
         se = self._need("settings")

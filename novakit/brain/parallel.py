@@ -15,7 +15,7 @@ from concurrent.futures import Future
 from novakit.core.log import log
 from novakit.safety import redact
 
-EARLY = {"check_email", "read_email", "calendar", "search_history", "recent_activity", "think_hard"}
+EARLY = {"check_email", "read_email", "calendar", "recall", "recent_activity", "think_hard"}
 TOGETHER = EARLY | {"morning_brief", "check_now"}
 STOPPED = "Not finished: the user stopped it."
 

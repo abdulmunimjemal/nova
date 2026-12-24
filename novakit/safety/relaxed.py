@@ -3,9 +3,11 @@
   relaxed   (default) What the user asked for runs without asking: "send Omar a message" presses Send, "delete
             that file" deletes it. Something risky they did not ask for asks once (Return is yes). Passwords
             and credentials always ask. Whether they asked for it is judged by the quick
-            model (novakit/brain/safety_glue.py _asked_for), only for a step that would have to ask.
-  careful   Nova's earlier behaviour: every send, delete, payment or sign-in asks, scored by the risk model.
-  off       Nothing asks, except quitting or closing an app the user did not ask to quit or close, and signing.
+            model (novakit/brain/safety_glue.py _asked_for), only for a step that would have to ask. Quitting or
+            closing an app or a window never asks: an app that would lose something asks itself, and that
+            question is answered like any other.
+  careful   Nova's earlier behaviour: every send, delete, payment, sign-in, quit or close asks, scored by the risk model.
+  off       Nothing asks.
 """
 from __future__ import annotations
 
@@ -69,11 +71,15 @@ def step_words(verdict: dict, name: str, inp: dict, ctx: dict) -> str:
     if title:
         role = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(target.get("role") or "element").removeprefix("AX")).lower()
         dialog = rules.element_dialog(target)
-        step = f'{name.removeprefix("left_").replace("_", " ")} the {role} "{title[:80]}"' + (f' in the dialog "{dialog[:200]}"' if dialog else "")
+        near = str(target.get("near") or "")
+        step = f'{name.removeprefix("left_").replace("_", " ")} the {role} "{title[:80]}"' + (f' in the dialog "{dialog[:200]}"' if dialog else "") \
+            + (f' under "{near[:160]}"' if near and near != title else "") \
+            + (f' (its form has {str(target.get("filled"))[:300]})' if target.get("filled") else "")
     else:
         step = "; ".join(w for w in (str(verdict.get("reason") or ""), str(inp.get("key") or ""), name.replace("_", " ")) if w)
     typed = str(inp.get("text") or ctx.get("last_typed") or "")[:200]
-    window = str(ctx.get("window_title") or "")[:80]           # "Send" in a browser says nothing; on which page does
+    page = target.get("page") if isinstance(target, dict) else ""     # a web control's own page says more than its window
+    window = str(page or ctx.get("window_title") or "")[:80]
     return step + (f" in {app}" if app else "") + (f', window "{window}"' if window else "") + (f", with the words: {typed}" if typed else "")
 
 
@@ -87,6 +93,9 @@ def apply(verdict: dict, name: str, inp: dict, ctx: dict, lvl: str, asked=None) 
     """relaxed lets through an ask for what the user asked for (never credentials). A block stays a block."""
     if verdict.get("verdict") != "ask" or lvl == "careful":
         return verdict                          # careful asks as before
+    if verdict.get("closes") and not credential(verdict, name, inp, ctx):
+        return {**verdict, "verdict": "allow", "closes": False,
+                "reason": f"{verdict.get('reason', '')} (the app itself asks if something would be lost)"}
     if lvl == "off":                            # off still asks for quitting or closing, unless the user asked for it
         return {**verdict, "verdict": "allow", "reason": f"{verdict.get('reason', '')} (you asked for it)"} \
             if asked_for(verdict, name, inp, ctx, asked) else verdict

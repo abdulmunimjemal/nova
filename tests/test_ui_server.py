@@ -140,24 +140,28 @@ def test_tasks_add_update_and_validate(srv):
 
 
 # ------------------------------------------------------------------------------ memory
-def test_memory_add_replace_remove(srv):
+def test_memory_list_keep_correct_and_forget(srv):
     st, m = call(srv, "GET", "/api/memory")
-    keys = [s["key"] for s in m["sections"]]
-    assert keys[:5] == ["user", "people", "projects", "tools", "nova"]
-    assert m["sections"][0]["label"] == "About you"
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "add", "entry": "Sara: neighbour, has a spare key."})
+    assert st == 200 and m["items"]
+    first = m["items"][0]
+    assert {"id", "text", "kind", "date", "about", "strength", "pinned", "state", "session"} <= set(first)
+    assert any(a["name"] == "Alex" for it in m["items"] for a in it["about"])
+    st, r = call(srv, "POST", "/api/memory", {"text": "Sara, the neighbour in 4B, has a spare key."})
     assert st == 200 and r["ok"]
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "replace", "old": "Sara: neighbour, has a spare key.",
-                                                     "new": "Sara: neighbour in 4B, has a spare key."})
+    assert call(srv, "POST", "/api/memory", {"text": "Sara, the neighbour in 4B, has a spare key."})[1]["ok"] is False
+    sara = next(i for i in call(srv, "GET", "/api/memory")[1]["items"] if "Sara" in i["text"])
+    assert sara["pinned"]                                    # what the person tells it to keep does not fade
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "unpin"})[1]["ok"]
+    r = call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "edit", "text": "Sara in 4B has a spare key."})[1]
     assert r["ok"]
-    entries = [s for s in r["sections"] if s["key"] == "people"][0]["entries"]
-    assert "Sara: neighbour in 4B, has a spare key." in entries
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "remove", "old": "Sara: neighbour in 4B, has a spare key."})
-    assert r["ok"]
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "remove", "old": "nobody by that name"})
-    assert st == 200 and not r["ok"] and r["message"]
-    assert call(srv, "POST", "/api/memory/people", {"action": "explode"})[0] == 400
-    assert call(srv, "POST", "/api/memory/secrets", {"action": "add", "entry": "x"})[0] == 404
+    items = call(srv, "GET", "/api/memory")[1]["items"]
+    assert any(i["text"] == "Sara in 4B has a spare key." and not i["pinned"] for i in items)
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "forget"})[1]["ok"]
+    assert not any("Sara" in i["text"] for i in call(srv, "GET", "/api/memory?past=1")[1]["items"])
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "pin"})[0] == 404
+    assert call(srv, "POST", f"/api/memory/{first['id']}", {"action": "explode"})[0] == 400
+    assert call(srv, "POST", f"/api/memory/{first['id']}", {"action": "edit", "text": " "})[0] == 400
+    assert call(srv, "POST", "/api/memory", {"text": ""})[0] == 400
 
 
 # ------------------------------------------------------------------------------ skills
@@ -242,7 +246,7 @@ def test_works_with_real_modules(data_dir):
         assert call(s, "GET", "/api/notices?unread_only=1")[1]["notices"] == []
         tid = call(s, "POST", "/api/tasks", {"title": "Real task"})[1]["id"]
         assert call(s, "PATCH", f"/api/tasks/{tid}", {"status": "waiting_on_user"})[0] == 200
-        r = call(s, "POST", "/api/memory/user", {"action": "add", "entry": "Prefers tea in the afternoon."})[1]
+        r = call(s, "POST", "/api/memory", {"text": "Prefers tea in the afternoon."})[1]
         assert r["ok"], r
         r = call(s, "PATCH", "/api/settings", {"set": {"brief_time": "09:00", "busy_every": 45,
                                                       "busy_days": ["Mon", "Tue"]}})[1]

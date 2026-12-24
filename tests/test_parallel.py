@@ -28,7 +28,7 @@ def test_lookups_run_together_and_screen_steps_in_order():
         return name
     out = run(SimpleNamespace(run_tool=run_tool), [
         call("a", "check_email"), call("b", "act", n=1), call("c", "calendar"), call("d", "act", n=2),
-        call("e", "search_history"), call("f", "calendar")])
+        call("e", "recall"), call("f", "calendar")])
     assert order == [1, 2] and [i for i, _ in out] == list("abcdef") and out[5][1].startswith("Not run")
 
 

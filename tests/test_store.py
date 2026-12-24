@@ -124,3 +124,13 @@ def test_second_connection_sees_writes(tmp_path):
     sid = a.start_session()
     a.add_message(sid, "user", "hello from process one")
     assert b.search("process")
+
+
+def test_search_can_leave_a_conversation_out(store):
+    a = store.start_session()
+    store.add_message(a, "user", "the boat trip is on Sunday")
+    b = store.start_session()
+    store.add_message(b, "user", "when is the boat trip")
+    assert {h["session_id"] for h in store.search("boat trip")} == {a, b}
+    assert [h["session_id"] for h in store.search("boat trip", skip=b)] == [a]
+    assert [h["session_id"] for h in store.search("when boat", skip=b)] == [a]     # the any-word retry still runs

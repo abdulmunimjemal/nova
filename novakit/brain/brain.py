@@ -11,11 +11,11 @@ import anthropic
 from novakit.brain.keyring import KeyRing, account_problem
 from novakit.core.store import Store
 from novakit.core import user as user_profile
-from novakit.brain.memory.memory import Memory, learning_guidance
+from novakit.brain.memory.memory import Memory, learning_guidance, recall_context as recall_pack
 from novakit.brain.memory.wiki import Wiki
 from novakit.brain.memory.skills import Skills
 from novakit.settings import Settings, background_model
-from novakit.brain.memory import reflect
+from novakit.brain.memory import consolidate, reflect
 from novakit.brain import compact
 from novakit.assistant import location as location_mod
 from novakit.brain import recipes as recipes_mod
@@ -114,11 +114,12 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
         self.args, self.keys, self.overlay = args, keys, overlay
         self.history: list = []
         self.sleep_requested = False
+        self.sleep_reminders = False         # go_to_sleep: their reminders may still wake it
         self.sleep_minutes = 0.0               # for how long, when they said it
         self.fresh_requested = False        # the user changed the subject: the next request starts a new conversation
         self.nova = None            # set by Nova, for setup flows
         self.store = Store()
-        self.memory = Memory()
+        self.memory = Memory(store=self.store)
         self.wiki = Wiki(self.memory.dir / "wiki")      # meetings, people and projects as linked pages
         self.skills = Skills()
         self.settings = Settings()
@@ -205,9 +206,28 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
                  if safety.ok else ""]
         return "\n\n".join(p for p in parts if p and p.strip())
     def _build_system(self):
-        parts = [self._stable_system(), self.memory.prompt_block(), self.wiki.pointer(), self.skills.prompt_block(),
+        tokens = (self.settings.get().get("memory") or {}).get("active_tokens")
+        parts = [self._stable_system(), self.memory.active_block(getattr(self, "session_id", None), tokens),
+                 self.wiki.pointer(), self.skills.prompt_block(),
                  "Your current schedule and rules:\n" + self.settings.describe(), self._about_self()]
         return "\n\n".join(p for p in parts if p and p.strip())
+    def consolidate_if_due(self):
+        """Memory's daily pass, at most once a day, after a reflection (and in the bench at a change of day)."""
+        try:
+            r = consolidate.consolidate_if_due(self.memory, lambda: self.keys.client,
+                                               background_model(self.settings.get()))
+            if r:
+                log(f"  (memory's daily pass: {', '.join(f'{k} {v}' for k, v in r.items() if k != 'day')})")
+            return r
+        except Exception as e:
+            log(f"  (memory's daily pass failed: {type(e).__name__})")
+            return None
+
+    def recall_context(self, text: str, look=(), past: bool = False) -> str:
+        """The recall pack for one request: what is known that bears on these words (novakit/brain/memory)."""
+        first = not any(m.get("role") == "user" for m in getattr(self, "history", []) or [])
+        return recall_pack(self.memory, self.store, text, look, past, getattr(self, "session_id", None), first)
+
     def model_in_use(self) -> str:
         """The model the brain really talks to: the provider setting's model (args.model only applies to the
         default Anthropic provider). Hands use it to read coordinates the way that model writes them."""
@@ -402,6 +422,7 @@ class Brain(BrainToolsMixin, BrainHandsMixin, SafetyGlueMixin, ScreenRunMixin):
             r = reflect.reflect(self.store, self.memory, self.skills, lambda: self.keys.client, sid,
                                 settings=self.settings)
             changes = [m for m in r.get("memory", []) if m.get("applied")]
+            self.consolidate_if_due()
             log(f"  (reflected on conversation {sid}: {r.get('title')!r}, {len(changes)} memory changes"
                 + (f", skill {r['skill'].get('action')} {r['skill'].get('name')}" if r.get("skill") and r["skill"].get("applied") else "")
                 + (f", {r['usage']}" if r.get("usage") else "") + ")")

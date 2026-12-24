@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from novakit.app.commands import CommandsMixin
+from novakit.app.conversation import ConversationMixin
 from novakit.assistant import schedule as S
 from novakit.brain import tools
 from novakit.core.store import Store
@@ -214,19 +215,20 @@ def test_the_tool_keeps_later_requests_for_the_user(make):
     assert S.TOOL in tools.TOOLS
 
 
-class Nova(CommandsMixin):
+class Nova(ConversationMixin, CommandsMixin):
     def __init__(self, schedules):
         self.schedules, self._later, self.said, self.turns = schedules, [], [], []
         self.call = self.night = False
         self.brain = SimpleNamespace(history=[], archive=lambda *a: None, drop_approval=lambda *a: None,
                                      note_user_turn=lambda w: self.turns.append(w), turn_from_user=False, turn_source="voice")
-        self.overlay = SimpleNamespace(state=lambda *a: None, caption=lambda t: self.said.append(("shown", t)))
+        self.states = []
+        self.overlay = SimpleNamespace(state=self.states.append, caption=lambda t: self.said.append(("shown", t)))
         self.listener = SimpleNamespace(show_level=False)
         self._say = lambda t: self.said.append(("said", t))
         self.converse = lambda content: self.turns.append(content[-1]["text"])
         self.context_block = lambda shot: [{"type": "text", "text": "[context]"}]
-        self.follow_up_s, self.is_quiet, self.other_listener = lambda: 8, lambda: False, lambda: ""
-        self.quiet_for_call, self.in_quiet_hours = lambda: self.call, lambda: self.night
+        self.follow_up_s, self.other_listener, self.listening_active = lambda: 8, lambda: "", lambda: False
+        self.quiet_for_call, self.quiet_hours_now = lambda: self.call, lambda: self.night
 
 
 @pytest.fixture
@@ -254,6 +256,20 @@ def test_said_at_its_time_shown_in_a_call_and_quiet_at_night(nova):
     n.on_schedule(item, at, "Tea time.", "again")              # what they set rings at night, its repeats do not
     n.on_schedule(item, at, "Tea time.", "due")
     assert n.said[1:] == [("shown", "Still open: Tea time.")] * 2 + [("said", "Tea time.")]
+
+
+def test_told_to_sleep_only_what_they_let_wake_it_is_said_and_it_sleeps_on(nova):
+    n, s, _ = nova
+    s.run_tool({"action": "add", "title": "Tea", "say": "Tea time.", "times": ["07:00"]})
+    s.run_tool({"action": "add", "title": "Fajr", "say": "Time to pray.", "times": ["05:00"], "wakes": True})
+    n.asleep_until = float("inf")
+    n.on_schedule(s.get(1), datetime(2026, 12, 20, 7, 0), "Tea time.", "due")
+    n.on_schedule(s.get(2), datetime(2026, 12, 20, 5, 0), "Time to pray.", "due")
+    assert n.said == [("shown", "Tea time."), ("said", "Time to pray.")]
+    assert n.told_asleep() and n.states[-1] == "sleeping" and not n.listener.show_level
+    n.reminders_wake = True                                    # "you may wake me for my reminders"
+    n.on_schedule(s.get(1), datetime(2026, 12, 21, 7, 0), "Tea time.", "due")
+    assert n.said[-1] == ("said", "Tea time.") and n.told_asleep()
 
 
 def test_a_request_runs_as_their_own_turn_and_waits_for_the_end_of_a_call(nova):

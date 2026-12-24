@@ -9,7 +9,8 @@ from novakit.hands import shell
 from novakit.safety import approvals as safety_approvals
 from novakit.safety import gate
 
-from test_safety_nova import FakeSettings, FakeOverlay
+from novakit.brain.decide import decide as dq
+from test_safety_nova import FakeSettings, FakeOverlay, JUDGE
 
 
 def test_a_command_never_waits_for_input_or_time_and_its_output_is_bounded(tmp_path):
@@ -35,7 +36,7 @@ def a_brain(ran, **safety_over):
     b.user_turns, b.turn_from_user = 0, True
     b.frames, b.keys, b.args, b.fast, b.nova = None, None, None, None, None
     b.overlay, b.guide, b.rec, b.last_view, b.rec_failed = FakeOverlay(), None, None, "", False
-    b.decider = None
+    b.decider = dq.FakeDecider(dict(JUDGE))      # the judge stand-in: rm has lasting effects, nothing was asked for
     return b
 
 

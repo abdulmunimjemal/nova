@@ -1,7 +1,6 @@
 """The Demo model (Freefall providers/fake.py, "Just looking? Use the Demo model" in
 OnboardingAgentStep.swift): no key, no network, scripted text in the SDK shapes the brain reads,
 never a tool call. No network and no real input anywhere in these tests."""
-import json
 import socket
 import sys
 from pathlib import Path

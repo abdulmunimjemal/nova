@@ -80,16 +80,24 @@ TOOLS = [
          "count: 1-3, mods: [shift, cmd]}; {do: move, x, y} hovers; {do: drag, x, y, x2, y2, mods}; {do: scroll, x, y, "
          "dx, dy} exact pixels (dy > 0 down, dx sideways); {do: hold_mouse, x, y, button}, more move steps, then "
          "{do: release_mouse} for a drawn path; {do: copy, x, y, w, h} puts that part of the screen on the clipboard "
-         "as a picture (at least 8 x 8). {do: click, target: 'the Send button'} finds a described control itself. "
+         "as a picture (at least 8 x 8). Steps on the screens these steps bring up go in then, by the words of their "
+         "controls. "
          "{do: open, name} opens an app, folder or https link. "
          "{do: window, how} moves or resizes the app's window: left half, right half, top half, bottom half, left third, "
          "right third, maximize, center, or x, y, w, h; add display: laptop, external, main to move it to that monitor; "
-         "{do: wait, seconds} up to 10, only for something slow (a download, an export): act itself waits until the "
-         "screen is still. Steps may also be plain lines like 'click 120 340 right' or 'press cmd+shift+t'. "
+         "{do: wait, seconds} up to 10, only for something slow (a download, an export): act itself waits for the "
+         "screen to answer each step. Steps may also be plain lines like 'click 120 340 right' or 'press cmd+shift+t'. "
          "Esc pressed twice, or the user taking the mouse or keyboard, stops the batch at once. "
          "Returns what happened and the app's new text view; when you click by position, also a picture of the screen "
          "as it is now, so no look is needed after it.",
          {"steps": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]}},
+          "then": {"type": "array", "items": {"anyOf": [{"type": "object"}, {"type": "string"}]},
+                   "description": "The steps after those, on the screens they bring up (a menu, a dialog, the field a "
+                                  "search button opens, the results, the next page), each naming its control by the "
+                                  "words it will show: {do: click, target: 'Save'}, {do: type, target: 'Search', text}. "
+                                  "Write them whenever you can tell what comes next, up to the end of the task. Each "
+                                  "runs as soon as its control appears; the call stops at the first that does not, "
+                                  "and you go on from the view it returns, so a wrong guess costs nothing."},
           "app": {"type": "string", "description": "Empty for the front app."}}, ["steps"], strict=False),
     tool("look", "A view of the screen, for you. Leave display out: the monitor you are working on (where the front app is) "
          "comes first and every other one after it, so nothing on another monitor is missed. To act on another one, look "
@@ -212,8 +220,10 @@ TOOLS = [
          {"section": {"type": "string", "enum": ["thread", "today", "tasks", "memory", "skills", "rules"]}},
          ["section"], strict=False),
     tool("go_to_sleep", "Stop listening until the user says the wake word again. minutes: for how long, when they say it (or "
-         "until a time: the minutes until then); in that time you say nothing on your own either.",
-         {"minutes": {"type": "number", "description": "0 when they give no time."}}, strict=False),
+         "until a time: the minutes until then); in that time you say nothing on your own either, and only your name wakes "
+         "you. reminders: true only when they say their reminders or timers may still wake you; each is said and you sleep on.",
+         {"minutes": {"type": "number", "description": "0 when they give no time."},
+          "reminders": {"type": "boolean"}}, strict=False),
     tool("listening", "How you listen and whether you speak, when they say so in any words. quiet: say nothing and answer "
          "nothing for minutes (0: until they tell you), only your name still reaches you; then reply [silent]. talk: end "
          "that early. everything: answer all that is said, no name needed. when_called: only when they call you. "
@@ -649,7 +659,12 @@ class BrainToolsMixin:
             if name == "memory_page":
                 return wiki_mod.run_tool(self.wiki, inp)
             if name in MEMORY_TOOL_NAMES:
-                return run_memory_tool(name, inp, self.memory, self.skills, self.store)
+                out = run_memory_tool(name, inp, self.memory, self.skills, self.store, getattr(self, "session_id", None))
+                if name == "forget" and str(out).startswith("Forgotten") and hasattr(self, "_sys_lock"):
+                    with self._sys_lock:       # what was forgotten leaves the prompt now, not at the next conversation
+                        self._system_cache = self._system_late = None
+                        self._system_gen += 1
+                return out
             if name == "update_settings":
                 if not self.turn_from_user and touches_safety(inp.get("changes")):
                     return f"Refused: safety settings change only when {user_profile.name()} asks, in their own words."
@@ -696,6 +711,7 @@ class BrainToolsMixin:
                 except (TypeError, ValueError):
                     self.sleep_minutes = 0.0
                 self.sleep_requested = True
+                self.sleep_reminders = bool(inp.get("reminders"))
                 return (f"You sleep now{f', for {self.sleep_minutes:g} minutes' if self.sleep_minutes else ''}. When words of theirs reach you "
                         "again, you are awake.")
             if name == "listening":

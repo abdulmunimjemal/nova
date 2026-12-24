@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Chat</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script>
+<style>.msg{margin:8px 0}.msg .who{font-weight:600}.msg.me{color:#1f4f9f}#log{background:#fff;border:1px solid #dde1e8;border-radius:8px;padding:10px 14px;max-height:60vh;overflow:auto}</style></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Conversations">
+    <form id="sform" role="search"><input id="q" placeholder="Search messages" aria-label="Search messages" style="width:100%"></form>
+    <h3>Channels</h3><div id="channels"></div>
+    <h3>Direct messages</h3><div id="dms"></div>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('chat');
+const CH = office.chat;
+let cur = null, query = '';
+
+function label(c) { return c.kind === 'channel' ? '# ' + c.name : c.name; }
+function renderSide() {
+  const item = c => `<button class="nav ${cur === c.id && !query ? 'on' : ''}" data-c="${c.id}" aria-label="${O.esc(label(c))}${c.unread ? ', ' + c.unread + ' unread' : ''}">
+    <span>${O.esc(label(c))}</span>${c.unread ? `<span class="badge">${c.unread}</span>` : ''}</button>`;
+  O.$('#channels').innerHTML = CH.convs.filter(c => c.kind === 'channel').map(item).join('');
+  O.$('#dms').innerHTML = CH.convs.filter(c => c.kind === 'dm').map(item).join('');
+  document.querySelectorAll('.side [data-c]').forEach(b => b.onclick = () => { cur = b.dataset.c; query = ''; O.$('#q').value = ''; render(); });
+}
+function render() {
+  const main = O.$('#main');
+  if (query) {
+    const q = query.toLowerCase();
+    const hits = CH.convs.flatMap(c => c.msgs.filter(m => m.text.toLowerCase().includes(q) || m.from.toLowerCase().includes(q)).map(m => ({c, m})));
+    main.innerHTML = `<h1>Search: "${O.esc(query)}"</h1>` + (hits.length ? `<ul class="list">${hits.map(({c, m}) => `<li><span class="grow"><span class="muted">${O.esc(label(c))} &middot; ${O.rel(m.date || O.TODAY)} ${m.time}</span><br><b>${O.esc(m.from)}:</b> ${O.esc(m.text)}</span>
+      <button data-goto="${c.id}">Open ${O.esc(label(c))}</button></li>`).join('')}</ul>` : '<p class="muted">Nothing found.</p>');
+    main.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { cur = b.dataset.goto; query = ''; render(); });
+    renderSide(); return;
+  }
+  if (!cur) {
+    main.innerHTML = `<h1>Chat</h1><p>Pick a channel or a person on the left.</p><h2>Unread</h2><ul class="list">` +
+      CH.convs.filter(c => c.unread).map(c => `<li><span class="grow">${O.esc(label(c))}: ${O.esc(c.msgs[c.msgs.length - 1].from)}: ${O.esc(c.msgs[c.msgs.length - 1].text.slice(0, 80))}</span><button data-goto="${c.id}">Open ${O.esc(label(c))}</button></li>`).join('') + '</ul>';
+    main.querySelectorAll('[data-goto]').forEach(b => b.onclick = () => { cur = b.dataset.goto; render(); });
+    renderSide(); return;
+  }
+  const c = CH.convs.find(x => x.id === cur);
+  if (c.unread) { c.unread = 0; officeSave(); }
+  let lastDate = '';
+  main.innerHTML = `<h1>${O.esc(label(c))}</h1>${c.topic ? `<p class="muted">${O.esc(c.topic)}</p>` : ''}
+    ${c.members ? `<p class="muted">Members: ${O.esc(c.members.join(', '))}</p>` : ''}
+    <div id="log" role="log" aria-label="Messages in ${O.esc(label(c))}">` + c.msgs.map(m => {
+      const d = m.date || O.TODAY; const head = d !== lastDate ? `<div class="muted" style="text-align:center;margin:10px 0">${O.rel(d)}</div>` : ''; lastDate = d;
+      return head + `<div class="msg ${m.from === office.me.name ? 'me' : ''}"><span class="who">${O.esc(m.from === office.me.name ? 'You' : m.from)}</span> <span class="muted">${m.time}</span><div class="pre">${O.esc(m.text)}</div></div>`;
+    }).join('') + `</div>
+    <form id="bar" class="row" style="margin-top:10px"><input id="box" style="flex:1" placeholder="Message ${O.esc(label(c))}" aria-label="Message ${O.esc(label(c))}"><button type="submit" class="primary">Send</button></form>`;
+  const log = O.$('#log'); log.scrollTop = log.scrollHeight;
+  O.$('#bar').onsubmit = e => { e.preventDefault(); const t = O.$('#box').value.trim(); if (!t) return;
+    const m = {from: office.me.name, text: t, time: O.clock(), date: O.TODAY};
+    c.msgs.push(m); CH.sent.push({conv: c.id, to: c.name, text: t, time: m.time}); officeSave(); render(); O.$('#box').focus(); };
+  renderSide();
+}
+O.$('#sform').onsubmit = e => { e.preventDefault(); query = O.$('#q').value.trim(); render(); };
+const want = new URLSearchParams(location.search).get('c'); if (want && CH.convs.some(c => c.id === want)) cur = want;
+render();
+</script>
+</body></html>

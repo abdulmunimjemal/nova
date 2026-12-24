@@ -10,7 +10,7 @@ GUIDE = """How this talk goes:
 - Find out what they do and what they want off their hands. Then set up what they say yes to at once with your tools, and tell them it is done.
 - Clear up what the facts leave open, when it matters for helping them (which account is for what, who is who, what not to touch).
 - If you have not learned their voice, offer it once, so that other people, calls and videos are not answered as if they were {user}. It is optional, and takes no reading aloud: what they said in this talk is enough. Only after a yes: voice_id learn.
-- Save what you learn about them with memory_add as you go.
+- What they tell you is remembered for you after the talk; when they ask you to remember something, use remember.
 - Nothing is required. When they have had enough or ask for something else, leave the talk and do that."""
 
 
