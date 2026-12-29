@@ -578,3 +578,6 @@ pre.log { font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space:
 /* The key recorder (Settings, Hotkeys): the talk key and the other shortcuts */
 .btn.kbd-rec { min-width: 7.5em; font-variant-numeric: tabular-nums; }
 .btn.kbd-rec.recording { outline: 2px solid var(--accent); outline-offset: 1px; }
+.swatch { width: 20px; height: 20px; border-radius: 999px; border: 0; padding: 0; background: var(--c); cursor: pointer; }
+.swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
+.swatch-own { width: 30px; height: 24px; border: 0; padding: 0; background: none; cursor: pointer; }

@@ -1,5 +1,6 @@
 """Settings for the model's drawings and the on-screen companion (merged into settings.DEFAULTS by novakit/settings).
 
+mascot.*     the mascot's face and look (the colour, the antenna tip, the cheeks)
 drawing.*    the model draws on screen (novakit/hands/draw.py, novakit/ui/overlay/companion.py)
 companion.*  the companion cursor: idle follow, flight speed, confirmation pill, transcript and reply bubble
 
@@ -11,11 +12,37 @@ Freefall's defaults, except two that Nova sets differently (see the port report)
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 from novakit.settings import schema, values
 from novakit.settings.schema import S, section
 
 SPEEDS = ("slow", "normal", "fast")
+# The mascot's colours by name: each is the main colour of the body, and every other part of the mascot follows it
+# (macapp/Sources/NovaApp/Panel/MascotLook.swift). violet is the look it was drawn in.
+COLOURS = {"violet": "#9d8cfb", "blue": "#6aaefc", "teal": "#48d3c7", "green": "#72d288", "pink": "#f786d8",
+           "orange": "#ffa45e"}
+TIPS = ("star", "heart", "dot", "none")
+
+
+def mascot_colour(key: str, value: Any, current: dict | None = None) -> tuple[str | None, str | None]:
+    """One of the colour names, or any colour written as #rrggbb."""
+    name, err = values.choice(*COLOURS)(key, value)
+    if not err:
+        return name, None
+    s = str(value).strip().lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", s):
+        return s, None
+    return None, f"{key} takes {', '.join(COLOURS)} or a colour like #33aa88."
+
+
+def mascot_look(settings: dict) -> dict:
+    """The mascot app's {"look": ...} from Nova's settings, with a colour name turned into its colour."""
+    m = settings.get("mascot") or {}
+    colour = m.get("colour") or "violet"
+    return {"colour": COLOURS.get(colour, colour), "tip": m.get("tip") or "star", "cheeks": bool(m.get("cheeks", True))}
+
+
 SETTINGS = section(
     "Screen and hands",
     # enabled: the model may draw (off = the draw tool refuses and the companion clears). visible_to_model:
@@ -30,6 +57,9 @@ SETTINGS = section(
     S("companion.confirm_seconds", 10, values.number(1, 10, int), "Seconds the pill waits."),
     S("companion.bubbles", True, values.on_off, "The transcript and reply bubble beside the companion."),
     S("mascot.feelings", True, values.on_off, "The mascot's face shows a feeling that fits what Nova says (the model on this Mac picks it)."),
+    S("mascot.colour", "violet", mascot_colour, f"The mascot's colour: {', '.join(COLOURS)}, or any colour as #rrggbb."),
+    S("mascot.tip", "star", values.choice(*TIPS), "What is on the tip of the mascot's antenna: star, heart, dot or none."),
+    S("mascot.cheeks", True, values.on_off, "The mascot has pink cheeks."),
 )
 DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
 validate = schema.validator(SETTINGS)

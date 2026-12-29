@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alarm(let text): model.setAlarm(text)
         case .mode(let active): model.setMode(active: active)
         case .quit: NSApp.terminate(nil)
+        case .look(let look): MascotLooks.shared.look = MascotLook(look)
         case .level, .caption, .show, .talk, .feel: break
         }
     }

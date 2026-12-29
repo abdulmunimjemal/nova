@@ -13,6 +13,23 @@ nonisolated struct RGB: Equatable {
         RGB(r + (other.r - r) * t, g + (other.g - g) * t, b + (other.b - b) * t)
     }
 
+    /// Hue in degrees, saturation and lightness.
+    var hsl: (h: Double, s: Double, l: Double) {
+        let high = max(r, g, b), low = min(r, g, b), spread = high - low, l = (high + low) / 2
+        guard spread > 0 else { return (0, 0, l) }
+        let h = high == r ? (g - b) / spread : high == g ? (b - r) / spread + 2 : (r - g) / spread + 4
+        return ((h * 60 + 360).truncatingRemainder(dividingBy: 360), spread / (1 - abs(2 * l - 1)), l)
+    }
+
+    init(hue: Double, saturation: Double, lightness: Double) {
+        let a = saturation * min(lightness, 1 - lightness)
+        func part(_ n: Double) -> Double {
+            let k = (n + hue / 30).truncatingRemainder(dividingBy: 12)
+            return lightness - a * max(-1, min(k - 3, 9 - k, 1))
+        }
+        self.init(part(0), part(8), part(4))
+    }
+
     /// What the page's alarm filter does to a colour: hue-rotate(115deg), then saturate(1.7).
     var alarmed: RGB {
         func clamp(_ v: Double) -> Double { min(max(v, 0), 1) }
@@ -118,6 +135,10 @@ enum MascotArt {
     static let bodyBox = CGRect(x: 34, y: 36, width: 72, height: 68)
     static let star = shape((0, -5.6), [[0.9, -1.6, 1.6, -0.9, 5.6, 0], [1.6, 0.9, 0.9, 1.6, 0, 5.6],
                                         [-0.9, 1.6, -1.6, 0.9, -5.6, 0], [-1.6, -0.9, -0.9, -1.6, 0, -5.6]])
+    /// The other things the antenna can carry.
+    static let tipHeart = shape((0, 5), [[-3, 2.8, -5.6, 0.6, -5.6, -1.8], [-5.6, -5.4, -1.2, -5.8, 0, -2.8],
+                                         [1.2, -5.8, 5.6, -5.4, 5.6, -1.8], [5.6, 0.6, 3, 2.8, 0, 5]])
+    static let tipDot = ellipse(0, 0, 4, 4)
     static let spark = shape((0, -3), [[0.5, -0.8, 0.8, -0.5, 3, 0], [0.8, 0.5, 0.5, 0.8, 0, 3],
                                        [-0.5, 0.8, -0.8, 0.5, -3, 0], [-0.8, -0.5, -0.5, -0.8, 0, -3]])
     static let heart = shape((0, 4.6), [[-3, 2.4, -5.4, 0.2, -5.4, -2], [-5.4, -5.4, -1.2, -5.8, 0, -2.8],

@@ -162,9 +162,15 @@ if let input, !chooseMicrophone(input) { exit(5) }
 // node exists makes kAUInitialize fail on the output (-10875).
 let output = engine.outputNode
 let mixer = engine.mainMixerNode
+// NOVA_OUTPUT picks where the voice plays (see below); asked here because headphones need no echo cancellation.
+let outputMode = ProcessInfo.processInfo.environment["NOVA_OUTPUT"] ?? "auto"
+let outID = defaultOutputID()
 // NOVA_NO_VP=1: plain microphone without echo cancellation, for devices that cannot run voice processing
 // (some Bluetooth headsets). The Python side falls back to it when the voice-processing mic stays silent.
+// On headphones (auto) Nova's voice cannot reach the microphone, so it is plain too: no call processing, no
+// microphone mode control in the menu bar, less work. A change of output restarts this helper (exit 3).
 let useVP = !guest && ProcessInfo.processInfo.environment["NOVA_NO_VP"] == nil
+    && !(outputMode == "auto" && outputIsPrivate(outID))
 if useVP, let input {
     do {
         try input.setVoiceProcessingEnabled(true)
@@ -183,8 +189,6 @@ if useVP, let input, #available(macOS 14.0, *) {
 // 4 to 5 dB, nothing above 12 kHz: a thin, hoarse voice). NOVA_OUTPUT picks where the voice plays:
 // call = through the echo-cancelling engine; clean = a separate plain engine (untouched voice);
 // auto = clean on headphones, call on speakers.
-let outputMode = ProcessInfo.processInfo.environment["NOVA_OUTPUT"] ?? "auto"
-let outID = defaultOutputID()
 let cleanOutput = useVP && (outputMode == "clean" || (outputMode == "auto" && outputIsPrivate(outID)))
 let playEngine = cleanOutput ? AVAudioEngine() : engine
 let player = AVAudioPlayerNode()

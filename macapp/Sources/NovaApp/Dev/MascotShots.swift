@@ -38,7 +38,31 @@ enum MascotShots {
         }
     }
 
+    /// Each named colour (novakit/settings/drawing.py), a colour of the user's own, each antenna tip, no cheeks,
+    /// and a problem in another colour.
+    static var lookShots: [Shot] {
+        func shot(_ name: String, _ colour: String = "#9d8cfb", tip: String = "star", cheeks: Bool = true,
+                  then more: [String: JSONValue] = ["state": "listening", "level": .number(0.6)]) -> Shot {
+            Shot(name: name, lines: [["look": .object(["colour": .string(colour), "tip": .string(tip),
+                                                        "cheeks": .bool(cheeks)])], more])
+        }
+        return [shot("violet"), shot("blue", "#6aaefc"), shot("teal", "#48d3c7"), shot("green", "#72d288"),
+                shot("pink", "#f786d8"), shot("orange", "#ffa45e"), shot("own-red", "#e5484d"),
+                shot("own-dark", "#14213d"), shot("own-grey", "#8c8c8c"), shot("tip-heart", tip: "heart"),
+                shot("tip-dot", "#48d3c7", tip: "dot"), shot("tip-none", tip: "none"),
+                shot("no-cheeks", "#6aaefc", cheeks: false),
+                shot("sleeping-green", "#72d288", then: ["state": "sleeping"]),
+                shot("thinking-orange", "#ffa45e", then: ["state": "thinking"]),
+                shot("acting-blue", "#6aaefc", then: ["state": "acting"]),
+                shot("error-pink", "#f786d8", then: ["state": "error"]),
+                shot("alarm-pink", "#f786d8", then: ["state": "listening", "alarm": "No answer."]),
+                shot("alarm-orange", "#ffa45e", then: ["state": "listening", "alarm": "No answer."]),
+                shot("alarm-violet", then: ["state": "listening", "alarm": "No answer."])]
+    }
+
     static func write(to folder: URL, scale: Double = 3) throws {
+        let looks = folder.appendingPathComponent("looks")
+        try sheet(try write(lookShots, to: looks, scale: scale), scale: scale, to: looks.appendingPathComponent("looks.png"))
         _ = try write(shots, to: folder, scale: scale)
         let feelings = folder.appendingPathComponent("feelings")
         let listening = try write(feelingShots(under: "listening"), to: feelings, scale: scale)

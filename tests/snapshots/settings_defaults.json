@@ -201,7 +201,10 @@
    "source": "device"
   },
   "mascot": {
-   "feelings": true
+   "cheeks": true,
+   "colour": "violet",
+   "feelings": true,
+   "tip": "star"
   },
   "mcp": {
    "drive_consent": false,
@@ -549,6 +552,9 @@
   "companion.confirm_seconds",
   "companion.bubbles",
   "mascot.feelings",
+  "mascot.colour",
+  "mascot.tip",
+  "mascot.cheeks",
   "hands.input_mode",
   "hands.pointer_tolerance",
   "hands.coordinate_space",

@@ -129,6 +129,8 @@ struct PrefRow: View {
 
     @ViewBuilder private var control: some View {
         switch item.kind {
+        case "colour":
+            ColourChoice(swatches: item.swatches ?? [], value: item.value.string ?? "", label: item.title) { put(.string($0)) }
         case "select":
             picker((item.choices ?? []).map { ($0, Prefs.Item.word($0)) })
         case "microphone":
@@ -171,6 +173,54 @@ struct PrefRow: View {
     @discardableResult
     private func save(_ value: JSONValue) async -> Bool {
         await model.change("PATCH", "prefs", ["set": .object([item.key: value])], done: "Saved")?.ok == true
+    }
+}
+
+/// The named colours as dots, and the system's picker for any other.
+private struct ColourChoice: View {
+    let swatches: [Prefs.Swatch]
+    let value: String
+    let label: String
+    let save: (String) -> Void
+    @ViewState private var own = Color.clear
+    @ViewState private var waiting: Task<Void, Never>?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(swatches) { swatch in
+                Button { save(swatch.id) } label: {
+                    Circle().fill(Self.colour(swatch.hex)).frame(width: 18, height: 18)
+                        .padding(3)
+                        .overlay { Circle().stroke(Self.colour(swatch.hex), lineWidth: 2).opacity(value == swatch.id ? 1 : 0) }
+                }
+                .buttonStyle(.plain)
+                .help(swatch.name)
+                .accessibilityLabel(swatch.name)
+                .accessibilityAddTraits(value == swatch.id ? .isSelected : [])
+            }
+            ColorPicker(label, selection: Binding(get: { own }, set: pick), supportsOpacity: false).labelsHidden()
+        }
+        .onAppear(perform: show)
+        .onChange(of: value, show)
+    }
+
+    private func show() { own = Self.colour(swatches.first { $0.id == value }?.hex ?? value) }
+
+    /// The picker reports every move; the colour is saved once it rests.
+    private func pick(_ colour: Color) {
+        own = colour
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let rgb = NSColor(colour).usingColorSpace(.sRGB) else { return }
+            save(String(format: "#%02x%02x%02x", Int((rgb.redComponent * 255).rounded()),
+                        Int((rgb.greenComponent * 255).rounded()), Int((rgb.blueComponent * 255).rounded())))
+        }
+    }
+
+    private static func colour(_ hex: String) -> Color {
+        let rgb = RGB(Int(hex.dropFirst(), radix: 16) ?? 0)
+        return Color(red: rgb.r, green: rgb.g, blue: rgb.b)
     }
 }
 

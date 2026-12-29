@@ -13,6 +13,7 @@ import re
 
 from novakit import settings as settings_mod
 from novakit.settings import _flatten
+from novakit.settings.drawing import COLOURS
 from novakit.ui.overlay.drawkit import intersects
 from novakit.voice.listen import hotkeys
 
@@ -57,6 +58,7 @@ def floating_origin(size, visible_frame, gap: float = 12):
 # ------------------------------------------------------------------------------------ settings panel
 GROUPS = [
     ("profile", "About you", "What Nova calls you."),
+    ("look", "Nova's look", "How the mascot on your screen looks."),
     ("speed", "Speed and pacing", "How fast Nova acts and how long it waits for apps."),
     ("safety", "Safety and confirmations", "When Nova asks before acting."),
     ("modes", "Modes", "How Nova acts: on screen, in the background, dry run or guide."),
@@ -76,6 +78,7 @@ GROUP_RULES = [   # first match wins, on the dotted key
     # agents and setup's own switches are all here, under Advanced.
     ("advanced", r"^live\.|base_url|^speech\.(engine|server_url)$|^setup\.|^agents\.|^downloads\.|^decider\."),
     ("meetings", r"^meetings\."),
+    ("look", r"^mascot\."),
     ("profile", r"^user\."),
     ("updates", r"^updates\."),
     ("history", r"^history\."),
@@ -106,6 +109,10 @@ LABELS = {
     "hands.input_mode": ("How Nova works on your Mac", "drive: with the mouse and keyboard, as you would. background: without taking "
                          "the mouse where it can. guide: shows you where to click. dry_run: only says what it would do."),
     "drawing.enabled": ("Draw on the screen", "Circles and arrows, to show you something."),
+    "mascot.colour": ("Colour", "Pick one, or choose your own."),
+    "mascot.tip": ("Antenna tip", ""),
+    "mascot.cheeks": ("Pink cheeks", ""),
+    "mascot.feelings": ("Feelings on its face", "The face shows a feeling that fits what Nova says."),
     "companion.follow_cursor": ("Mascot follows the pointer", ""),
     "companion.bubbles": ("Show words beside the mascot", ""),
     "catch_up.enabled": ("Catch up after sleep", "Tells you once what came due while the Mac was asleep."),
@@ -235,7 +242,14 @@ def group_of(key: str) -> str:
 SHORTCUT_KEYS = tuple(f"hotkeys.{slot}" for slot in hotkeys.SLOTS)
 
 
+def swatches() -> list[dict]:
+    """The mascot's named colours, for the pickers in setup and Settings."""
+    return [{"id": name, "name": name.capitalize(), "hex": hex_} for name, hex_ in COLOURS.items()]
+
+
 def kind_of(key: str, default, choices) -> str:
+    if key == "mascot.colour":
+        return "colour"                  # swatches, and a picker for any other colour
     if key in SHORTCUT_KEYS:
         return "shortcut"                # a recorder in the window: press the key, or a modifier on its own
     if choices:
@@ -294,6 +308,8 @@ def prefs_schema(values: dict) -> dict:
         item = {"key": key, "group": group_of(key), "label": label, "help": help_,
                 "kind": kind_of(key, default, choices), "value": flat_values.get(key, default),
                 "default": default, "choices": list(choices) if choices else None}
+        if item["kind"] == "colour":
+            item["swatches"] = swatches()
         if key in RANGES:
             item["min"], item["max"], item["step"] = RANGES[key]
         elif item["kind"] == "slider":

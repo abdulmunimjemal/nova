@@ -17,12 +17,12 @@ class Clock:
 
 
 def test_gate_serves_speech_before_waiting_background():
-    gate, order, started = infer.Gate(), [], threading.Event()
+    gate, order, started, queued = infer.Gate(), [], threading.Event(), threading.Event()
 
     def hold():
         with gate.run(infer.BACKGROUND):
             started.set()
-            time.sleep(0.15)
+            queued.wait(5)                     # let go only once all three wait
 
     def want(prio, name):
         with gate.run(prio):
@@ -32,11 +32,15 @@ def test_gate_serves_speech_before_waiting_background():
     t0.start()
     started.wait()
     waiters = []
-    for prio, name in ((infer.BACKGROUND, "background"), (infer.DECISION, "decision"), (infer.SPEECH, "speech")):
+    for n, (prio, name) in enumerate(((infer.BACKGROUND, "background"), (infer.DECISION, "decision"),
+                                      (infer.SPEECH, "speech")), 1):
         t = threading.Thread(target=want, args=(prio, name))
         t.start()
         waiters.append(t)
-        time.sleep(0.02)
+        deadline = time.monotonic() + 5
+        while gate.waiting() < n and time.monotonic() < deadline:   # registered, however slow the machine
+            time.sleep(0.001)
+    queued.set()
     for t in (t0, *waiters):
         t.join()
     assert order == ["speech", "decision", "background"]

@@ -25,7 +25,7 @@ OPTIONS = {                       # the words the model reads -> the face (macap
     "Proud: a job well done, confident it is right": "proud",
     "Loving: warm thanks, care, affection": "loving",
 }
-SURE = 0.5                        # below this the face stays plain (to be fitted on bench/feelings.py)
+SURE = 0.5                        # below this the face stays plain (bench/feelings_bench.py, 29 Dec: 30 of 34 right, 3 wrong shown)
 WAIT_S = 2.0                      # how long a late answer may still be shown
 HOLD_S = 3.0                      # a feeling stays at least this long before another one replaces it
 
