@@ -32,6 +32,12 @@ def test_silence(p, normal, ms):
     assert turn.silence_ms(p, normal) == ms
 
 
+@pytest.mark.parametrize("p, sure, ms", [(0.9, 200, 200), (0.7, 200, 320), (0.9, 50, 150), (0.9, 900, 320),
+                                         (0.2, 200, 1200)])
+def test_a_sentence_surely_ended_ends_sooner_never_under_the_floor(p, sure, ms):
+    assert turn.silence_ms(p, 500, sure) == ms           # 0.7: finished, not sure; a pause still waits longer
+
+
 def frames_until_the_end(end_ms):
     """Speech, then silence: how many quiet frames the listener waits for, with this answer from the turn check."""
     mic = queue.Queue()
@@ -66,14 +72,24 @@ def test_the_listener_waits_as_long_as_the_turn_check_says(end_ms, frames):
     assert frames <= frames_until_the_end(end_ms) <= frames + 1
 
 
+def test_words_that_cannot_end_a_sentence_ask_the_local_model_nothing_yet():
+    asked, p = [], {"v": 0.1}
+    n = SimpleNamespace(_settings=lambda: SimpleNamespace(get=lambda: {"speech": {"turn": "model"}}),
+                        awake_until=float("inf"), triage=lambda t, awake: asked.append(t),
+                        decider=SimpleNamespace(turn=lambda t: p["v"]))
+    TranscribeMixin._turn_silence(n, "open the")
+    p["v"] = 0.9
+    TranscribeMixin._turn_silence(n, "open the budget file")
+    assert asked == ["open the budget file"]
+
+
 def test_a_bare_wake_word_keeps_the_usual_silence():
     asked = []
     n = SimpleNamespace(_settings=lambda: SimpleNamespace(get=lambda: {"speech": {"turn": "model"}}), awake_until=0,
-                        ask_road=lambda t: None, ask_step=lambda t: None, ask_order=lambda t, during=False: None,
-                        decider=SimpleNamespace(turn=lambda t: asked.append(t) or 0.9))
+                        triage=lambda t, awake: None, decider=SimpleNamespace(turn=lambda t: asked.append(t) or 0.9))
     silence = TranscribeMixin._turn_silence
     assert silence(n, "Hey Nova.") is None and asked == []
-    assert silence(n, "Hey Nova, open Safari.") == 320 and asked == ["open Safari."]
+    assert silence(n, "Hey Nova, open Safari.") == 200 and asked == ["open Safari."]   # sure: the shorter silence
     n._settings = lambda: SimpleNamespace(get=lambda: {"speech": {"turn": "silence"}})
     assert silence(n, "Open Safari.") is None
 
@@ -84,3 +100,4 @@ def test_the_time_of_a_turn_is_split_into_its_steps():
     line = stage_line(10.0, {"checked": 10.1, "end_ms": 320}, result, 11.6)
     assert "silence 320, hearing and checks 100, screen and context 200, model 1200, voice 100" in line
     assert stage_line(10.0, {"checked": 10.1}, result, None) == "" and stage_line(10.0, None, {}, 11) == ""
+

@@ -63,6 +63,10 @@ final class MascotPanel: NSObject {
         case .caption(let text): page.apply(["caption": .string(text)])
         case .alarm(let text): page.apply(["alarm": .string(text)])
         case .mode(let isActive): page.apply(["mode": isActive ? "active" : "passive"])
+        case .talk(let start, let every, let levels):
+            page.apply(["talk": .object(["in": .number(start), "every": .number(every),
+                                         "levels": .array(levels.map { .number($0) })])])
+        case .feel(let name): page.apply(["feel": .string(name)])
         case .show: show()
         case .quit: break
         }

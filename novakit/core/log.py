@@ -1,15 +1,22 @@
 """Nova's log line: printed to stdout, which the launcher sends to the log file. Keys and typed text are
-redacted first (novakit.safety.redact), so they never reach the log."""
+redacted first by the redactor the safety layer gives it (novakit/safety/redact.py calls use_redactor when it is
+imported), so core imports nothing above it."""
 
 from __future__ import annotations
 
 import logging
+from typing import Callable
 
-from novakit.safety import redact
+_redact: Callable[[object], str] | None = None
+
+
+def use_redactor(fn: Callable[[object], str]) -> None:
+    global _redact
+    _redact = fn
 
 
 def log(msg) -> None:
-    print(redact.log_line(msg), flush=True)
+    print(_redact(msg) if _redact is not None else str(msg), flush=True)
 
 
 class _ToNovaLog(logging.Handler):

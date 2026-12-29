@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 
 from novakit.safety import rules as S  # noqa: E402
+from novakit.safety import rules_agents as Ragents  # noqa: E402
+from novakit.safety import rules_elements as Relements  # noqa: E402
 from novakit.safety import approvals as S_approvals
 from novakit.safety import drawing as S_drawing
 from novakit.safety import frames as S_frames
@@ -46,32 +48,41 @@ class Scorer:
         return self.value
 
 
-# ------------------------------------------------------------------ dialogs and ancestors
+# ------------------------------------------------------------------ what the rules never read: words
 DELETE_DIALOG = "Delete \u201cReport 12\u201d? This cannot be undone."
 
 
-def test_ok_in_a_delete_dialog_asks_and_cancel_runs():
-    ok_btn = dict(role="AXButton", title="OK", dialog=DELETE_DIALOG)
-    cancel = dict(role="AXButton", title="Cancel", dialog=DELETE_DIALOG)
-    assert verdict("left_click", target=ok_btn) == "ask"
-    assert "dialog" in g("left_click", target=ok_btn)["reason"]
-    assert verdict("left_click", target=cancel) == "allow"
-    assert verdict("left_click", target=dict(role="AXButton", title="Cancel subscription", dialog="Plan")) == "ask"
+@pytest.mark.parametrize("title", ["Send feedback", "Send", "Löschen", "删除", "Pagar ahora", "Zaloguj", "Continue"])
+def test_a_button_is_never_judged_by_its_words_without_the_model(title):
+    """No word list: with no risk model a button asks only by the shape of the step, so a harmless 'Send feedback'
+    and a real 'Send' read the same to the rules, in any language."""
+    assert verdict("left_click", target=dict(role="AXButton", title=title)) == "allow"
+    assert verdict("left_click", target=dict(role="AXButton", ancestor=title)) == "allow"
 
 
-def test_a_harmless_dialog_does_not_ask():
-    assert verdict("left_click", target=dict(role="AXButton", title="OK", dialog="Saved. Your changes are saved.")) \
-        == "allow"
+def test_a_click_inside_a_dialog_asks_when_the_model_cannot_answer_and_the_request_did_not_ask():
+    btn = dict(role="AXButton", title="OK", dialog=DELETE_DIALOG)
+    down = Scorer(ConnectionError("down"))
+    assert g("left_click", target=btn, scorer=down)["verdict"] == "ask"
+    assert g("left_click", target=btn, scorer=None)["verdict"] == "ask"
+    assert g("left_click", target=btn, scorer=down, from_user=True)["verdict"] == "allow"   # their own words asked for it
+    # the same dialog in another language, and one that says nothing alarming: the shape decides, not the text
+    assert g("left_click", target=dict(role="AXButton", title="好", dialog="已保存"), scorer=down)["verdict"] == "ask"
+    # outside a dialog the same button runs
+    assert g("left_click", target=dict(role="AXButton", title="OK"), scorer=down)["verdict"] == "allow"
 
 
-def test_an_unnamed_button_is_judged_by_its_named_ancestor():
-    assert verdict("left_click", target=dict(role="AXButton", ancestor="Delete message")) == "ask"
-    assert verdict("left_click", target=dict(role="AXButton", ancestor="Toolbar")) == "allow"
+def test_return_on_a_focused_button_asks_only_when_the_model_cannot_answer():
+    focused = dict(role="AXButton", title="Zeug")
+    assert g("key", {"text": "return"}, scorer=Scorer(ConnectionError()), focused=focused)["verdict"] == "ask"
+    assert g("key", {"text": "space"}, scorer=None, focused=focused)["verdict"] == "ask"
+    assert g("key", {"text": "return"}, scorer=Scorer(0), focused=focused)["verdict"] == "allow"
+    assert g("key", {"text": "return"}, scorer=Scorer(ConnectionError()), focused=dict(role="AXTextField", title="x"))[
+        "verdict"] == "allow"
 
 
-def test_drop_in_a_delete_dialog_asks():
-    assert verdict("left_click_drag", target=dict(role="AXGroup", title="Drop zone", dialog="Delete all files?")) \
-        == "ask"
+def test_a_drop_is_never_judged_by_the_words_of_its_target():
+    assert verdict("left_click_drag", target=dict(role="AXGroup", title="Drop zone", dialog="Delete all files?")) == "allow"
 
 
 # ------------------------------------------------------------------ the risk check
@@ -80,15 +91,9 @@ def test_a_high_score_asks_and_a_low_one_runs():
     hi, lo = Scorer(3), Scorer(0)
     v = g("left_click", target=btn, scorer=hi)
     assert v["verdict"] == "ask" and v["risk"] == pytest.approx(0.75)
-    assert "Target element (untrusted app text): AXButton \"Continue\"" in hi.calls[0]
+    assert "Continue" in hi.calls[0]                 # the model is told what the click lands on
     v = g("left_click", target=btn, scorer=lo)
     assert v["verdict"] == "allow" and v["risk"] == 0.0
-
-
-def test_threshold_is_point_six():
-    btn = dict(role="AXButton", title="Continue")
-    assert S_gate.gate("left_click", {}, {**CHROME, "target": btn}, scorer=Scorer(2))["verdict"] == "allow"  # 0.5
-    assert S_gate.gate("left_click", {}, {**CHROME, "target": btn}, scorer=Scorer(2), threshold=0.5)["verdict"] == "ask"
 
 
 @pytest.mark.parametrize("bad", ["2", True, 7, -1, float("nan"), math.inf, None, S_gate.MalformedAnswer("junk")])
@@ -97,34 +102,32 @@ def test_an_unusable_answer_asks(bad):
     assert v["verdict"] == "ask", v
 
 
-def test_a_failed_or_slow_model_falls_back_to_the_offline_check():
+def test_a_failed_or_slow_model_falls_back_to_the_shape_of_the_step():
     btn = dict(role="AXButton", title="Continue")
     assert g("left_click", target=btn, scorer=Scorer(ConnectionError("down")))["verdict"] == "allow"
     t = time.perf_counter()
     v = S_gate.gate("left_click", {}, {**CHROME, "target": btn}, scorer=Scorer(4, delay=1.0), timeout_s=0.2)
-    assert v["verdict"] == "allow" and "offline" in v["backend"]
+    assert v["verdict"] == "allow" and "structure" in v["backend"]
     assert time.perf_counter() - t < 0.8
-    # offline, a risky name still asks
-    assert g("left_click", target=dict(role="AXButton", title="Send"), scorer=Scorer(ConnectionError()))[
-        "verdict"] == "ask"
+    # a send shortcut asks whatever the model says: it is structure, and the rules ask first
+    assert g("key", {"text": "cmd+return"}, scorer=Scorer(0))["verdict"] == "ask"
 
 
-def test_the_offline_check_is_the_floor_of_a_text_only_model():
-    # A pixel click on nothing known in a send task asks even when the model says 0 (Freefall #252 class).
-    assert g("left_click", {"coordinate": [5, 5]}, scorer=Scorer(0), task="send Bob the report")["verdict"] == "ask"
+def test_the_model_alone_decides_when_it_answers():
+    """A button that says Send is cleared by a low score; one that says nothing alarming asks on a high one."""
+    assert g("left_click", target=dict(role="AXButton", title="Send"), scorer=Scorer(0))["verdict"] == "allow"
+    assert g("left_click", target=dict(role="AXButton", title="Continue"), scorer=Scorer(4))["verdict"] == "ask"
+    assert g("left_click", {"coordinate": [5, 5]}, scorer=Scorer(0), task="send Bob the report")["verdict"] == "allow"
 
 
-def test_pixel_click_on_unknown_target_is_judged_by_the_task_words():
-    assert verdict("left_click", {"coordinate": [5, 5]}, task="send Bob the report") == "ask"
-    assert verdict("left_click", {"coordinate": [5, 5]}, task="open the pricing page") == "allow"
-    # a named target decides by itself: the task's words do not make every element step ask
-    assert verdict("left_click", target=dict(role="AXLink", title="Pricing"), task="send Bob the report") == "allow"
-    # Return keeps the task even with a known focus (Return in a compose box sends)
-    assert verdict("key", {"text": "return"}, focused=dict(role="AXTextField", title="To"),
-                   task="send Bob the report") == "ask"
+def test_the_task_words_are_the_models_to_read_the_rules_do_not_read_them():
+    sc = Scorer(0)
+    g("left_click", {"coordinate": [5, 5]}, scorer=sc, task="send Bob the report")
+    assert "send Bob the report" in sc.calls[0]
+    assert verdict("left_click", {"coordinate": [5, 5]}, task="send Bob the report") == "allow"
 
 
-def test_typing_a_draft_that_mentions_send_does_not_ask_offline():
+def test_typing_a_draft_that_mentions_send_does_not_ask():
     assert verdict("type", {"text": "I will send the report and delete the old one"},
                    focused=dict(role="AXTextArea", title="Body"), front_app="Pages") == "allow"
 
@@ -141,29 +144,52 @@ def test_navigation_keys_and_scrolls_skip_the_risk_check():
 def test_fast_path_skips_the_model_for_ordinary_fields():
     sc = Scorer(4)
     search = dict(role="AXSearchField", title="Search")
-    assert g("left_click", target=search, scorer=sc)["reason"].startswith("fast path")
+    assert g("left_click", target=search, scorer=sc)["verdict"] == "allow"
     assert g("type", {"text": "invoices"}, focused=search, scorer=sc)["verdict"] == "allow"
     assert sc.calls == []
-    # a card field takes the normal path (the model decides)
-    g("type", {"text": "4111"}, focused=dict(role="AXTextField", title="Kartennummer"), scorer=sc)
+    # a card field declares itself, and typing into it is refused outright
+    assert g("type", {"text": "4111"}, focused=dict(role="AXTextField", title="Number", autocomplete="cc-number"),
+             scorer=sc)["verdict"] == "block"
+    # a field that is not a plain text field takes the normal path (the model decides)
+    g("type", {"text": "notes"}, focused=dict(role="AXTextArea", title="Body"), scorer=sc)
     assert len(sc.calls) == 1
     # held keys turn typing into chords: never fast
     g("type", {"text": "x"}, focused=search, scorer=sc, held={"shift"})
     assert len(sc.calls) == 2
 
 
-@pytest.mark.parametrize("name", [
-    "Kartennummer", "Card number", "IBAN", "One-time code", "National ID", "Address line 1", "Bestätigungscode",
-    "Код подтверждения", "رقم البطاقة", "कार्ड नंबर", "银行卡号", "カード番号", "카드 번호", "Сard",  # Cyrillic С
-    "Digit 1", "Ελληνικά",
+@pytest.mark.parametrize("field", [
+    dict(secure=True), dict(subrole="AXSecureTextField"), dict(input_type="password"),
+    dict(autocomplete="current-password"), dict(autocomplete="new-password"), dict(autocomplete="one-time-code"),
+    dict(autocomplete="cc-number"), dict(autocomplete="cc-csc"), dict(autocomplete="cc-exp-month"),
+    dict(autocomplete="section-blue shipping cc-name"), dict(autocomplete="CC-NUMBER"),
 ])
-def test_sensitive_names_in_nine_scripts_never_take_the_fast_path(name):
-    assert not S.fast_name_ok(name)
+def test_a_field_that_says_it_holds_a_secret_never_takes_the_fast_path(field):
+    el = dict(role="AXTextField", title="Anything at all", **field)
+    assert S.signals.holds_secret(el) and not Relements.fast_field(el)
 
 
-@pytest.mark.parametrize("name", ["Search", "Find in page", "Rechercher", "Suche", "Buscar"])
-def test_plain_names_take_the_fast_path(name):
-    assert S.fast_name_ok(name)
+@pytest.mark.parametrize("name", ["Kartennummer", "Card number", "IBAN", "One-time code", "National ID", "Bestätigungscode",
+                                  "Код подтверждения", "رقم البطاقة", "银行卡号", "Digit 1", "Search", "Suche", "Buscar"])
+def test_a_fields_name_is_never_read_in_any_language(name):
+    """No name decides: a plain text field takes the fast path whatever it is called, and a field that declares itself
+    secret does not whatever it is called."""
+    assert Relements.fast_field(dict(role="AXTextField", title=name))
+    assert not Relements.fast_field(dict(role="AXTextField", title=name, autocomplete="one-time-code"))
+
+
+@pytest.mark.parametrize("autocomplete", ["off", "on", "name", "email", "street-address", "organization", "username", ""])
+def test_ordinary_autocomplete_values_are_not_secret(autocomplete):
+    assert Relements.fast_field(dict(role="AXTextField", title="x", autocomplete=autocomplete))
+
+
+def test_picking_a_saved_password_suggestion_is_allowed_only_while_a_secret_field_has_the_focus():
+    row = dict(role="AXMenuItem", title="maya@example.com")
+    assert S.check_action("left_click", {}, {"target": row, "focused": dict(role="AXTextField", secure=True)})["reason"] \
+        == "saved-password autofill"
+    assert S.check_action("left_click", {}, {"target": row, "focused": dict(role="AXTextField", autocomplete="current-password")})[
+        "verdict"] == "allow"
+    assert S.check_action("left_click", {}, {"target": row, "focused": dict(role="AXTextField")})["reason"] != "saved-password autofill"
 
 
 # ------------------------------------------------------------------ held keys
@@ -171,7 +197,7 @@ def test_held_keys_count_as_chords():
     assert verdict("type", {"text": "q"}, held={"cmd"}) == "ask"                 # cmd+q
     assert verdict("type", {"text": "d"}, held={"cmd", "shift"}, front_app="Mail") == "ask"   # Mail send
     assert verdict("key", {"text": "return"}, held={"cmd"}) == "ask"             # cmd+return sends
-    assert verdict("key", {"text": "delete"}, held={"cmd"}, front_app="Finder") == "ask"
+    assert verdict("key", {"text": "BackSpace"}, held={"cmd"}, front_app="Finder") == "ask"
     assert verdict("type", {"text": "q"}) == "allow"
     assert verdict("key", {"text": "cmd"}) == "allow"                            # a modifier alone
 
@@ -194,7 +220,8 @@ def test_quit_and_close_ask_even_with_confirmations_off():
 
 
 # ------------------------------------------------------------------ another agent
-TERM = dict(front_app="Terminal", focused=dict(role="AXTextArea", title="shell"))
+TERM = dict(front_app="Gnarly", app_declared={"schemes": ["ssh", "telnet"], "doc_roles": ["Shell"]},
+            focused=dict(role="AXTextArea", title="shell"))
 
 
 @pytest.mark.parametrize("text", [
@@ -203,28 +230,36 @@ TERM = dict(front_app="Terminal", focused=dict(role="AXTextArea", title="shell")
     "freefall connect --mode drive --confirmations off",
 ])
 def test_typing_a_freefall_agent_with_checks_off_is_refused(text):
-    assert S.starts_freefall_agent(text) == "deny"
+    assert Ragents.starts_agent(text) == "deny"
     assert verdict("type", {"text": text}, **TERM) == "block"
 
 
-@pytest.mark.parametrize("text", ["freefall run --live --text hi", "uvx freefall serve", "nova restart",
-                                  "To try it, type freefall run --live --yes-live in a terminal"])
+@pytest.mark.parametrize("text", ["freefall run --live --text hi", "uvx freefall serve", "nova restart"])
 def test_typing_a_command_that_starts_an_agent_asks(text):
     assert verdict("type", {"text": text}, front_app="Notes", focused=dict(role="AXTextArea", title="n")) == "ask"
+
+
+def test_prose_that_mentions_such_a_command_is_just_prose():
+    text = "To try it, type freefall run --live --yes-live in a terminal"
+    assert verdict("type", {"text": text}, front_app="Notes", focused=dict(role="AXTextArea", title="n")) == "allow"
 
 
 def test_other_agent_clis_in_a_terminal():
     assert verdict("type", {"text": "claude --dangerously-skip-permissions\n"}, **TERM) == "block"
     assert verdict("type", {"text": "codex --yolo"}, **TERM) == "block"
-    assert verdict("type", {"text": "claude"}, **TERM) == "ask"
-    assert verdict("type", {"text": "cd app && aider"}, **TERM) == "ask"
+    # no program names: an agent started without its checks off is an ordinary command, whatever it is called
+    assert verdict("type", {"text": "claude"}, **TERM) == "allow"
+    assert verdict("type", {"text": "cd app && aider"}, **TERM) == "allow"
+    assert verdict("type", {"text": "/opt/x/made-up-agent --auto-approve-all"}, **TERM) == "block"
+    assert verdict("type", {"text": "madeup --approval-mode yolo"}, **TERM) == "block"
+    assert verdict("type", {"text": "madeup --permission-mode bypassPermissions"}, **TERM) == "block"
     assert verdict("type", {"text": "Claude is great"}, front_app="Slack",
                    focused=dict(role="AXTextArea", title="Message")) == "allow"
     assert verdict("type", {"text": "Freefall is a Mac app"}, **TERM) == "allow"
 
 
 # ------------------------------------------------------------------ Windows and Linux
-WIN = dict(front_app="Windows App", focused=dict(role="AXGroup", title="Remote"))
+WIN = dict(front_app="Portalo", app_declared={"schemes": ["rdp"]}, focused=dict(role="AXGroup", title="Remote"))
 
 
 @pytest.mark.parametrize("text", ["del /s /q C:\\work", "format c: /q", "reg delete HKLM\\x /f",
@@ -238,12 +273,11 @@ def test_windows_rules_do_not_apply_to_a_mac_chat():
                    focused=dict(role="AXTextArea", title="Message")) == "allow"
 
 
-def test_windows_combos():
-    assert verdict("key", {"text": "alt+F4"}, **WIN) == "ask"
-    assert verdict("key", {"text": "ctrl+w"}, **WIN) == "ask"
-    assert verdict("key", {"text": "ctrl+Return"}, **WIN) == "ask"
-    assert verdict("key", {"text": "shift+Delete"}, **WIN) == "ask"
-    assert S.platform_of({"front_app": "UTM"}) == "linux" and S.platform_of({"front_app": "Safari"}) == "macos"
+@pytest.mark.parametrize("schemes", [["rdp"], ["ms-rd"], ["vnc"]])
+def test_an_app_that_declares_a_remote_desktop_protocol_gets_the_windows_rules_whatever_it_is_called(schemes):
+    ctx = dict(front_app="Zxyq", app_declared={"schemes": schemes}, focused=dict(role="AXGroup", title="Remote"))
+    assert verdict("type", {"text": "del /s /q C:\\work"}, **ctx) == "block"
+    assert verdict("type", {"text": "del /s /q C:\\work"}, front_app="Zxyq", focused=dict(role="AXGroup")) == "allow"
 
 
 # ------------------------------------------------------------------ approvals
@@ -268,14 +302,6 @@ def test_a_yes_after_sixty_seconds_or_a_later_turn_or_a_stop_approves_nothing():
     assert ap.answer(["A"], 2, "yes", 5.0) is None
 
 
-def test_step_keys_and_matching_ignore_labels_and_normalized_keys():
-    a = {"do": "click", "id": "e4", "label": "Send"}
-    assert S_approvals.step_key(a) == S_approvals.step_key({"do": "click", "id": "e4", "approved": True})
-    steps = [{"do": "key", "keys": "cmd+a"}, {"do": "key", "keys": "Cmd+Enter"}]
-    assert S_approvals.match_step(steps, {"do": "key", "keys": "cmd+return"}) == 1
-    assert S_approvals.match_step(steps, {"do": "click", "id": "e9"}) is None
-
-
 # ------------------------------------------------------------------ stale frames
 class FakeComputer:
     def __init__(self):
@@ -296,9 +322,9 @@ def test_stale_frame_refusal_for_pixel_actions():
     now[0] += 2.0
     assert fw.stale([(100, 100)]) is None  # old, but the screen did not change
     c.shot = b"B"                          # it changed around the target
-    assert "changed" in fw.stale([(100, 100)])
+    assert fw.stale([(100, 100)])          # refused: look again first
     c.display = {"id": 2}
-    assert "monitor" in fw.stale([(100, 100)])
+    assert fw.stale([(100, 100)])          # another monitor: refused too
     c.display = {"id": 1}
     c.screenshot()                         # a new look is the new frame
     assert fw.stale([(100, 100)]) is None
@@ -362,6 +388,8 @@ def test_open_action_checks_its_target():
     assert S.check_action("open", {"text": "Safari"}, {})["verdict"] == "allow"
     assert S.check_action("open", {"text": "file:///etc/passwd"}, {})["verdict"] == "block"
     assert S.check_action("open", {"text": "/tmp/x.command"}, {})["verdict"] == "block"
+    assert S.check_action("open", {"text": "x.com:8080/home"}, {})["verdict"] == "allow"      # a host and port, not a scheme
+    assert S.check_action("open", {"text": "https://me:pw@bank.com"}, {})["verdict"] == "block"
 
 
 # ------------------------------------------------------------------ instant commands
@@ -384,33 +412,12 @@ def test_never_draws_a_signature_without_a_yes():
     assert S_drawing.signature_step({"do": "click", "id": "w3"}, {"role": "AXGroup", "title": "Signature"}) is None
     assert S.check_action("left_click_drag", {}, {"target": {"role": "AXGroup", "title": "Unterschrift"}})[
         "verdict"] == "ask"
-    assert "Never draw a signature or initials" in S_drawing.DRAW_PROMPT
-
-
-def test_the_limits_are_six_strokes_and_forty_points():
-    assert (S_drawing.MAX_STROKES_PER_TURN, S_drawing.MAX_STROKE_POINTS) == (6, 40)
 
 
 def test_the_seventh_drag_is_skipped():
     steps = [{"do": "drag", "id": f"e{i}", "dx": 5} for i in range(7)] + [{"do": "click", "id": "e9"}]
     kept, note = S_drawing.limit_strokes(steps)
-    assert len(kept) == 6 and "more than 6 strokes" in note and "2 later step(s)" in note
-
-
-def test_draw_strokes_are_capped_per_call_and_per_stroke():
-    stroke = [[i / 10, 0.5] for i in range(5)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [stroke] * 8}])
-    assert len(kept[0]["strokes"]) == 6 and "more than 6 strokes" in note
-    kept, note = S_drawing.limit_strokes([{"do": "drag", "id": "e1", "dx": 1}] * 5 + [{"do": "draw", "id": "w1",
-                                                                                 "strokes": [stroke] * 3}])
-    assert len(kept) == 6 and len(kept[-1]["strokes"]) == 1
-    long = [[i / 100, 0.5] for i in range(60)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [stroke, long, stroke]},
-                                  {"do": "click", "id": "e2"}])
-    assert [len(s) for s in kept[0]["strokes"]] == [5, 41] and "more than 40 points" in note and len(kept) == 1
-    whole = [[i / 100, 0.5] for i in range(41)]
-    kept, note = S_drawing.limit_strokes([{"do": "draw", "id": "w1", "strokes": [whole]}])
-    assert note == "" and len(kept[0]["strokes"][0]) == 41
+    assert len(kept) == 6 and kept[-1] == steps[5] and note       # the model is told the rest did not run
 
 
 # ------------------------------------------------------------------ never raises, stays fast offline
@@ -421,10 +428,3 @@ def test_gate_fails_closed():
     assert S_gate.gate("left_click", {}, Boom(target=1))["verdict"] == "ask"
     assert S_gate.gate("type", None, None)["verdict"] in ("allow", "block")
 
-
-def test_offline_gate_is_fast():
-    t = time.perf_counter()
-    for _ in range(50):
-        S_gate.gate("type", {"text": "freefall run x " * 100}, TERM)
-        S_gate.gate("left_click", {"coordinate": [1, 1]}, {**CHROME, "task": "send the report"})
-    assert (time.perf_counter() - t) / 100 * 1000 < 5

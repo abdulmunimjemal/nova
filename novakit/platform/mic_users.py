@@ -2,6 +2,7 @@
 opening any audio device and without a permission prompt. The same signal as the orange dot in the menu bar.
 
     recording()  ->  [{"pid": 77915, "app": "Microsoft Teams", "plays": True, "system": False}, ...]
+    playing()    ->  {"Microsoft Teams", "Music"}          the apps that play sound now
 
 "app" is the outermost .app bundle the process lives in, so helpers ("Microsoft Teams ModuleHost",
 "Google Chrome Helper") count as their app; a process outside any bundle keeps its own name (corespeechd).
@@ -60,9 +61,9 @@ def elsewhere(own=(), ignore=()) -> str:
                  if u["pid"] not in own and not u["system"] and u["app"].lower() not in ignore), "")
 
 
-def recording() -> list[dict]:
-    """Every process recording from a microphone now; plays: its app plays sound too, system: a part of macOS itself. []
-    when it cannot be read (older macOS, any error)."""
+def _processes() -> list[dict]:
+    """Every process that records or plays sound now: {"pid", "app", "path", "records", "plays"}. [] when it cannot be
+    read (older macOS, any error)."""
     try:
         ca, libproc = _lib()
         a, size = _Addr(_cc("prs#"), _cc("glob"), 0), ctypes.c_uint32(0)
@@ -71,18 +72,30 @@ def recording() -> list[dict]:
         ids = (ctypes.c_uint32 * (size.value // 4))()
         if ca.AudioObjectGetPropertyData(1, ctypes.byref(a), 0, None, ctypes.byref(size), ids) != 0:
             return []
-        out, playing = [], set()
+        out = []
         for obj in ids:
             records, plays = _u32(ca, obj, "piri"), _u32(ca, obj, "piro")     # kAudioProcessPropertyIsRunningInput, ...Output
             pid = _u32(ca, obj, "ppid", ctypes.c_int32) if records or plays else 0      # kAudioProcessPropertyPID
             if pid and pid > 0:
                 path = _path(libproc, pid)
-                app = app_of_path(path)
-                if plays:
-                    playing.add(app)                       # often another helper of the same app
-                if records:
-                    out.append({"pid": int(pid), "app": app,
-                                "system": ".app/" not in path and path.startswith(("/System/", "/usr/"))})
-        return [{**u, "plays": u["app"] in playing} for u in out]
+                out.append({"pid": int(pid), "app": app_of_path(path), "path": path,
+                            "records": bool(records), "plays": bool(plays)})
+        return out
     except Exception:
         return []
+
+
+def recording() -> list[dict]:
+    """Every process recording from a microphone now; plays: its app plays sound too, system: a part of macOS itself. []
+    when it cannot be read (older macOS, any error)."""
+    procs = _processes()
+    playing = {p["app"] for p in procs if p["plays"]}          # often another helper of the same app
+    return [{"pid": p["pid"], "app": p["app"], "plays": p["app"] in playing,
+             "system": ".app/" not in p["path"] and p["path"].startswith(("/System/", "/usr/"))}
+            for p in procs if p["records"]]
+
+
+def playing(own=()) -> set[str]:
+    """The apps that play sound now, Nova's own processes (own: their ids) left out. A call that is muted still plays
+    the other people, so this tells a call that goes on from one that ended."""
+    return {p["app"] for p in _processes() if p["plays"] and p["pid"] not in own}

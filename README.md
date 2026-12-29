@@ -1,88 +1,61 @@
-<p align="center"><img src="docs/pictures/mascot.svg" alt="Nova's mascot" width="132"></p>
+<p align="center"><img src="docs/media/banner.jpg" alt="Nova: your own assistant, on your Mac" width="100%"></p>
 
-<h1 align="center">Nova</h1>
+<p align="center">
+  <b>Say it, and your Mac does it.</b><br>
+  A voice assistant that hears you, sees your screen and works the apps you already use.
+</p>
 
-<p align="center">Say it, and your Mac does it.</p>
+<p align="center">
+  <a href="https://abdulmunimjemal.github.io/nova/">Website</a> &nbsp;&nbsp;&nbsp;
+  <a href="https://abdulmunimjemal.github.io/nova/getting-started/">Docs</a> &nbsp;&nbsp;&nbsp;
+  <a href="#install">Install</a> &nbsp;&nbsp;&nbsp;
+  <a href="docs/using-nova.md">What you can say</a>
+</p>
 
-[![CI](https://github.com/abdulmunimjemal/nova/actions/workflows/ci.yml/badge.svg)](https://github.com/abdulmunimjemal/nova/actions/workflows/ci.yml)
-
-Nova is a voice assistant that works in the app you have open. Say "Hey Nova" and ask: it reads the screen, clicks, types and
-answers out loud. It hears, speaks and does simple steps on your Mac. For the rest it asks a model you choose, with your own key.
-
-**[Website](https://abdulmunimjemal.github.io/nova/)** | [Documentation](https://abdulmunimjemal.github.io/nova/getting-started/) | [Privacy](https://abdulmunimjemal.github.io/nova/privacy/) | [Roadmap](#roadmap)
-
-> Free for personal and other noncommercial use ([what that means](docs/license.md)). This is an early version. Expect rough edges.
-
-<img src="docs/media/walk.webp" alt="Nova at work: asked for the walk from the Louvre to the Eiffel Tower, it fills in the directions on a map and says how long it takes">
-
-Nova on a real website, in real time.
+<img src="docs/media/demo.webp" width="100%" alt="Nova moves a meeting while you are still talking, adds a line to a budget and says what is left, and answers from Slack and Jira">
+<p align="center"><sub>From the launch film. The spreadsheet scene is a real recording, at real speed.</sub></p>
 
 ## What it does
 
-- **Works your Mac.** Press, type, scroll, open: in any words. A risky step you did not ask for, such as sending, paying or deleting,
-  waits for your yes.
-- **Uses what you connected.** Mail, calendar, Slack, Jira and other services from Codex, Claude Code or any program that keeps MCP
-  servers on your Mac.
-- **Helps in meetings.** A brief before, words to say during, notes after. It asks first and never speaks in the call.
-- **Remembers and schedules.** Reminders, routines and a morning brief, at fixed times or times it looks up.
-- **Hands off work.** Claude Code or Codex can answer about your code, or make something in a folder of its own.
+**Starts while you speak.** Hearing, its voice and simple steps run on your Mac, so it answers in about a second and often acts before you finish the sentence.
 
-[What you can say](docs/using-nova.md)
+**Works your Mac.** It reads the screen, clicks, types, runs commands and opens apps, in any words. Something risky you did not ask for waits for your yes; say "do all of it" and it stops asking for that job.
 
-## Requirements
+**Uses what you connected.** Mail, calendar, Slack, Jira, Notion and the other services your Claude Code, Codex or MCP servers already reach.
 
-- A Mac with Apple silicon and macOS 14 or newer. Built and tested on macOS 27.
-- Xcode Command Line Tools (`xcode-select --install`) and [uv](https://docs.astral.sh/uv/).
-- About 5 GB of free space, 2.3 GB of it for models.
-- A key from OpenRouter, Anthropic, OpenAI or Google Gemini, a ChatGPT plan through the Codex CLI, or
-  [another model server](docs/models.md).
+**Remembers.** Routines, reminders at fixed times or times it looks up, a morning brief, and help in meetings: a brief before, words to say during, notes after.
 
 ## Install
 
+Apple silicon, macOS 14 or newer, about 5 GB free, and a key from Anthropic, OpenAI, Google Gemini or OpenRouter ([or another model server](docs/models.md)).
+
 ```bash
-git clone https://github.com/abdulmunimjemal/nova nova
-cd nova
-./install.sh --check   # only says what it would do
+git clone https://github.com/abdulmunimjemal/nova nova && cd nova
 ./install.sh
 ```
 
-A setup window then asks for the model, your services and the permissions: Microphone, Accessibility and Screen Recording. Nova runs
-from this folder and never uses `sudo`.
+A setup window asks for the model, your services and three permissions: Microphone, Accessibility and Screen Recording. Nova runs from this folder and never uses `sudo`. `nova doctor` checks everything, `nova update install` gets the newest version.
 
-```
-nova doctor              check permissions, keys and models
-nova update install      get the newest version, then: nova restart
-nova uninstall           remove Nova; --data removes your data too
-```
+## Private by default
 
-More: [getting started](docs/getting-started.md), [settings](docs/configuration.md).
+Your voice stays on the Mac. Your words, and the screen when a task needs it, go only to the model provider you chose, with your own key. Nova has no server, no account of its own and no telemetry. [Everything that leaves, and when](docs/privacy.md).
 
-## Privacy
+## More
 
-The sound of your voice stays on the Mac unless you turn on Live mode or a cloud speech engine. Your words, and the screen when a task
-needs it, go to the model provider you chose. Nova has no server and no telemetry. [Everything that leaves, and when](docs/privacy.md).
+[Settings](docs/configuration.md) &nbsp;|&nbsp; [Architecture](ARCHITECTURE.md) &nbsp;|&nbsp; [Contributing](CONTRIBUTING.md) &nbsp;|&nbsp; [Changelog](CHANGELOG.md) &nbsp;|&nbsp; [Security](SECURITY.md)
 
-## Roadmap
+<details>
+<summary>Roadmap</summary>
 
-- More of what you connected: sign-ins other programs keep for themselves, and older kinds of MCP servers.
-- More done on your Mac, by training the small decision model for everyday steps.
-- Starting work on less of your sentence, and taking it back when you change your mind.
-- Reaching Nova through a chat app on your phone.
+- More done on the Mac itself, by training the small decision model on everyday steps.
+- Starting on less of your sentence, and taking it back when you change your mind.
+- Reaching Nova from a chat app on your phone.
 - Testing on macOS 14, 15 and 26.
 
-## Development
-
-```bash
-scripts/make_venv.sh
-.venv/bin/python -m pytest tests -q -p no:randomly
-```
-
-[Architecture](ARCHITECTURE.md), [contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md),
-[security](SECURITY.md), [changelog](CHANGELOG.md).
+</details>
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE). The source is available to read, use, change and share for anything that is not commercial.
+Free for personal and other noncommercial use under [PolyForm Noncommercial 1.0.0](LICENSE) ([what that means](docs/license.md)). This is an early version: expect rough edges.
 
-Nova's memory format, skill store, injection scan and context compaction come from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT). The speech and decision models are by Kyutai, FluidVoice, NVIDIA
-and Liquid AI. All credits and licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Memory format, skill store, injection scan and context compaction come from [Hermes Agent](https://github.com/NousResearch/hermes-agent) (MIT). Speech and decision models by Kyutai, FluidVoice, NVIDIA and Liquid AI. [All credits](THIRD_PARTY_NOTICES.md).

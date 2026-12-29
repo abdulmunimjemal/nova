@@ -18,6 +18,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from novakit.brain.decide.direct import same_keys
 from novakit.core import paths
 from novakit.hands import actgrammar
 
@@ -60,17 +61,17 @@ def same_step(pick: dict, moves: list, line, candidates) -> bool:
     if bad or len(steps) != 1 or not isinstance(steps[0], dict):
         return False
     s = steps[0]
-    do, keys = s.get("do"), frozenset(str(s.get("keys") or "").lower().replace("alt", "option").replace(" ", "").split("+"))
+    do, keys = s.get("do"), same_keys(s.get("keys"))
     if kind == "menu":
         path = s.get("path") or s.get("name") or s.get("menu") or ""
         path = path if isinstance(path, (list, tuple)) else str(path).split(">")
         same = [str(p).strip(" .\u2026").casefold() for p in path] == [str(p).strip(" .\u2026").casefold() for p in what]
         own = str(pick.get("keys") or "")
-        return (do == "menu_pick" and same) or (do == "key" and bool(own) and keys == frozenset(own.split("+")))
+        return (do == "menu_pick" and same) or (do == "key" and bool(own) and keys == same_keys(own))
     if kind == "click":
         return do == "click" and any(c["id"] == str(s.get("id")) and "On the screen: " + line(c) == pick["what"] for c in candidates(view))
     if kind == "step" and what[0] == "key":
-        return do == "key" and keys == frozenset(str(what[1]).replace("alt", "option").split("+"))
+        return do == "key" and keys == same_keys(what[1])
     return kind == "step" and what[0] == "scroll" and do == "scroll" and str(s.get("direction")) == str(what[1][0])
 
 

@@ -10,6 +10,8 @@ import re
 import threading
 from pathlib import Path
 
+from novakit.brain.memory import words
+
 PATH = Path.home() / "Library/Application Support/Nova/hearing.json"
 SEED: dict = {}      # nothing built in: every user teaches their own names (Nova learns them by voice)
 
@@ -24,6 +26,19 @@ class Hearing:
             self.fixes = dict(SEED)
             self._save()
         self._compile()
+        words.live(self, self.path)
+
+    def scrub(self, req) -> int:
+        """Forgetting: fixes that hold what went are dropped (words.WordsStore)."""
+        with self.lock:
+            self.fixes, n = words.scrub_value(self.fixes, req.matches)
+            if n:
+                self._save()
+                self._compile()
+            return n
+
+    def holds(self, matches) -> int:
+        return words.scrub_value(self.fixes, matches)[1]
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)

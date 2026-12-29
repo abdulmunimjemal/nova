@@ -54,3 +54,28 @@ def test_prune_stale_keeps_structure():
     assert all(b.get("type") != "image" for m in h for b in m["content"])
     assert h[6]["content"][0]["content"].endswith("[old view removed]")
     assert compact.prune_stale(h) == 0                     # idempotent: the cached prefix is not touched again
+
+
+def test_a_long_conversation_is_summarised_in_the_background_and_swapped_in_between_turns():
+    import threading
+    asked, done = [], threading.Event()
+
+    class Client:
+        messages = property(lambda self: self)
+
+        def create(self, **kw):
+            asked.append(kw)
+            done.set()
+            return type("R", (), {"content": [type("B", (), {"type": "text", "text": "GOAL: the report"})()]})()
+
+    c = compact.Compactor(Client, lambda: "m", lambda: 1000)
+    assert not c.maybe_start(_h()[:4])                                    # short: nothing to do
+    h = _h()
+    assert c.maybe_start(h) and done.wait(5)
+    for _ in range(100):
+        if c.ready:
+            break
+        threading.Event().wait(0.01)
+    new = c.apply(h)
+    assert "GOAL: the report" in new[0]["content"][0]["text"] and len(new) < len(h)
+    assert c.apply(new) is None                                           # used once

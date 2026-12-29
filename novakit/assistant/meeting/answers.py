@@ -83,7 +83,7 @@ class Answers:
                     self._set(c, status="cancelled" if not c["text"] else "done")
             card = self._new(kind, origin, question, lines, parent, card_id)
             job = self._jobs[card["id"]] = self._job(screen=screen, length=length, think=think, confirm=confirm, known=known,
-                                                     partial=self.m.hearing.partial)
+                                                     partial=self.m.hearing.partial, since=self.m.away_since())
             if self.m.over_budget and not confirm:
                 self._set(card, status="failed", error_code="cost", error="This meeting has reached its cost limit. Press "
                           "again to go on anyway.")
@@ -102,8 +102,8 @@ class Answers:
         return card
 
     def _job(self, **known) -> dict:
-        return {"screen": False, "length": "", "think": False, "confirm": False, "known": "", "partial": "", "first": None, "tries": 1,
-                "at": self.m.p.clock(), "shown": 0.0, "restarted": False, **known}
+        return {"screen": False, "length": "", "think": False, "confirm": False, "known": "", "partial": "", "since": "", "first": None,
+                "tries": 1, "at": self.m.p.clock(), "shown": 0.0, "restarted": False, **known}
 
     def open(self, kind: str, question: str, lines: list[int]) -> tuple[dict, int]:
         """A card nobody asked for whose text comes from outside: show() it as it grows, then finish() or fail()."""
@@ -129,13 +129,13 @@ class Answers:
         card.update(changes)
         if card["status"] in ("done", "failed", "cancelled"):
             self.m.save_card(card)
-        self.m.publish("meeting.card", {**card, "meeting_id": self.m.id})
+        self.m.p.publish("meeting.card", {**card, "meeting_id": self.m.id})
 
     # ---- one attempt
     def request(self, card: dict, job: dict | None = None) -> tuple[str, str]:
         """(what stands before the request, the request)"""
         cfg, parent, job = self.m.cfg, self.cards.get(card.get("parent_id")), job or self._job()
-        want = KINDS[card["kind"]].replace("{since}", self.m.away_since())
+        want = KINDS[card["kind"]].replace("{since}", job["since"])
         length = LENGTHS[job["length"] or cfg["length"]]
         text = f"WANTED NOW: {want} {length}".strip()
         if card["question"]:
@@ -211,8 +211,7 @@ class Answers:
             if name.startswith("look") and (look := self._look):
                 return self._look_up(card, run, look, what)
             if name.startswith("search") and self.m.cfg["web_search"] and self.m.p.search_tool():
-                near = redact.fence("CALL", "\n".join(ln["text"] for ln in self.m.lines[-5:]), 2000)
-                r = self.m.model.ask(SEARCH, f"{what}\n\n{near}", tools=[self.m.p.search_tool()], max_tokens=500,
+                r = self.m.model.ask(SEARCH, f"{what}\n\n{self._near()}", tools=[self.m.p.search_tool()], max_tokens=500,
                                      wanted=lambda: self.live(card, run))
                 return self._complete(card, run, r.text, r.sources)
             if name.startswith("agent") and self.m.cfg["code_agent"] and self.m.p.ask_agent:
@@ -232,7 +231,7 @@ class Answers:
 
     def _look_up(self, card: dict, run: int, look, what: str) -> None:
         """The call goes on while it is looked for."""
-        near = redact.fence("CALL", "\n".join(ln["text"] for ln in self.m.lines[-5:]), 2000)
+        near = self._near()
         items, missing = look.fetch(look.plan(self.m.model, what, f"{redact.fence('THIS MEETING', self.m.title, 300)}\n\n{near}"), LOOK_S)
         if not self.live(card, run):
             return
@@ -246,6 +245,10 @@ class Answers:
             text = "\n".join([text.strip(), *missing]).strip()
         self._complete(card, run, text, [{"title": f"{x['label']}: {x['title']}", "url": x["link"], "meeting_id": x.get("meeting_id")}
                                          for x in used])
+
+    def _near(self) -> str:
+        """The newest lines of the call, for a second step that reads nothing else of it."""
+        return redact.fence("CALL", "\n".join(ln["text"] for ln in self.m.lines[-5:]), 2000)
 
     def _complete(self, card: dict, run: int, text: str, sources=(), replace: bool = False) -> None:
         with self._lock:
@@ -309,7 +312,3 @@ class Answers:
                 return self.start(card["kind"], card["origin"], card["question"], card["lines"], card["parent_id"], cid,
                                   job.get("screen", False), job.get("length", ""), job.get("think", False), job.get("confirm", False))
             return dict(card)
-
-    @property
-    def busy(self) -> bool:
-        return any(c["status"] in ("thinking", "streaming", "checking") for c in self.cards.values())

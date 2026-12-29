@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from novakit.assistant import proactive as P  # noqa: E402
+from novakit.core.types import Origin, Turn
 from novakit.brain.memory.memory import Memory  # noqa: E402
 from novakit.integrations import delegate_tool  # noqa: E402
 from novakit.integrations import mcp_find as F  # noqa: E402
@@ -154,16 +155,6 @@ def test_a_week_later_or_after_a_bad_run(tmp_path):
     assert "Ticket Desk" in [r["label"] for r in s.scan(force=True)]
 
 
-def test_words_for_a_service(tmp_path):
-    s, _, _ = world(tmp_path, FakeRun())
-    mine = [r for r in s.scan() if r["account"]["name"] == "team"]
-    def names(words):
-        picked, unknown = A.pick(words, mine)
-        return [p["name"] for p in picked], unknown
-    assert names(["chat"]) == (["claude.ai Chat"], []) and names("ticket desk and Painter") == (["tickets", "painter"], [])
-    assert names(["mail"]) == ([], ["mail"])
-
-
 # ---- what is new ---------------------------------------------------------------------------------------------------
 ITEM = {"service": "Ticket Desk", "id": "T-5", "date": "2026-12-14 10:00", "from": "Maya", "title": "Login is broken",
         "text": "Can you look today?", "link": "https://t/5"}
@@ -210,10 +201,6 @@ def test_what_the_user_wants_left_alone(tmp_path):
     assert s.labels(asked=True) == ["Chat"]                               # asked for, it still looks
     s.settings.update({"agents.actions": "off"}, source="test")
     assert s.labels(asked=True) == []
-
-
-def test_the_regular_look_is_off_until_the_user_wants_it(tmp_path):
-    assert not S.Services(Settings(tmp_path / "s.json"), home=tmp_path).cfg()["on"]
 
 
 def told(h):
@@ -317,7 +304,7 @@ def test_two_accounts_are_told_as_one_answer(tmp_path):
 def test_a_change_goes_to_one_account(tmp_path):
     d, home = acting(tmp_path)
     out = d.do("Say hi to Maya", ["chat"], wait=True)
-    assert out.startswith("Not started") and "claude" in out and "team" in out and d.job is None
+    assert out.startswith("Not started") and "claude" in out and "team" in out and not d.jobs
     assert d.do("Say hi to Maya", ["chat"], account="team", wait=True) == "Seen in .claude-team."
     assert "mcp__claude_ai_Chat__*" in (home / "argv-.claude-team").read_text() and not (home / "argv-normal").exists()
     assert d.do("Close ticket 5", ["tickets"], wait=True) == "Seen in .claude-team."        # only that one has it
@@ -373,7 +360,7 @@ def test_a_failure_without_another_way_is_kept_and_tried_again_when_asked(tmp_pa
     said = d.ask("Two and two?", "codex")
     assert "From memory: Codex, last run:" in said                                # started again, knowing about it
     end = time.monotonic() + 5
-    while d.running() and time.monotonic() < end:
+    while d.running_jobs() and time.monotonic() < end:
         time.sleep(0.01)
     assert len(d.memory.entries("tools")) == 1
     assert "Four" in d.ask("Two and two?", "codex", model="good-2", wait=True)     # what the user says is used as said
@@ -400,6 +387,17 @@ def test_what_the_user_says_about_a_tool_is_one_kind_of_memory(tmp_path):
 def test_the_tool_passes_on_what_the_user_said(tmp_path):
     got = {}
     d = SimpleNamespace(ask=lambda q, agent, folder, **k: got.update(k) or "ok")
-    brain = SimpleNamespace(delegator=d, turn_from_user=True, nova=None)
+    brain = SimpleNamespace(delegator=d, turn=Turn(Origin.VOICE), nova=None)
     delegate_tool.run_tool(brain, {"action": "ask", "question": "x", "agent": "claude", "account": "team", "model": "opus"})
     assert got["account"] == "team" and got["model"] == "opus"
+
+
+def test_the_services_the_user_names_are_picked_and_the_rest_reported():
+    place = {"id": "claude", "name": "claude", "agent": "claude", "dir": ""}
+    rows = [{"label": "Acme", "name": "acme", "tools": ["get_ticket", "edit_ticket"], "account": place},
+            {"label": "Chat", "name": "chat", "tools": ["read_channel"], "account": place},
+            {"label": "Chat Archive", "name": "archive", "tools": ["read_old"], "account": place}]
+    assert A.pick(["acme", "Chat"], rows) == ([rows[0], rows[1]], [])               # the exact name wins over a part of one
+    assert A.pick("archive, painter", rows) == ([rows[2]], ["painter"])
+    assert A.pick(["ticket"], rows) == ([rows[0]], [])                              # by what its tools are about
+    assert A.pick(["cha"], rows) == ([], ["cha"])                                   # two fit: neither is guessed

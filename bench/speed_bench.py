@@ -15,8 +15,7 @@ with its 0.5 s end of speech and the early transcript it starts at the first sho
 before the last half second of speech are handed over as fast as the Listener takes them; from
 there on they arrive in real time, like the microphone. Then Nova's own main-loop steps run in
 this process: the 0.6 s wait for the early transcript, the hearing corrections (hearing.Hearing on
-a scratch file), the wake word (wake.wake_match), the instant commands (instant.instant_command,
-and for "click <name>" the real FastHands.click_name decision on the simulated app), the stop and
+a scratch file), the wake word (wake.wake_match), the instant commands (instant.instant_command), the stop and
 sleep words (wake.local_command), the action words that attach the app's view, and the safety
 rules for every action (novakit.safety.rules.check_action). Speech to text and the model are stand-ins with
 fixed seeded latencies (Freefall's numbers), and the app is simulated (Freefall's FixtureApp: a
@@ -50,7 +49,6 @@ import tempfile
 import threading
 import time
 import wave
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -86,12 +84,6 @@ def block_real_input():
         import Quartz
         for name in ("CGEventPost", "CGEventPostToPid", "CGEventPostToPSN"):
             setattr(Quartz, name, _blocked)
-    except Exception:
-        pass
-    try:
-        from novakit.hands import axpost
-        for name in ("CGEventPost", "CGEventPostToPid", "CGEventPostToPSN"):
-            setattr(axpost.Q, name, _blocked)
     except Exception:
         pass
 
@@ -211,34 +203,6 @@ def expected(sc: Scenario, fx: SimFixture, said: list[str]) -> bool:
             "scroll": fx.scrolled > 0,
             "find": fx.find_open,
             "click": fx.result != "No search yet"}[sc.expect]
-
-
-@contextmanager
-def sim_hands(fx: SimFixture):
-    """Point Nova's real FastHands.click_name decision at the simulated app (this process only)."""
-    from novakit.hands import apps, ax, axmatch, axread, axtable, fasthands
-    saved = (apps.front_app, ax.enable_web_ax, axread.focused_element, axtable.find, axtable.lookup,
-             fasthands.FastHands.click_id)
-
-    def find(query, pid, limit=8):
-        seen, out = set(), []
-        for c in axmatch.rank(query, fx.elements(), limit=limit * 2):
-            if c["id"] not in seen:
-                seen.add(c["id"])
-                out.append(c)
-        return out[:limit]
-
-    apps.front_app = lambda: {"name": "FixtureSim", "pid": SIM_PID, "bundle_id": "", "window_title": "Fixture"}
-    ax.enable_web_ax = lambda pid: True
-    axread.focused_element = lambda pid=None: {}
-    axtable.find = find
-    axtable.lookup = lambda i: None
-    fasthands.FastHands.click_id = lambda self, i, label=None: "pressed" if fx.click_id(i) else ""
-    try:
-        yield
-    finally:
-        (apps.front_app, ax.enable_web_ax, axread.focused_element, axtable.find, axtable.lookup,
-         fasthands.FastHands.click_id) = saved
 
 
 # ------------------------------------------------------------------ audio

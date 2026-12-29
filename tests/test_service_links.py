@@ -4,7 +4,6 @@ import os
 import shutil
 import sys
 import time
-from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -204,40 +203,9 @@ def test_an_idle_connection_is_closed_and_comes_back(tmp_path):
     links.close()
 
 
-def test_text_of_an_answer():
-    assert L.answer_text({"content": [], "structuredContent": {"a": 1}}) == ('{"a": 1}', False)
-    assert "not shown" in L.answer_text({"content": [{"type": "image", "data": "xx"}]})[0]
-    assert "cut:" in L.answer_text({"content": [{"type": "text", "text": "x" * (L.MAX_RESULT + 5)}]})[0]
-    one = [{"name": "get.a"}, {"name": "get.b"}]
-    assert list(L.split("s", one)) == ["s"] and list(L.split("s", one + [{"name": "put.a"}])) == ["get", "put"]
-
-
-def test_a_service_is_known_by_its_tools_too():
-    def r(label, *tools):
-        return {"label": label, "name": label, "tools": list(tools)}
-    maker, notes = r("Maker", "getTicketsIssue", "searchTicketsIssues", "getPage"), r("Notes", "get_page", "tickets_link")
-    assert A.pick(["tickets"], [notes, maker]) == ([maker], []) and A.pick("maker", [notes, maker]) == ([maker], [])
-    assert A.pick(["tickets"], [notes]) == ([], ["tickets"])                # one tool that happens to name it is not enough
-    assert A.pick(["tickets"], [maker, {**maker, "name": "other", "label": "Other"}]) == ([], ["tickets"])      # two that fit alike: not a guess
-
-
 def test_a_note_that_cannot_be_kept_never_makes_a_done_job_look_failed(monkeypatch):
     def full(_):
         raise OSError("disk full")
     monkeypatch.setattr(A, "save", full)
     A.mark_missed([{"account": {"id": "x"}, "name": "y"}])
 
-
-def test_ways():
-    def r(agent, who, aid=""):
-        return {"account": {"agent": agent, "id": aid or agent, "name": aid or agent}, "who": who, "name": "x", "label": "x"}
-    cx, cc, team, some = r("codex", "a@x"), r("claude", "a@x"), r("claude", "b@x", "team"), r("mcp", "program")
-    assert A.ways([cc, cx]) == [[cx, cc]]
-    assert A.ways([cc, team]) == [[cc], [team]] and A.ways([cc, team], act=True) == [[cc], [team]]
-    assert A.ways([cc, cx, team, some]) == [[cx, cc, some, team]]           # looking: the slow ones only when the quick ones fail
-    assert A.ways([some, cc], act=True) == [[cc]] and A.ways([some], act=True) == [[some]]
-    old = {**cx, "missed": datetime.now().isoformat()}                      # failed lately while another one worked: only when the rest fails
-    other = {**old, "who": "c@x"}
-    assert A.ways([cc, old]) == [[cc, old]] and A.ways([cc, team, other]) == [[cc, other], [team]]
-    assert A.ways([cc, other], act=True) == [[cc], [other]] and A.ways([old]) == [[old]]       # to act, no account is ever left out
-    assert A.ways([cc, {**old, "missed": (datetime.now() - timedelta(days=2)).isoformat()}])[0][0]["account"]["agent"] == "codex"

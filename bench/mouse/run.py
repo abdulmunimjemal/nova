@@ -202,9 +202,9 @@ def main():
                     log.append(f"not on the screen: {e}")
                     break
                 r = fast.act(todo)
-                log.append(r.split("\n")[0][:200])
-                if r.startswith("Stopped"):
-                    sys.exit(f"Stopped in {n}: {r[:200]}")
+                log.append(r.head.split("\n")[0][:200])
+                if r.status == "stopped":
+                    sys.exit(f"Stopped in {n}: {r.head[:200]}")
                 if not dry and app.ask("state")["done"]:
                     break
             took = time.perf_counter() - took

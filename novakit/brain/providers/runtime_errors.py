@@ -6,7 +6,7 @@ into one spoken sentence with the fix:
 
     "My OpenRouter key was refused. Open Settings to fix it"
     "Your OpenAI account is out of credit. Add credit at platform.openai.com/settings/organization/billing"
-    "I'm offline. I'll answer when the connection is back"
+    "I'm offline. Ask me again when the internet is back"
 
 The sentence has no final period: nova.problem() adds it when it speaks.
 
@@ -20,6 +20,12 @@ TRACKER.succeeded(vendor, kind) tells its listeners (Nova.model_ok), which clear
 key, credit or country problem ends only on a success of the same kind of call ("brain", "decide", "voice",
 "live") or a key change. While Nova shows an offline problem it also checks the connection with a plain TCP
 connect to the company's host (probe_target, can_connect: no API call, no cost).
+
+Background jobs (the proactive engine, look-ups of times, warm-up, memory reflection, the fast check) ask
+TRACKER.deferred() before a paid call and skip it while it names a reason: a hold, or "no connection" that was seen
+less than a back-off ago (DOWN_BASE_S, doubling to DOWN_MAX_S). The first working call anywhere ends the "no
+connection" record at once. A user's own request never asks: it is always tried (only its provider's hold, kept
+since before, stops it). TRACKER.status() says what is wrong and since when, for the status view.
 
 No key is ever logged or kept: the hold remembers a short hash of the key, only to notice that it changed.
 """
@@ -38,6 +44,8 @@ from novakit.brain import providers
 from novakit.brain.providers import keys, missing_key
 
 HOLD_S = 600.0
+DOWN_BASE_S = 30.0       # background jobs wait this long after the first "no connection", twice as long after each next one
+DOWN_MAX_S = 600.0
 HOLD_CODES = (kd.BAD_KEY, kd.NO_CREDIT, kd.REGION)
 # Problems that last until someone acts (or the connection is back): reported on the first failure. A rate limit
 # or a server error of the company's own may pass by itself.
@@ -181,7 +189,7 @@ def sentence(d: kd.Diagnosis) -> str:
     if d.code == kd.RATE_LIMIT:
         return f"{name} is limiting how fast I can ask. Give me a minute"
     if d.code == kd.OFFLINE:
-        return "I'm offline. I'll answer when the connection is back"
+        return "I'm offline. Ask me again when the internet is back"
     if d.code == kd.DOWN:
         return f"{name} is having trouble right now. Try again in a few minutes"
     return d.say.rstrip(".") if d.say else f"Something is wrong with {name}"
@@ -210,6 +218,10 @@ class Tracker:
         self.holds: dict[str, tuple[float, kd.Diagnosis, str]] = {}
         self.said: dict[str, float] = {}
         self.listeners: list = []
+        self.down: dict[str, list] = {}          # vendor -> [since (wall time), retry at (clock), failures in a row]
+        self.since: dict[str, float] = {}        # vendor -> wall time its hold began
+        self.in_use: Callable[[], str] | None = None   # the provider the brain uses now (Nova sets it)
+        self.wall: Callable[[], float] = time.time
 
     def listen(self, fn: Callable[[str, str | None], None]) -> None:
         """Call fn(vendor, kind) after every success. A bound method is held weakly (a finished Nova goes away)."""
@@ -219,12 +231,45 @@ class Tracker:
 
     def failed(self, vendor: str, d: kd.Diagnosis | None) -> None:
         """Record a failure: a key, credit or country problem puts `vendor` on hold."""
-        if d is None or d.code not in HOLD_CODES:
+        if d is None:
             return
         vendor = _canon(vendor)
+        if d.code == kd.OFFLINE:
+            with self.lock:
+                since, _, fails = self.down.get(vendor) or [self.wall(), 0.0, 0]
+                self.down[vendor] = [since, self.clock() + min(DOWN_MAX_S, DOWN_BASE_S * 2 ** fails), fails + 1]
+            return
+        if d.code not in HOLD_CODES:
+            return
         h = self.key_hash(vendor)
         with self.lock:
+            self.since.setdefault(vendor, self.wall())
             self.holds[vendor] = (self.clock() + HOLD_S, d, h)
+
+    def deferred(self, vendor: str | None = None) -> kd.Diagnosis | None:
+        """Why a background job should skip its paid call now, else None: the provider is on hold (no credit, refused
+        key, country), or it could not be reached less than a back-off ago. `vendor` None: the provider in use (None
+        when Nova has not said which). Never for a user's own request."""
+        try:
+            v = _canon(vendor or (self.in_use() if self.in_use else "") or "")
+        except Exception:
+            v = ""
+        if not v:
+            return None
+        d = self.blocked(v)
+        if d is not None:
+            return d
+        with self.lock:
+            row = self.down.get(v)
+            wait = row is not None and self.clock() < row[1]
+        return offline(v) if wait else None
+
+    def status(self) -> list[dict]:
+        """What is wrong now, for the status view: [{vendor, code, since}] (since: wall time). Nothing secret."""
+        with self.lock:
+            held = [(v, d.code, self.since.get(v)) for v, (_, d, _) in self.holds.items()]
+            down = [(v, kd.OFFLINE, row[0]) for v, row in self.down.items()]
+        return [{"vendor": v, "code": c, "since": t} for v, c, t in held + down]
 
     def blocked(self, vendor: str) -> kd.Diagnosis | None:
         """The diagnosis while `vendor` is on hold, else None. A changed key lifts the hold."""
@@ -244,8 +289,11 @@ class Tracker:
             if vendor is None:
                 self.holds.clear()
                 self.said.clear()
+                self.down.clear()
+                self.since.clear()
             else:
                 self.holds.pop(_canon(vendor), None)
+                self.since.pop(_canon(vendor), None)
 
     def succeeded(self, vendor: str, kind: str | None = None) -> None:
         """A call worked: its hold ends, its sentences may be said again next time something breaks, and the
@@ -255,6 +303,8 @@ class Tracker:
         name = _name(vendor)
         with self.lock:
             self.holds.pop(vendor, None)
+            self.since.pop(vendor, None)
+            self.down.clear()                    # a connection that works for one works for all: retry at once
             for s in [s for s in self.said if name in s or s.startswith("I'm offline")]:
                 self.said.pop(s, None)
             fns = [r() for r in self.listeners]
@@ -278,6 +328,15 @@ class Tracker:
 
 
 TRACKER = Tracker()
+
+
+def note_failure(vendor: str, exc: BaseException) -> None:
+    """A model call of a background job failed: remember a hold or "no connection" (TRACKER.deferred reads it). Says
+    nothing aloud. Never raises."""
+    try:
+        TRACKER.failed(vendor or (TRACKER.in_use() if TRACKER.in_use else ""), diagnose(vendor, exc))
+    except Exception:
+        pass
 
 
 def report(nova, key: str, vendor: str, exc: BaseException | None = None,

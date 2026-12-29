@@ -10,10 +10,12 @@ import ipaddress
 import json
 import os
 import re
-from typing import Any, Iterator
+from typing import Iterator
 from urllib.parse import urlsplit
 
 import requests
+
+from novakit.settings import registry
 
 # Freefall DEFAULT_TIMEOUT: connect 10 s, read 60 s.
 TIMEOUT = (10.0, 60.0)
@@ -170,13 +172,15 @@ def _sse_data(resp, comments: bool = False) -> Iterator[str | dict | None]:
     yield None
 
 
-def post_json(url: str, *, headers: dict, payload: dict, secrets=(), timeout=TIMEOUT) -> dict[str, Any]:
-    s = session_for(url)
+def _base_url_setting(key: str, value, current: dict | None = None):
+    """provider.base_url: empty (the provider's own), or an address that leaks no key."""
+    s = str(value if value is not None else "").strip()
     try:
-        resp = s.post(url, headers=headers, json=payload, timeout=timeout)
-    except requests.RequestException as e:
-        raise ProviderError(f"could not reach {urlsplit(url).hostname}: {type(e).__name__}", None, secrets) from None
-    if resp.status_code >= 400:
-        raise ProviderError(f"HTTP {resp.status_code} from {urlsplit(url).hostname}: "
-                            f"{safe_error_text(resp.content, secrets=secrets)}", resp.status_code, secrets)
-    return resp.json()
+        if s:
+            check_base_url("provider", s)
+    except ValueError as e:
+        return None, str(e)
+    return s.rstrip("/"), None
+
+
+registry.register(registry.SettingSpec("provider.base_url", _base_url_setting, owner=__name__))

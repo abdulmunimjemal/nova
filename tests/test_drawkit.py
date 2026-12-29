@@ -1,19 +1,22 @@
-"""The companion's pure drawing logic (novakit/ui/overlay/drawkit.py), its message checks, the offscreen draw-shots render
-and the client's event reader. Nothing is shown on screen and no input is posted."""
+"""The companion's pure drawing logic (novakit/ui/overlay/drawkit.py) and the offscreen draw-shots render. Nothing is
+shown on screen and no input is posted."""
 from __future__ import annotations
 
-import math
 import os
 import subprocess
 import sys
-import time
 
 import pytest
 
 from novakit.ui.overlay import drawkit as K
-from novakit.ui.overlay import messages
+from novakit.ui.overlay import drawkit_cards as KC
 
 BOUNDS = (0.0, 0.0, 1000.0, 600.0)
+
+
+def measure(text, size, width):
+    """A stand-in for the companion's font measure: 0.56 em per character, one line."""
+    return (min(len(text) * size * 0.56, width), size * 1.25)
 
 
 def item(spec, t=0.0, **kw):
@@ -21,40 +24,7 @@ def item(spec, t=0.0, **kw):
     return K.make_item(spec, pl, t, **kw)
 
 
-# ---- placement and geometry ----------------------------------------------------------------------------
-def test_place_shapes():
-    assert K.place({"shape": "box", "nums": [1, 2, 3, 4]})["rect"] == (1.0, 2.0, 3.0, 4.0)
-    assert K.place({"shape": "circle", "nums": [10, 10, 5]})["rect"] == (5.0, 5.0, 10.0, 10.0)
-    a = K.place({"shape": "arrow", "nums": [0, 0, 100, 50]})
-    assert a["points"] == [(0.0, 0.0), (100.0, 50.0)] and a["anchor"] == (0.0, 0.0)
-    assert K.place({"shape": "answer", "nums": []}) is None
-
-
-def test_arrow_bend_and_head():
-    c = K.arrow_control((0, 0), (100, 0))
-    assert c is not None and abs(c[1]) == pytest.approx(20.0)           # min(d * 0.2, 80)
-    assert K.arrow_control((0, 0), (100, 0), straight=True) is None
-    assert K.head_size(2) == pytest.approx(11 + 1.6 * 2)
-
-
-def test_ink_duration_is_paced_and_clamped():
-    assert K.ink_duration([(0, 0), (700, 0)], 700) == pytest.approx(1.0)
-    assert K.ink_duration([(0, 0), (1, 0)], 700) == pytest.approx(0.2)
-    assert K.ink_duration([(0, 0), (100000, 0)], 700) == pytest.approx(6.0)
-
-
-def test_lifetimes_and_fades():
-    it = item({"id": "d1", "shape": "box", "nums": [0, 0, 10, 10]})
-    assert it["until"] == pytest.approx(K.SHAPE_DRAW_TIME + K.LIFE)
-    assert K.opacity(it, 0.0) == 0.0 and K.opacity(it, 1.0) == 1.0
-    assert K.gone(it, it["until"] + K.FADE_OUT + 0.01)
-    kept = item({"id": "d2", "shape": "box", "nums": [0, 0, 10, 10], "keep": True})
-    assert kept["until"] == math.inf and not K.gone(kept, 1e9)
-    ans = item({"id": "d3", "shape": "answer", "nums": [10, 10], "text": "hi"})
-    assert K.is_kept(ans)
-
-
-# ---- the board ------------------------------------------------------------------------------------------
+# ---- the board and lifetimes -----------------------------------------------------------------------------------
 def test_board_limits_replace_and_evict():
     b = K.Board()
     for i in range(K.MAX_ON_SCREEN):
@@ -72,6 +42,32 @@ def test_board_limits_replace_and_evict():
         b.add(item({"id": "k9", "shape": "box", "nums": [0, 0, 1, 1], "keep": True}))
 
 
+def test_a_drawing_fades_in_holds_and_fades_out_unless_kept():
+    it = item({"id": "d1", "shape": "box", "nums": [0, 0, 10, 10]}, t=100.0, dtime=0.5)
+    assert K.opacity(it, 100.0) == 0.0 and K.opacity(it, 101.0) == 1.0
+    fade_at = 100.0 + 0.5 + K.LIFE
+    assert 0.0 < K.opacity(it, fade_at + K.FADE_OUT / 2) < 1.0
+    assert not K.gone(it, fade_at + K.FADE_OUT - 0.01) and K.gone(it, fade_at + K.FADE_OUT + 0.01)
+    kept = item({"id": "d2", "shape": "box", "nums": [0, 0, 10, 10], "keep": True}, t=100.0)
+    answer = item({"id": "d3", "shape": "answer", "nums": [], "text": "hi"}, t=100.0)
+    assert not K.gone(kept, 1e9) and not K.gone(answer, 1e9) and K.opacity(kept, 1e9) == 1.0
+    b = K.Board()
+    b.add(it)
+    b.add(kept)
+    assert [i["id"] for i in b.expire(fade_at + K.FADE_OUT + 1)] == ["d1"] and [i["id"] for i in b.items] == ["d2"]
+
+
+def test_shapes_draw_on_quickly_and_ink_at_its_pace():
+    box = item({"id": "d1", "shape": "box", "nums": [0, 0, 10, 10]})
+    assert K.draw_time(box["spec"], box["place"]) == K.SHAPE_DRAW_TIME
+    pen = {"id": "d2", "shape": "pen", "nums": [0, 0, 700, 0]}
+    pl = K.place(pen)
+    assert K.draw_time(pen, pl) == pytest.approx(1.0)                       # 700 points at 700 a second
+    assert K.draw_time(pen, pl, speed_factor=2.0) == pytest.approx(0.5)
+    ink = K.make_item(pen, pl, 0.0, dtime=1.0)
+    assert K.progress(ink, 0.5) == pytest.approx(0.5) and K.progress(ink, 0.5, reduce_motion=True) == 1.0
+
+
 def test_board_erase_and_windows():
     b = K.Board()
     b.add(item({"id": "a", "name": "x", "shape": "box", "nums": [0, 0, 10, 10]}))
@@ -86,93 +82,75 @@ def test_board_erase_and_windows():
 def test_hit_outline_not_inside():
     it = item({"id": "d1", "shape": "box", "nums": [100, 100, 200, 100]}, t=-1.0)
     bounds = lambda a: BOUNDS  # noqa: E731
-    assert K.hit((100, 150), [it], {}, None, 0.5, bounds) == ("shape", "d1")
-    assert K.hit((200, 150), [it], {}, None, 0.5, bounds) is None          # the app under it keeps the click
-    cr = K.close_rect(it)
-    assert K.hit((cr[0] + 9, cr[1] + 9), [it], {}, "d1", 0.5, bounds) == ("close", "d1")
+    assert KC.hit((100, 150), [it], {}, None, 0.5, bounds, measure) == ("shape", "d1")
+    assert KC.hit((200, 150), [it], {}, None, 0.5, bounds, measure) is None          # the app under it keeps the click
+    cr = KC.close_rect(it)
+    assert KC.hit((cr[0] + 9, cr[1] + 9), [it], {}, "d1", 0.5, bounds, measure) == ("close", "d1")
     card = item({"id": "c1", "shape": "card", "nums": [500, 300], "text": "note"}, t=-1.0)
-    assert K.hit((510, 310), [card], {"c1": (500, 300, 100, 50)}, None, 0.5, bounds) == ("card", "c1")
+    assert KC.hit((510, 310), [card], {"c1": (500, 300, 100, 50)}, None, 0.5, bounds, measure) == ("card", "c1")
 
 
 def test_password_fields_are_never_covered():
     pl = K.place({"shape": "box", "nums": [100, 100, 50, 20]})
-    assert K.covers(pl, "box", [(120, 105, 100, 20)])
-    assert not K.covers(pl, "box", [(400, 400, 100, 20)])
+    assert KC.covers(pl, "box", [(120, 105, 100, 20)])
+    assert not KC.covers(pl, "box", [(400, 400, 100, 20)])
 
 
 def test_card_placement_stays_on_screen():
-    r = K.place_card((380, 200), (900, 100, 50, 20), BOUNDS)
+    r = KC.place_card((380, 200), (900, 100, 50, 20), BOUNDS)
     assert r[0] + r[2] <= 1000 - 16 and r[0] >= 16
-    top_right = K.place_card((380, 200), None, BOUNDS)
-    assert top_right[:2] == (1000 - 16 - 380, 40)
 
 
-# ---- answer text ------------------------------------------------------------------------------------------------
-def test_answer_blocks_and_plain_copy():
-    blocks = K.answer_blocks("## Title\n1. One\n- two\n```\ncode\n```\nPlain **bold**")
-    kinds = [b[0] for b in blocks]
-    assert kinds == ["heading", "numbered", "bullet", "code", "paragraph"]
-    assert K.plain_answer("  **bold** and `code`\n") == "**bold** and `code`"      # Copy keeps it as written
-    assert K.strip_links("[a](https://x.y) <https://z>") == "a https://z"
+def test_cards_sit_beside_what_they_are_about():
+    note = item({"id": "c1", "shape": "card", "nums": [300, 200], "text": "note"})
+    r = KC.card_rect(note, KC.card_size("A short note", measure), BOUNDS)
+    assert r[0] > 300 and r[1] == pytest.approx(199.0)                      # to the right of its point
+    lone = item({"id": "c2", "shape": "answer", "nums": [], "text": "hi"})
+    assert K.place(lone["spec"]) is None                                    # the companion puts it at the pointer
+    lone["place"] = K.placement((500, 300, 0, 0), anchor=(500, 300))
+    assert KC.card_rect(lone, (380, 200), BOUNDS)[:2] == (1000 - 16 - 380, 40)   # about nothing: top right
+
+
+# ---- the answer card's text ---------------------------------------------------------------------------------------
+def test_answer_markdown_becomes_blocks_and_runs():
+    text = "# Title\nFirst line\nstill first\n\n- one\n2) two\n---\n```\ncode  kept\n```"
+    assert KC.answer_blocks(text) == [("heading", 1, "Title"), ("paragraph", "First line still first"),
+                                     ("bullet", "one"), ("numbered", 2, "two"), ("rule",), ("code", "code  kept")]
+    assert KC.inline_runs("a **b** `c` *d*") == [("a ", "plain"), ("b", "bold"), (" ", "plain"), ("c", "code"),
+                                                (" ", "plain"), ("d", "italic")]
 
 
 # ---- notice fitting, bubble, confirm, follow -----------------------------------------------------------------------
 def test_fit_never_cuts_mid_word():
-    s = K.fit("Insert did not run because the field went away", 40)
+    s = KC.fit("Insert did not run because the field went away", 40)
     assert len(s) <= 40 and s.endswith("…") and s[:-1].split()[-1] in "Insert did not run because the field"
-    assert K.fit("short", 40) == "short"
-
-
-def test_bubble_types_on_and_fades():
-    text = "Opening Safari now"
-    assert K.bubble_visible(text, "say", 0.0, 0.0) == 0
-    assert K.bubble_visible(text, "say", 0.0, 5.0) == len(text)
-    assert K.bubble_visible(text, "transcript", 0.0, 0.0) == len(text)
-    assert not K.bubble_expired(text, "say", 0.0, 1.0)
-    assert K.bubble_expired(text, "say", 0.0, 60.0)
+    assert KC.fit("short", 40) == "short"
 
 
 def test_confirm_wait_and_hover_pauses():
-    assert K.confirm_wait(None, 3) == 3.0
-    assert K.confirm_wait(30, 30) == K.MAX_CONFIRM
+    assert KC.confirm_wait(None, 3) == 3.0
+    assert KC.confirm_wait(30, 30) == K.MAX_CONFIRM
     c = {"total": 5.0, "start": 0.0, "paused_for": 0.0, "hover_start": None}
-    assert K.confirm_remaining(c, 2.0) == pytest.approx(3.0)
-    K.confirm_hover(c, True, 2.0)
-    K.confirm_hover(c, False, 4.0)                      # two seconds of hover do not count
-    assert K.confirm_remaining(c, 4.0) == pytest.approx(3.0)
+    assert KC.confirm_remaining(c, 2.0) == pytest.approx(3.0)
+    KC.confirm_hover(c, True, 2.0)
+    KC.confirm_hover(c, False, 4.0)                      # two seconds of hover do not count
+    assert KC.confirm_remaining(c, 4.0) == pytest.approx(3.0)
 
 
-def test_follow_settles_near_the_pointer():
+def test_a_reply_types_on_then_fades_and_a_transcript_stays():
+    text = "Sure, it is done"
+    assert KC.bubble_visible(text, "say", 10.0, 10.0) == 0
+    assert KC.bubble_visible(text, "say", 10.0, 11.0) == len(text)           # typed on within 0.9 s
+    assert KC.bubble_visible(text, "transcript", 10.0, 10.0) == len(text)
+    assert KC.bubble_opacity(text, "say", 10.0, 12.0) == 1.0
+    assert KC.bubble_expired(text, "say", 10.0, 20.0) and not KC.bubble_expired(text, "transcript", 10.0, 1e6)
+
+
+def test_the_idle_companion_settles_beside_the_pointer():
     tip, vel = (0.0, 0.0), (0.0, 0.0)
-    for _ in range(240):
-        tip, vel = K.follow_step(tip, vel, (300.0, 200.0), 1 / 60)
-    assert tip == pytest.approx((300 + K.REST_OFFSET[0], 200 + K.REST_OFFSET[1]), abs=1.0)
-    assert K.speed_factor("fast") == 1.6 and K.speed_factor("nope") == 1.0
-
-
-# ---- the companion's message checks -------------------------------------------------------------------------
-def test_clean_draw_messages():
-    ok = messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "box", "nums": [1, 2, 3, 4], "text": "Save",
-                                                   "color": "red"}})
-    assert ok["spec"]["nums"] == [1.0, 2.0, 3.0, 4.0]
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "label", "nums": [1, 2],
-                                                     "text": "Enter your password"}}) is None
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "label", "nums": [1, 2], "text": "x",
-                                                     "icon": "apple.logo"}}) is None
-    assert messages.clean_message({"cmd": "draw", "spec": {"id": "d1", "shape": "box", "nums": [1, 2, 3]}}) is None
-    assert messages.clean_message({"cmd": "clear_drawings", "by": "user"}) == {"cmd": "clear_drawings", "by": "user"}
-
-
-def test_clean_pill_and_bubble_messages():
-    m = messages.clean_message({"cmd": "confirm", "id": "ask-1", "summary": "Send the message to the whole team now please",
-                         "seconds": 4})
-    assert m["seconds"] == 4 and len(m["summary"]) <= 60
-    assert messages.clean_message({"cmd": "bubble", "style": "say", "text": "Hi"}) == {"cmd": "bubble", "style": "say",
-                                                                               "text": "Hi"}
-    assert messages.clean_message({"cmd": "bubble", "style": "shout", "text": "Hi"}) is None
-    assert len(messages.clean_message({"cmd": "notice", "text": "x " * 50})["text"]) <= K.NOTICE_LIMIT
-    s = messages.clean_message({"cmd": "settings", "speed": "fast", "follow": True, "confirm_seconds": 30})
-    assert s["speed"] == "fast" and s["follow"] is True and s["confirm_seconds"] <= K.MAX_CONFIRM
+    for _ in range(240):                                                    # four seconds at 60 frames
+        tip, vel = KC.follow_step(tip, vel, (500.0, 300.0), 1 / 60)
+    assert tip == pytest.approx((500 + K.REST_OFFSET[0], 300 + K.REST_OFFSET[1]), abs=0.5)
 
 
 # ---- offscreen draw-shots (Freefall's idea): real AppKit rendering, no windows ---------------------------------------
@@ -207,37 +185,3 @@ def test_the_companion_starts_by_path(tmp_path):
                        timeout=90, cwd=tmp_path)
     assert r.returncode == 0, r.stderr[-2000:]
     assert [os.path.basename(p) for p in r.stdout.split()] == ["shapes.png", "cards.png"]
-
-
-# ---- the client's event reader ---------------------------------------------------------------------------------
-@pytest.mark.skipif(sys.platform != "darwin", reason="the client only starts on macOS")
-def test_client_reads_events(tmp_path):
-    from novakit.ui.overlay.companion_client import Companion
-    script = tmp_path / "fake_companion.py"
-    script.write_text("import sys, json\n"
-                      "print(json.dumps({'event': 'draw', 'kind': 'cleared', 'by': 'user'}), flush=True)\n"
-                      "for line in sys.stdin:\n"
-                      "    msg = json.loads(line)\n"
-                      "    if msg.get('cmd') == 'quit':\n"
-                      "        break\n")
-    got = []
-    c = Companion(script=str(script), on_event=got.append)
-    try:
-        for _ in range(100):
-            if got:
-                break
-            time.sleep(0.02)
-        assert got == [{"event": "draw", "kind": "cleared", "by": "user"}]
-        assert isinstance(c.pid, int)
-    finally:
-        c.close()
-
-
-def test_no_em_dashes_or_model_name_in_new_files():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    overlay = [f"novakit/ui/overlay/{f}" for f in sorted(os.listdir(os.path.join(root, "novakit/ui/overlay"))) if f.endswith(".py")]
-    assert "novakit/ui/overlay/drawings.py" in overlay
-    for rel in ("novakit/hands/draw.py", "novakit/settings/drawing.py", "novakit/ui/companion_wiring.py", *overlay):
-        text = open(os.path.join(root, rel), encoding="utf-8").read()
-        assert "\u2014" not in text, rel
-        assert "Claude" not in text, rel

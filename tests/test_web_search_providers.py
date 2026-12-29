@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 
 from novakit.brain import brain as nova_brain
+from novakit.core.types import Origin, Turn
 from novakit.brain import chat
 from novakit.brain import tools as brain_tools
 from novakit.brain.providers import chat_completions, gemini, responses, wire
@@ -423,4 +424,6 @@ def test_providers_without_search_keep_the_browser(tmp_path):
 def test_a_call_to_a_missing_web_search_gets_a_plain_answer():
     b = nova_brain.Brain.__new__(nova_brain.Brain)
     assert b._run_tool("web_search", {"query": "weather"}) == brain_tools.NO_SEARCH
+    assert b._run_tool("no_such_tool", {}).startswith("Refused")          # not a turn of the user's: nothing unknown runs
+    b.turn = Turn(Origin.VOICE)
     assert b._run_tool("no_such_tool", {}) == "Unknown tool no_such_tool."

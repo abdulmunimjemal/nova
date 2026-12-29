@@ -48,7 +48,7 @@ def main(times: int) -> int:
 
     def ask(case):
         nova = type("N", (), {"recent_said": [case[0]], "_said_at": 0.0})()
-        return decide.probability(decider, decide.addressed_to_agent(), text=f"Nova last said: {case[0]}\nSam said: {case[1]}",
+        return decide.probability(decider, decide.question("addressed_to_agent"), text=f"Nova last said: {case[0]}\nSam said: {case[1]}",
                                   timeout_s=8, log=print, state=heard_gate.state_for(nova, awake=True, user="Sam"))
     wrong = 0
     with ThreadPoolExecutor(6) as pool:

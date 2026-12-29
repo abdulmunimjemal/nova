@@ -17,9 +17,11 @@ import threading
 import time
 
 from novakit.hands import draw as draw_mod
+from novakit.hands import draw_screen
 from novakit.hands import guide as guide_mod
 from novakit.ui.overlay import drawkit as K
-from novakit.hands import actgrammar
+from novakit.ui.overlay import drawkit_cards as KC
+from novakit.hands import actgrammar_space as AGS
 from novakit.hands import capture
 from novakit.ui import native
 
@@ -36,7 +38,7 @@ class Wiring:
         b = self.brain
         self.drawer = draw_mod.Drawer(
             companion=self.companion, settings=b.settings.get,
-            mapper=draw_mod.Mapper(b.computer, space=self.space), act=self._act, type_text=self._type,
+            mapper=draw_screen.Mapper(b.computer, space=self.space), act=self._act, type_text=self._type,
             guide_active=self.guide_active, forward=self._forward, own_pids=self._own_pids,
             start_tracker=start_threads)
         self.drawer.settings_store = b.settings
@@ -53,7 +55,7 @@ class Wiring:
     def space(self) -> str:
         try:
             f = self.brain.fast
-            return actgrammar.coordinate_space(getattr(f, "coord_space", "auto"), getattr(f, "model_name", ""))
+            return AGS.coordinate_space(getattr(f, "coord_space", "auto"), getattr(f, "model_name", ""))
         except Exception:
             return "pixels"
 
@@ -78,7 +80,7 @@ class Wiring:
         x, y, w, h = (inp.get(k) for k in ("x", "y", "w", "h"))
         if self.space() == "norm1000":
             try:
-                s = actgrammar.step_to_pixels({"do": "inspect", "x": x, "y": y, "w": w, "h": h},
+                s = AGS.step_to_pixels({"do": "inspect", "x": x, "y": y, "w": w, "h": h},
                                               *self.brain.computer.size)
                 x, y, w, h = s["x"], s["y"], s["w"], s["h"]
             except Exception:
@@ -126,12 +128,6 @@ class Wiring:
             # A countdown that ran out only withdraws the pill; the spoken question keeps its own time.
 
     # ---- the confirmation pill follows Approvals ------------------------------------------------------------
-    def _settings(self) -> dict:
-        try:
-            return self.brain.settings.get().get("companion") or {}
-        except Exception:
-            return {}
-
     def check_pill(self) -> None:
         """One step of the watcher (tests call it directly)."""
         c = self.companion
@@ -148,12 +144,15 @@ class Wiring:
         if self._pill is not None and (ident is None or self._pill[1] != ident):
             self._pill = None
             c.confirm_done()
-        if ident is None or self._pill is not None or not self._settings().get("confirm_pill", True):
+        if ident is None or self._pill is not None:
+            return
+        settings = self.brain.settings.get()["companion"]
+        if not settings["confirm_pill"]:
             return
         self._seq += 1
         pid = f"ask-{self._seq}"
         self._pill = (pid, ident)
-        c.confirm(pid, summary(p.get("reason") or ""), float(self._settings().get("confirm_seconds", 10)))
+        c.confirm(pid, summary(p.get("reason") or ""), float(settings["confirm_seconds"]))
 
     def _watch(self):
         while not self._stop.is_set():
@@ -254,7 +253,7 @@ def summary(reason: str) -> str:
     """The pill's words: what waits for a yes, short (Freefall summarize: a few words, never mid-word)."""
     s = " ".join(str(reason or "").split()).rstrip(".")
     s = s[:1].upper() + s[1:] if s else "Go ahead"
-    return K.fit(s, K.NOTICE_LIMIT)
+    return KC.fit(s, K.NOTICE_LIMIT)
 
 
 def attach(nova, start_threads: bool = True):

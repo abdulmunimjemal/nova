@@ -21,8 +21,10 @@ from pathlib import Path
 from typing import Callable
 
 from novakit.brain.providers import chatgpt
+from novakit.brain.providers import chatgpt_codex as CC
 from novakit.brain.providers.http import ProviderError
 from novakit.integrations import mcp_client, mcp_find, service_accounts
+from novakit.integrations.connectors import google
 from novakit.integrations.mcp_client import McpError, SignIn
 
 IDLE_S = 600.0
@@ -63,7 +65,7 @@ class CodexLink:
 
     def __init__(self, account: dict, exe: str, env: dict, client=None):
         self._dir = tempfile.TemporaryDirectory(prefix="nova-codex-")
-        self.client = client or chatgpt.CodexClient(chatgpt.ProcessTransport([exe, "app-server"], cwd=self._dir.name, env=env))
+        self.client = client or chatgpt.CodexClient(CC.ProcessTransport([exe, "app-server"], cwd=self._dir.name, env=env))
         try:
             if hasattr(self.client.t, "start"):
                 self.client.t.start()
@@ -162,12 +164,38 @@ class ProgramLink:
         self._open.clear()
 
 
+class GoogleLink:
+    """One signed-in Google account on this Mac (the gws program, connectors/google.py): the tools that file declares, for reading and
+    for writing, run by gws in that account with no agent in between. run(account, tool, arguments) -> (text, failed)."""
+    alive = True
+    FIXED = {"label": "Google (Gmail, Calendar, Drive, Docs, Sheets)", "holds": [], "watch": False, "look_for": ""}   # mail and calendar are read elsewhere
+
+    def __init__(self, place: dict, run=google.call_tool, email: Callable[[str], str] = lambda name: ""):
+        self.name, self._run, self.who = place["id"].split(":", 1)[1], run, email(place["id"].split(":", 1)[1])
+
+    def services(self, skip: list[str] = ()) -> dict[str, dict]:
+        tools = [{"name": t["name"], "about": t["about"], "schema": t["schema"], "read": t["read"]} for t in google.TOOLS]
+        if service_accounts.left_alone({"label": "google", "name": "google"}, skip):
+            return {"google": {"server": "google", "tools": [], "state": "down", "why": "left alone"}}
+        return {"google": {"server": "google", "tools": tools, "state": "ok", "fixed": self.FIXED}}
+
+    def call(self, server: str, tool: str, arguments: dict, timeout: float = CALL_S) -> dict:
+        text, failed = self._run(self.name, tool, arguments)
+        return {"content": [{"type": "text", "text": text}], "isError": failed}
+
+    def close(self) -> None:
+        pass
+
+
 class Links:
-    """Every live connection, by place. codex() -> {"exe", "env"} for an account, or None when Codex is not there."""
+    """Every live connection, by place. codex() -> {"exe", "env"} for an account, or None when Codex is not there. google() -> the
+    Google accounts (places); google_run runs one tool in one of them."""
 
     def __init__(self, home: Path | None = None, codex: Callable[[dict], dict | None] = lambda account: None,
-                 log: Callable[[str], None] = lambda s: None, clock=time.monotonic):
+                 log: Callable[[str], None] = lambda s: None, clock=time.monotonic, google_places: Callable[[], list[dict]] = lambda: [],
+                 google_run=google.call_tool, google_email: Callable[[str], str] = lambda name: ""):
         self.home, self.codex, self.log, self.clock = home, codex, log, clock
+        self.google, self._google_run, self._google_email = google_places, google_run, google_email
         self._lock = threading.Lock()
         self._links: dict[str, object] = {}
         self._used: dict[str, float] = {}
@@ -193,6 +221,8 @@ class Links:
             return link
 
     def _new(self, place: dict):
+        if place["agent"] == "google":
+            return GoogleLink(place, self._google_run, self._google_email)
         if place["agent"] == "codex":
             how = self.codex(place)
             if how is None:

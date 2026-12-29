@@ -2,7 +2,6 @@
 change bumps a version, so open windows know what to load again. The Mac side of it is in backend_app.py."""
 from __future__ import annotations
 
-import importlib
 import os
 import re
 import threading
@@ -11,25 +10,20 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
+from novakit import settings as settings_mod
 from novakit.assistant import schedule as schedule_mod
-from novakit.ui import api_shapes, control, dev_fake, settings_view, window_edits
+from novakit.brain.memory.memory import Memory
+from novakit.brain.memory.service import Fact, ForgetRequest, MemoryService, Provenance
+from novakit.brain.memory.skills import Skills
+from novakit.core.store import Store
+from novakit.ui import api_shapes, control, dev_fake, settings_view
 from novakit.ui.api_errors import BadRequest, NotFound, Unavailable
 from novakit.ui.backend_app import AppMixin
 
 TASK_STATUSES = ("active", "waiting_on_user", "done", "dropped")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._ -]{0,80}$")
-
-
-def _construct(klass, kwargs, explicit):
-    if not explicit:
-        try:
-            return klass()
-        except TypeError:
-            pass
-    try:
-        return klass(**kwargs)
-    except TypeError:
-        return klass(*kwargs.values())
+WINDOW = Provenance("window", source="window")         # the person's own hands in the window
 
 
 class Backend(AppMixin):
@@ -50,52 +44,36 @@ class Backend(AppMixin):
         self._cached: dict = {}            # key -> (time, answer)
         self._history = self._prefs = self._setup = None
         self._fake_listening = self._fake_login = True
-        for obj in (store, memory, skills, settings):
-            notifier = getattr(obj, "notifier", None)
-            if notifier is not None and hasattr(notifier, "listeners"):
-                if self._on_fake_change not in notifier.listeners:
-                    notifier.listeners.append(self._on_fake_change)
-                break
 
     # -- construction ----------------------------------------------------------
     @classmethod
-    def auto(cls, force_fake: bool = False) -> "Backend":
-        if force_fake or os.environ.get("NOVA_UI_FAKE") == "1":
+    def auto(cls) -> "Backend":
+        """The data modules on the data folder; sample data with NOVA_UI_FAKE=1 or when none of them opens."""
+        if os.environ.get("NOVA_UI_FAKE") == "1":
             return cls.fake_backend()
         ddir = control.data_dir()
-        specs = [
-            ("store", "novakit.core.store", "Store", {"path": ddir / "nova.db"}),
-            ("memory", "novakit.brain.memory.memory", "Memory", {"dir": ddir / "memory"}),
-            ("skills", "novakit.brain.memory.skills", "Skills", {"dir": ddir / "skills"}),
-            ("settings", "novakit.settings", "Settings", {"path": ddir / "settings.json"}),
-        ]
         objs, sources = {}, {}
-        for key, modname, clsname, kwargs in specs:
+        for key, make in (("store", lambda: Store(ddir / "nova.db")),
+                          ("memory", lambda: Memory(ddir / "memory", store=objs["store"])),
+                          ("skills", lambda: Skills(ddir / "skills")),
+                          ("settings", lambda: settings_mod.Settings(ddir / "settings.json"))):
             try:
-                mod = importlib.import_module(modname)
-                klass = getattr(mod, clsname)
-                objs[key] = _construct(klass, kwargs, explicit=bool(os.environ.get("NOVA_DATA_DIR")))
-                sources[key] = "real"
+                objs[key], sources[key] = make(), "real"
             except Exception as exc:
-                objs[key] = None
-                sources[key] = f"missing ({type(exc).__name__}: {exc})"[:200]
+                objs[key], sources[key] = None, f"missing ({type(exc).__name__}: {exc})"[:200]
         if all(v is None for v in objs.values()):
             return cls.fake_backend()
-        return cls(objs["store"], objs["memory"], objs["skills"], objs["settings"],
-                   sources=sources, data_dir_path=ddir)
+        return cls(objs["store"], objs["memory"], objs["skills"], objs["settings"], sources=sources, data_dir_path=ddir)
 
     @classmethod
     def fake_backend(cls) -> "Backend":
-        st, mem, sk, se, _ = dev_fake.make_fake()
-        b = cls(st, mem, sk, se, fake=True,
-                sources={k: "sample" for k in ("store", "memory", "skills", "settings")})
+        st, mem, sk, se, notifier = dev_fake.make_fake()
+        b = cls(st, mem, sk, se, fake=True, sources=dict.fromkeys(("store", "memory", "skills", "settings"), "sample"))
+        notifier.listeners.append(b.bump)            # the sample store and skills tell of their own changes
         b.nova_state = {"state": "sleeping"}
         return b
 
     # -- change tracking -------------------------------------------------------
-    def _on_fake_change(self, area):
-        self.bump(area)
-
     def bump(self, area: str, kind: str = "changed", data=None) -> int:
         with self.cond:
             self.version += 1
@@ -131,8 +109,12 @@ class Backend(AppMixin):
         self._watch_thread = threading.Thread(target=self._watch, args=(interval,), name="ui-watch", daemon=True)
         self._watch_thread.start()
 
-    def stop_watching(self):
+    def stop(self):
+        """Stop watching the files, and wake every window that waits for a change so it goes."""
         self._watch_stop.set()
+        with self.cond:
+            self.version += 1
+            self.cond.notify_all()
 
     def _paths(self):
         d = self.data_dir
@@ -177,20 +159,29 @@ class Backend(AppMixin):
             raise Unavailable(f"Nova's {name} is not available yet.")
         return obj
 
-    def control(self, cmd: str, timeout: float = 3.0) -> dict:
-        """Send a command to Nova over the control socket (sample mode answers itself)."""
-        reply = control.send({"cmd": cmd}, timeout=timeout)
-        if reply.get("unreachable") and self.fake:
-            if cmd == "pause_listening":
-                self._fake_listening = False
-            elif cmd == "resume_listening":
-                self._fake_listening = True
-            return {"ok": True, "running": True, "listening": self._fake_listening,
-                    "state": self.nova_state.get("state", "sleeping"), "sample": True}
-        return reply
+    def command(self, payload: dict, timeout: float = 3.0) -> dict:
+        """Send a command to Nova over the control socket. When Nova is not running, sample mode answers itself."""
+        reply = control.send(payload, timeout=timeout)
+        return self._sample_reply(payload.get("cmd")) if reply.get("unreachable") and self.fake else reply
+
+    def _sample_reply(self, cmd) -> dict:
+        if cmd == "ask":
+            self.bump("live")
+            return {"ok": True, "queued": True, "sample": True}
+        if cmd in ("stop", "listen", "retry"):
+            return {"ok": True, "sample": True}
+        if cmd == "meeting":                     # scripts/meeting_demo.py plays a live one
+            return {"ok": False, "unreachable": True, "error": "Nova is not running."}
+        if cmd == "live":
+            return {"ok": True, "running": True, "listening": self._fake_listening, "state": "acting", "awake": True,
+                    "problems": [], "task": dev_fake.sample_live_task(), "sample": True}
+        if cmd in ("pause_listening", "resume_listening"):
+            self._fake_listening = cmd == "resume_listening"
+        return {"ok": True, "running": True, "listening": self._fake_listening,
+                "state": self.nova_state.get("state", "sleeping"), "sample": True}
 
     def status(self) -> dict:
-        reply = self.control("status", timeout=0.6)
+        reply = self.command({"cmd": "status"}, timeout=0.6)
         return {
             "fake": self.fake,
             "sources": self.sources,
@@ -252,8 +243,11 @@ class Backend(AppMixin):
     def notices(self, limit: int, unread_only: bool) -> list:
         return [api_shapes.norm_notice(n) for n in self._need("store").list_notices(limit=limit, unread_only=unread_only)]
 
-    def memory_view(self) -> list:
-        return api_shapes.norm_memory(self._need("memory").as_dict())
+    def memory_items(self, past: bool = False) -> list:
+        """What Nova knows, newest first; with past, also what faded or is no longer true."""
+        mem = self._need("memory")
+        return [api_shapes.norm_memory_item(i, mem.strength(i)) for i in reversed(mem.items())
+                if i["status"] != "merged" and (past or (i["status"] == "live" and not i["valid_until"]))]
 
     def skills_index(self) -> list:
         return [api_shapes.norm_skill(s) for s in self._need("skills").index()]
@@ -261,38 +255,14 @@ class Backend(AppMixin):
     def skill_text(self, name: str) -> str:
         if not NAME_RE.match(name):
             raise BadRequest("That is not a valid skill name.")
-        sk = self._need("skills")
-        reader = getattr(sk, "read", None)
-        if callable(reader):
-            text = reader(name)
-            if text is not None:
-                return text
-        base = getattr(sk, "dir", None) or getattr(sk, "path", None) or getattr(sk, "root", None)
-        if base:
-            f = Path(base) / name / "SKILL.md"
-            try:
-                if f.resolve().is_relative_to(Path(base).resolve()) and f.is_file():
-                    return f.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                pass
-        if name not in {s["name"] for s in self.skills_index()}:
+        text = self._need("skills").read(name)        # without counting a use
+        if text is None:
             raise NotFound("No skill with that name.")
-        return sk.load(name)
+        return text
 
     def settings_view(self) -> dict:
         se = self._need("settings")
-        raw = se.get()
-        try:
-            desc = se.describe() if hasattr(se, "describe") else ""
-        except Exception:
-            desc = ""
-        history = None
-        if hasattr(se, "history"):
-            try:
-                history = se.history(limit=20)
-            except Exception:
-                history = None
-        return settings_view.view(raw, desc, history)
+        return settings_view.view(se.get(), se.describe(), se.history(limit=20))
 
     # -- writes ----------------------------------------------------------------
     def add_task(self, title: str, details: str = "", status: str = "active") -> dict:
@@ -334,64 +304,63 @@ class Backend(AppMixin):
         self.bump("tasks")
         return {"id": tid}
 
-    def memory_action(self, section: str, body: dict) -> dict:
+    def memory_add(self, body: dict) -> dict:
+        text = " ".join(str(body.get("text", "")).split())
+        if not text:
+            raise BadRequest("Write something to remember.")
         mem = self._need("memory")
-        action = body.get("action")
-        if section not in {s["key"] for s in self.memory_view()}:
-            raise NotFound("No memory section with that name.")
-        before = self._entries(section)
+        before = len(mem.items())
         try:
-            if action == "add":
-                entry = str(body.get("entry", "")).strip()
-                if not entry:
-                    raise BadRequest("Write something to remember.")
-                msg = window_edits.call_with_source(mem.add, section, entry)
-            elif action == "replace":
-                old, new = str(body.get("old", "")), str(body.get("new", "")).strip()
-                if not old or not new:
-                    raise BadRequest("Both the old and the new text are needed.")
-                msg = window_edits.call_with_source(mem.replace, section, old, new)
-            elif action == "remove":
-                old = str(body.get("old", ""))
-                if not old:
-                    raise BadRequest("Say which entry to remove.")
-                msg = window_edits.call_with_source(mem.remove, section, old)
-            else:
-                raise BadRequest("Action must be add, replace or remove.")
+            MemoryService(mem).remember(Fact(text, importance=3, pinned=True), WINDOW)
         except ValueError as exc:
             raise BadRequest(str(exc)) from None
-        changed = self._entries(section) != before
+        changed = len(mem.items()) != before
         if changed:
             self.bump("memory")
-        return {"ok": changed, "message": "" if changed else window_edits.friendly_memory_message(str(msg or ""))}
+        return {"ok": changed, "message": "" if changed else "Nova already remembers that."}
 
-    def _entries(self, section):
-        for s in self.memory_view():
-            if s["key"] == section:
-                return list(s["entries"])
-        return []
+    def memory_item_action(self, mid: int, body: dict) -> dict:
+        """edit (text), pin, unpin or forget one thing Nova knows."""
+        mem = self._need("memory")
+        if mem.item(mid) is None:
+            raise NotFound("Nova does not know that any more.")
+        action, svc = body.get("action"), MemoryService(mem)
+        try:
+            if action == "edit":
+                text = " ".join(str(body.get("text", "")).split())
+                if not text:
+                    raise BadRequest("Write the corrected text, or forget it instead.")
+                svc.change(mid, Fact(text), WINDOW, relation="correct")
+            elif action in ("pin", "unpin"):
+                svc.pin(mid, action == "pin", WINDOW)
+            elif action == "forget":
+                svc.forget(ForgetRequest(ids=(mid,)), WINDOW)
+            else:
+                raise BadRequest("Action must be edit, pin, unpin or forget.")
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from None
+        self.bump("memory")
+        return {"ok": True, "message": ""}
 
     def update_settings(self, body: dict) -> dict:
+        """The Rules page: add_rule, remove_rule, or set (by the page's names, settings_view.FIELDS)."""
         se = self._need("settings")
         before = se.get()
-        before.pop("changes", None)
+        why = ""
         if isinstance(body.get("add_rule"), str):
             rule = " ".join(body["add_rule"].split())
             if not rule or len(rule) > 600:
                 raise BadRequest("Write the rule as one short sentence.")
-            if hasattr(se, "add_rule"):
-                msg = window_edits.call_with_source(se.add_rule, rule)
-            else:
-                msg = window_edits.call_with_source(se.update, {"rules": list(before.get("rules", [])) + [rule]})
+            msg = se.add_rule(rule, source="window")
+            if rule.lower() not in (r.lower() for r in before["rules"]):
+                why = msg.removeprefix("Nothing changed: ")            # it was refused, like a full list
         elif isinstance(body.get("remove_rule"), str):
             rule = body["remove_rule"]
-            rules = list(before.get("rules", []))
-            if rule not in rules:
+            if rule not in before["rules"]:
                 raise NotFound("That rule is not there anymore.")
-            msg = window_edits.call_with_source(se.remove_rule, rule) if hasattr(se, "remove_rule") else ""
-            after = se.get().get("rules", [])
-            if rule in after:  # substring matched several rules, so set the list directly
-                msg = window_edits.call_with_source(se.update, {"rules": [r for r in rules if r != rule]})
+            se.remove_rule(rule, source="window")
+            if rule in se.get()["rules"]:      # its words are in another rule too, so set the list directly
+                se.update({"rules": [r for r in before["rules"] if r != rule]}, source="window")
         else:
             changes = body.get("set")
             if not isinstance(changes, dict) or not changes:
@@ -400,16 +369,14 @@ class Backend(AppMixin):
                 patch = settings_view.build_patch(before, changes)
             except ValueError as exc:
                 raise BadRequest(str(exc)) from None
-            msg = window_edits.call_with_source(se.update, patch)
-        after = se.get()
-        after.pop("changes", None)
-        changed = after != before
+            why = self.save_settings(se, patch)
+            if why:
+                raise BadRequest(why)
+        changed = se.get() != before
         if changed:
             self.bump("settings")
-        msg = str(msg or "")
-        ok = changed or "already" in msg.lower()
-        return {"ok": ok, "changed": changed,
-                "message": "" if changed else window_edits.friendly_settings_message(msg),
+        return {"ok": changed or not why, "changed": changed,
+                "message": "" if changed else (why[:1].upper() + why[1:] if why else "Nothing to change."),
                 "settings": self.settings_view()}
 
     def mark_notice_read(self, nid: int):

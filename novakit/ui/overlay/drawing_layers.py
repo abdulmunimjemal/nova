@@ -11,6 +11,7 @@ from Quartz import CAKeyframeAnimation, CALayer, CAShapeLayer
 
 from novakit.ui.overlay import accessibility, paint
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 from novakit.ui.overlay.paint import BLACK, WHITE, anim, cg, scaled
 
 
@@ -68,7 +69,7 @@ def nova_mark(cx, cy, disc, ink, scale):
 
 def label_pill(text, icon, anchor, color, scale):
     """A label pill: its top centre at anchor (local points)."""
-    x, y, w, h = K.label_rect(text, icon, anchor, paint.measure)
+    x, y, w, h = KC.label_rect(text, icon, anchor, paint.measure)
     contrast = accessibility.increase_contrast()
     g = scaled(CALayer.layer(), scale)
     g.setFrame_(((x, y), (w, h)))
@@ -215,7 +216,7 @@ class _ItemLayers:
             badge.addAnimation_forKey_(pop, "pop")
         self.group.addSublayer_(badge)
         if spec.get("text"):
-            at = K.label_anchor(self.item, self.vrect, paint.measure)
+            at = KC.label_anchor(self.item, self.vrect, paint.measure)
             if spec.get("icon"):
                 at = (at[0] + 9, at[1])
             label = self._pill(spec["text"], spec.get("icon"), at)
@@ -257,7 +258,7 @@ class _ItemLayers:
             self._appear(head, dt * 0.2, dt * 0.8)
             self.group.addSublayer_(head)
         if spec.get("text"):
-            label = self._pill(spec["text"], None, K.label_anchor(self.item, self.vrect, paint.measure))
+            label = self._pill(spec["text"], None, KC.label_anchor(self.item, self.vrect, paint.measure))
             self._appear(label, dt * 0.4, dt * 0.6)
             self.group.addSublayer_(label)
 

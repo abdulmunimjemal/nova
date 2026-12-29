@@ -13,6 +13,21 @@ LONG_PROMPT, LONG_TIMES = 100_000, {"haiku-5-5": 5}
 SEARCH_USD = 0.01
 
 
+# The shapes of answers to a schema: every field is required and nothing else is allowed.
+TEXT, BOOL, INT = {"type": "string"}, {"type": "boolean"}, {"type": "integer"}
+
+
+def obj(**props) -> dict:
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+def arr(items: dict) -> dict:
+    return {"type": "array", "items": items}
+
+
+IDS = arr(INT)
+
+
 @dataclass
 class Reply:
     text: str = ""
@@ -41,7 +56,7 @@ class Model:
 
     def __init__(self, client_fn, vendor_fn, fast_fn, smart_fn):
         self.client_fn, self.vendor_fn, self.fast_fn, self.smart_fn = client_fn, vendor_fn, fast_fn, smart_fn
-        self.usd, self.calls, self.unpriced = 0.0, 0, False
+        self.usd, self.calls = 0.0, 0                  # a call nobody can price counts as free
         self._lock = threading.Lock()
 
     def ask(self, system, content, *, smart: bool = False, schema: dict | None = None, effort: str = "", tools=None,
@@ -81,13 +96,17 @@ class Model:
         return Reply(text=text.strip(), data=loads_json(text) if schema else None, sources=pages or _pages(last),
                      prompt_tokens=u.input_tokens + cached + (u.cache_creation_input_tokens or 0), cached_tokens=cached)
 
+    def charge(self, store, mid: int) -> None:
+        """Adds what these calls cost to a kept meeting, if it is still there."""
+        if self.usd and (row := store.get(mid)):
+            store.update(mid, cost_usd=round(row["cost_usd"] + self.usd, 4))
+
     def _count(self, model: str, last) -> None:
         use = getattr(last.usage, "server_tool_use", None)
         usd = price(model, last.usage, getattr(use, "web_search_requests", 0) or 0)
         with self._lock:
             self.calls += 1
             self.usd += usd or 0.0
-            self.unpriced |= usd is None
 
 
 def _pages(message) -> list[dict]:

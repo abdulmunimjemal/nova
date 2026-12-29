@@ -84,11 +84,11 @@ class Timers:
 
     KEY = "timers"
 
-    def __init__(self, on_done, store=None, held=None, clock=time.time, poll_s: float = 0.5, start: bool = True):
+    def __init__(self, on_done, store=None, held=None, clock=time.time, poll_s: float = 0.5):
         self.on_done, self.store, self.held, self.clock = on_done, store, held, clock
         self.poll_s = poll_s
         self._lock = threading.Lock()
-        self._stop = threading.Event()
+        self._job = None
         self.items: list[dict] = []          # {"label", "end" (epoch seconds)}
         if store is not None:
             try:
@@ -97,8 +97,6 @@ class Timers:
                               if isinstance(i, dict) and "label" in i and "end" in i]
             except Exception:
                 self.items = []
-        if start:
-            threading.Thread(target=self._loop, daemon=True, name="timers").start()
 
     def _save(self):
         if self.store is not None:
@@ -119,9 +117,14 @@ class Timers:
             self._save()
         return n
 
+    def start(self, clock):
+        self._job = clock.every("timers", self.poll_s, self.tick)
+        return self
+
     def stop(self):
         """Quitting: stop checking, keep the saved timers (they ring after the next start)."""
-        self._stop.set()
+        if self._job is not None:
+            self._job.cancel()
 
     def tick(self) -> list[str]:
         """Ring every timer whose time has come (one that is held is left for the catch-up)."""
@@ -154,9 +157,3 @@ class Timers:
                 self._save()
         return out
 
-    def _loop(self):
-        while not self._stop.wait(self.poll_s):
-            try:
-                self.tick()
-            except Exception:
-                time.sleep(1)

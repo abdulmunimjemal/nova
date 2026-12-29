@@ -57,29 +57,31 @@ class KeyRing:
         except Exception as e:
             log(f"  (keychain copy skipped: {type(e).__name__})")
 
+    def _provider(self) -> dict:
+        return providers.settings_block({"provider": self._setting("provider", {})})
+
     def _build(self):
-        p = providers.settings_block({"provider": self._setting("provider", {})})
+        p = self._provider()
         self._sig = tuple(sorted(p.items()))
         self.vendor = p["name"]
         if self.vendor != "anthropic":
             self.entries = [providers.client_for_settings({"provider": p})]
             self.i = 0
             return
-        use_kc = bool(self._setting("keys", {}).get("keychain", True))
+        k = self._setting("keys", {})
         try:
             # Only Anthropic keys: the same folder also holds Slack and Notion tokens, never sent to Anthropic.
-            services = tuple(s.strip() for s in str(self._setting("keys", {}).get("services") or "Nova").split(",")
-                             if s.strip())
-            keys = keystore.anthropic_keys(use_keychain=use_kc, services=services)
+            services = tuple(s.strip() for s in str(k.get("services") or "Nova").split(",") if s.strip())
+            keys = keystore.anthropic_keys(use_keychain=bool(k.get("keychain", True)), services=services)
         except Exception:
             files = sorted(p for p in paths.KEY_DIR.glob("*") if p.is_file() and not p.name.startswith("."))
             keys = [(f.name, f.read_text().strip()) for f in files]
             keys = [(n, k) for n, k in keys if k.startswith("sk-ant-")]
-        import anthropic        # lazy: a heavy library (about 0.7 s); the menu bar imports this module only for the doctor
-        self.entries = [(n, anthropic.Anthropic(api_key=k)) for n, k in keys]
+        # lazy: a heavy library (about 0.7 s); the menu bar imports this module only for the doctor
+        self.entries = [(n, providers.anthropic_client(api_key=k)) for n, k in keys]
         if not self.entries:  # fall back to ANTHROPIC_API_KEY or an `ant auth login` profile
             try:
-                self.entries = [("default", anthropic.Anthropic())]
+                self.entries = [("default", providers.anthropic_client())]
             except Exception:
                 self.entries = [("default", wire.MissingKeyClient(wire.MissingKey("anthropic", "ANTHROPIC_API_KEY", "Anthropic")))]
         self.i = min(self.i, len(self.entries) - 1)
@@ -87,8 +89,7 @@ class KeyRing:
     def _refresh(self):
         """Rebuild when the provider settings changed (voice or the Nova window)."""
         try:
-            p = providers.settings_block({"provider": self._setting("provider", {})})
-            if tuple(sorted(p.items())) != self._sig:
+            if tuple(sorted(self._provider().items())) != self._sig:
                 self._build()
         except Exception:
             pass

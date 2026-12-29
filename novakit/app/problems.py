@@ -18,6 +18,7 @@ import threading
 import time
 
 from novakit.brain import providers
+from novakit.speech.gate import Say, SayKind
 from novakit.brain.providers import keydoctor as kd
 from novakit.brain.providers import runtime_errors
 from novakit.core.log import log
@@ -47,6 +48,17 @@ class ProblemsMixin:
             was, first, probe = self._set_problem(problems, causes, key, message, cause)
         self._announce(message, was, first, speak, probe)
 
+    def model_failed(self, why, cause=None, asked=False):
+        """The model could not answer a turn. `why` is the problem in plain words (a key, credit or connection
+        problem), None when it is not known. Said once while it lasts, except to a person who asked: they hear
+        it every time, or their request would just meet silence."""
+        message = why or "I can't reach the model"
+        was = self._problem_state()[0].get("brain")
+        said = runtime_errors.TRACKER.say_once(why) if why else True
+        self.problem("brain", message, speak=said or asked, cause=cause if why else None)
+        if asked and message == was:            # already showing, so problem() stays quiet
+            self.events.put(("offer", Say(message + ".", SayKind.PROBLEM)))
+
     def _set_problem(self, problems, causes, key, message, cause):
         """Under the lock: set or clear `key`; True as the third value when the probe thread must start."""
         was = problems.get(key)
@@ -75,7 +87,7 @@ class ProblemsMixin:
                 log(f"  [problem] {message}")
                 notify("Nova has a problem", message)
                 if speak:
-                    self.events.put(("say", message + "."))
+                    self.events.put(("offer", Say(message + ".", SayKind.PROBLEM)))
             elif was:
                 log(f"  [fixed] {was}")
         if probe:
@@ -101,12 +113,6 @@ class ProblemsMixin:
                     if c[0] == v and (c[1] in runtime_errors.CONNECTION_CODES or k == kind)]
         for k, c in hits:
             self._clear_problem_if(k, c)
-
-    def offline_problems(self) -> dict:
-        """{key: (vendor, code)} of the problems that say Nova is offline."""
-        _, causes, lock = self._problem_state()
-        with lock:
-            return {k: c for k, c in causes.items() if c[1] == kd.OFFLINE}
 
     def _probe_target(self, vendor):
         base = ""

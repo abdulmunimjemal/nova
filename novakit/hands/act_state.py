@@ -11,11 +11,20 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from novakit.hands import appnames
+from novakit.hands import apps
 from novakit.hands import inputs
+from novakit.hands import stepclock
 from novakit.hands import webpage
 
 STOP, NEXT = "stop", "next"
+REACT_S = 1.0          # a step's effect shows on screen within this, or it shows nothing worth waiting for
+STILL_S = 0.15         # no change for this long and the screen has settled (the watcher looks 20 times a second then)
+SETTLE_CAP_S = 4.0     # a page or a window that keeps moving is not waited for longer
+SHORT_WAIT_S = 3.0     # a wait up to this long is for the screen to answer; a longer one (a download, a timer) is real
 CLICK_STEPS = {"click", "click_xy", "point", "double_click", "right_click", "middle_click", "triple_click"}
+MUTATING = {"click", "type", "key", "scroll", "focus", "select", "menu", "click_xy", "draw", "drag",
+            "double_click", "right_click", "window", "insert", "paste_text", "react"}     # steps that can change the screen
 
 
 @dataclass
@@ -57,6 +66,11 @@ class ActRun:
         self.mode = hands.mode
         self.dry = hands.mode == "dry_run"
         self.log: list[str] = []
+        self.broke_at: int | None = None  # the index of the step the batch ended at (a failed step or an early stop)
+        self.why = ""                   # step_failed or no_change, for the attempt ledger
+        self.read_hash: str | None = None   # hash of the text view read after step read_after (act_expect.py)
+        self.read_after = -2
+        self.broke = False              # a step broke off or did not do what it should (ActResult status "failed")
         self.computer = None            # real keys through the keyboard (Drive)
         self.input = None               # inputs.Input: the mouse, held keys, and keys under them
         self.t_mark = None              # the user's input after this moment stops the batch
@@ -75,7 +89,13 @@ class ActRun:
     # ------------------------------------------------ the log
     def stop(self, line: str) -> str:
         self.log.append(line)
+        self.broke = True
         return STOP
+
+    def miss(self, line: str) -> None:
+        """A step that did not work, and the batch goes on."""
+        self.log.append(line)
+        self.broke = True
 
     def next(self, line: str) -> str:
         self.log.append(line)
@@ -95,6 +115,48 @@ class ActRun:
     def in_background_to(self, pid) -> bool:
         """Background input has to move to this app, and nothing is held that would be let go."""
         return self.input.pid != pid and self.input.held.empty and self.mode == "background"
+
+    # ------------------------------------------------ waiting for the screen
+    @property
+    def acted_at(self) -> float | None:
+        """When the last step that can change the screen went out, until it is waited for. Kept on the hands, so a
+        step streamed in the next batch of the same act call still waits for it."""
+        return getattr(self.hands, "acted_at", None)
+
+    @acted_at.setter
+    def acted_at(self, t: float | None):
+        self.hands.acted_at = t
+
+    def stepped(self, t: float) -> None:
+        """A step that can change the screen went out at t: what follows waits for it, and the screen task counts
+        the change it brings as expected (verify.watch_replan), however long the batch runs."""
+        self.acted_at = t
+        stepclock.mark(self.hands, "acted", t)
+        note = getattr(self.hands, "stepped", None)
+        if note is not None:
+            note()
+
+    def until_still(self, react_s: float = REACT_S, cap_s: float = SETTLE_CAP_S, blind_s: float = 0.2) -> None:
+        """After a step that can change the screen: wait until the screen has answered it and stopped moving, and a
+        page that is loading has loaded, so what comes next finds what the step brought up and not what was there
+        before. Goes on at once when nothing ran since the last wait. Without a screen watcher (private mode, no
+        capture) it pauses blind_s instead."""
+        self.flush_web()
+        t, self.acted_at = self.acted_at, None
+        if t is None or self.dry:
+            return
+        hands, end = self.hands, t + cap_s
+        changed = hands.changed_since
+        seen = changed(t, react_s) if changed is not None else None
+        if seen:
+            stepclock.mark(hands, "reacted")
+        if seen is None:
+            hands._sleep(blind_s, self.t_mark)
+        while seen and time.monotonic() < end and changed(time.monotonic() - STILL_S):
+            hands._sleep(0.03, self.t_mark)
+        while hands.last_mode == "web" and time.monotonic() < end and page_loading():
+            hands._sleep(0.08, self.t_mark)
+        stepclock.mark(hands, "still")
 
     # ------------------------------------------------ page steps
     def queue_web(self, step: dict):
@@ -116,6 +178,8 @@ class ActRun:
             hands.clicks[0] += len(said)
             hands.clicks[1] += sum("clicked" not in r for r in said)
             hands.clicked_at = sent if steps[-1].get("do") in CLICK_STEPS else None
+            if any(w.get("do") in MUTATING for w in steps):
+                self.stepped(sent)
         steps.clear()
 
     # ------------------------------------------------ checking what was typed
@@ -131,6 +195,13 @@ class ActRun:
             if shown and not shows(shown, want, replace):
                 out.append(f"CHECK FAILED: {field} now shows {shown[:60]!r}, expected {want[:60]!r}; fix it")
         return out
+
+
+def page_loading() -> bool:
+    try:
+        return webpage.web_js_allowed() and webpage.chrome_js("document.readyState") == "loading"
+    except Exception:
+        return False
 
 
 def normal_text(t) -> str:
@@ -160,3 +231,11 @@ def wait_typed(read, text: str, replace: bool, timeout: float = 1.5) -> tuple[bo
 
 def centre(f: dict) -> tuple[float, float]:
     return f["x"] + f["w"] / 2, f["y"] + f["h"] / 2
+
+
+def app_to_read(run: ActRun) -> str:
+    """The app act() was given, or the one the steps went to when another is in front ("" is the front app)."""
+    if not run.app and run.work_pid and run.work_pid != apps.front_app().get("pid"):
+        a = apps.running(run.work_pid)
+        return appnames.plain(a.localizedName()) if a else ""
+    return run.app

@@ -12,42 +12,27 @@ Freefall's defaults, except two that Nova sets differently (see the port report)
 from __future__ import annotations
 
 from typing import Any
-from novakit.settings.values import on_off
+from novakit.settings import schema, values
+from novakit.settings.schema import S, section
 
-DEFAULTS: dict[str, Any] = {
+SPEEDS = ("slow", "normal", "fast")
+SETTINGS = section(
+    "Screen and hands",
     # enabled: the model may draw (off = the draw tool refuses and the companion clears). visible_to_model:
     # drawings show in Nova's own screenshots so the model sees what it drew (Freefall drawingsVisible).
-    "drawing": {"enabled": True, "visible_to_model": True},
+    S("drawing.enabled", True, values.on_off, "The model may draw on screen."),
+    S("drawing.visible_to_model", True, values.on_off, "Drawings show in Nova's own screenshots, so the model sees what it drew."),
     # speed: slow, normal or fast flights and ink (Freefall cursorSpeed). confirm_pill: the countdown pill with
-    # Cancel and Now while Nova waits for a yes; confirm_seconds: 1 to 10 s on it. bubbles: the transcript and
-    # reply bubble beside the companion.
-    "companion": {"follow_cursor": False, "speed": "normal", "confirm_pill": True, "confirm_seconds": 10,
-                  "bubbles": True},
-}
-
-_GROUPS = tuple(DEFAULTS)
-SPEEDS = ("slow", "normal", "fast")
-
-
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] in _GROUPS
-
-
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    if key in ("drawing.enabled", "drawing.visible_to_model", "companion.follow_cursor", "companion.bubbles",
-               "companion.confirm_pill"):
-        return on_off(key, value)
-    if key == "companion.speed":
-        s = str(value or "").strip().lower()
-        s = {"slower": "slow", "quick": "fast", "faster": "fast", "default": "normal", "medium": "normal"}.get(s, s)
-        return (s, None) if s in SPEEDS else (None, "companion.speed must be slow, normal or fast.")
-    if key == "companion.confirm_seconds":
-        try:
-            n = int(round(float(str(value).strip().rstrip("s").strip())))
-        except (TypeError, ValueError):
-            return None, "companion.confirm_seconds must be a number of seconds."
-        return (n, None) if 1 <= n <= 10 else (None, "companion.confirm_seconds must be between 1 and 10.")
-    return None, f"{key} cannot be changed this way."
+    # Cancel and Now while Nova waits for a yes; confirm_seconds: 1 to 10 s on it.
+    S("companion.follow_cursor", False, values.on_off, "The companion trails the pointer when idle."),
+    S("companion.speed", "normal", values.choice(*SPEEDS), "Speed of the companion's flights and ink: slow, normal or fast."),
+    S("companion.confirm_pill", True, values.on_off, "A countdown pill with Cancel and Now while Nova waits for a yes."),
+    S("companion.confirm_seconds", 10, values.number(1, 10, int), "Seconds the pill waits."),
+    S("companion.bubbles", True, values.on_off, "The transcript and reply bubble beside the companion."),
+    S("mascot.feelings", True, values.on_off, "The mascot's face shows a feeling that fits what Nova says (the model on this Mac picks it)."),
+)
+DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
+validate = schema.validator(SETTINGS)
 
 
 def companion_message(settings: dict) -> dict:

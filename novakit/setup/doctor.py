@@ -22,17 +22,19 @@ import time
 import urllib.request
 from glob import glob
 from pathlib import Path
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
+from novakit.safety import redact  # noqa: F401  (gives the log its redactor: this module can start a process)
 from novakit.core import paths
 from novakit import settings
 from novakit.brain import providers
 from novakit.brain.providers import keys, modelcheck
-from novakit.brain.providers.chatgpt import safe_owner
+from novakit.brain.providers.chatgpt_codex import safe_owner
 from novakit.brain.memory import history as hist_mod
 from novakit.hands import clickstats
 from novakit.integrations import service_accounts
 from novakit.setup import flow as flow_mod
 from novakit.ui import control
-from novakit.voice.listen import engines as speech_engines
+from novakit.voice.listen import engines_models as ENGmodels
 from novakit.voice.speak import pocket
 
 
@@ -68,25 +70,21 @@ def permissions() -> list[dict]:
         # need no permission; Input Monitoring gates only event taps and IOHIDManager, which Nova does not use.
         row("Post events", Q.CGPreflightPostEventAccess())
     except Exception as exc:
-        rows.append({"name": "Quartz", "ok": False, "status": f"error {type(exc).__name__}", "why": "", "pane": ""})
+        row("Quartz", False, f"error {type(exc).__name__}")
     try:
-        from ApplicationServices import AXIsProcessTrusted
-        row("Accessibility", AXIsProcessTrusted())
-    except Exception:
         try:
-            import HIServices
-            row("Accessibility", HIServices.AXIsProcessTrusted())
-        except Exception as exc:
-            rows.append({"name": "Accessibility", "ok": False, "status": f"unknown ({type(exc).__name__})",
-                         "why": PANES["Accessibility"][2], "pane": PANES["Accessibility"][0]})
+            from ApplicationServices import AXIsProcessTrusted
+        except ImportError:
+            from HIServices import AXIsProcessTrusted
+        row("Accessibility", AXIsProcessTrusted())
+    except Exception as exc:
+        row("Accessibility", False, f"unknown ({type(exc).__name__})")
     try:
         import AVFoundation as AV
         st = int(AV.AVCaptureDevice.authorizationStatusForMediaType_(AV.AVMediaTypeAudio))
-        names = {0: "not asked yet", 1: "restricted", 2: "denied", 3: "ok"}
-        row("Microphone", st == 3, names.get(st, str(st)))
+        row("Microphone", st == 3, {0: "not asked yet", 1: "restricted", 2: "denied", 3: "ok"}.get(st, str(st)))
     except Exception as exc:
-        rows.append({"name": "Microphone", "ok": False, "status": f"unknown ({type(exc).__name__})",
-                     "why": PANES["Microphone"][2], "pane": PANES["Microphone"][0]})
+        row("Microphone", False, f"unknown ({type(exc).__name__})")
     return rows
 
 
@@ -126,23 +124,27 @@ def microphones() -> list[dict]:
 
 
 # ---------------------------------------------------------------------------------------- the model
-def model_status() -> dict:
-    """The provider and model Nova thinks with, and where its key is (never the key)."""
+def _brain() -> tuple[str, str, str]:
+    """(provider, model, base_url) Nova thinks with, from the settings; the provider's default model when none is set."""
     try:
         p = settings.Settings(data_dir() / "settings.json").get().get("provider") or {}
     except Exception:
         p = {}
     vendor = providers.canonical(p.get("name") or "anthropic")
+    return vendor, p.get("model") or providers.DEFAULT_MODELS.get(vendor, ""), p.get("base_url") or ""
+
+
+def model_status() -> dict:
+    """The provider and model Nova thinks with, and where its key is (never the key)."""
+    vendor, model, _url = _brain()
     src = keys.key_source(vendor) or ""
-    return {"provider": providers.display_name(vendor), "model": p.get("model") or providers.DEFAULT_MODELS.get(vendor, ""),
-            "key": src, "has_key": bool(src) or vendor in providers.NO_KEY}
+    return {"provider": providers.display_name(vendor), "model": model, "key": src,
+            "has_key": bool(src) or vendor in providers.NO_KEY}
 
 
 def ping_model() -> tuple[bool, str]:
     """One small real request: does the chosen model work as Nova's brain?"""
-    p = settings.Settings(data_dir() / "settings.json").get().get("provider") or {}
-    vendor = providers.canonical(p.get("name") or "anthropic")
-    r = modelcheck.check(vendor, p.get("model") or providers.DEFAULT_MODELS.get(vendor, ""), p.get("base_url") or "")
+    r = modelcheck.check(*_brain())
     return r["ok"], r["title"] if r["ok"] else f"{r['title']}: {r['detail']}"
 
 
@@ -344,12 +346,12 @@ def speech_row() -> tuple:
     when Fluid Speech Pro (the default) is not on this Mac yet."""
     try:
         sp = settings.Settings(data_dir() / "settings.json").get().get("speech") or {}
-        spec = speech_engines.resolve(sp.get("engine"), sp.get("language"))
-        why = speech_engines.problem(spec)
+        spec = ENGmodels.resolve(sp.get("engine"), sp.get("language"))
+        why = ENGmodels.problem(spec)
     except Exception as e:
         return "Speech recognizer", False, f"unknown ({type(e).__name__})", "Check speech.engine in the settings."
     detail = spec
-    if spec != "fluid-pro" and not speech_engines.installed("fluid-pro"):
+    if spec != "fluid-pro" and not ENGmodels.installed("fluid-pro"):
         detail += "; Fluid Speech Pro (the default, 810 MB) is not downloaded: say \"download the fluid-pro speech model\""
     return "Speech recognizer", why is None, detail, why or ""
 
@@ -362,14 +364,13 @@ def pieces() -> list[dict]:
         rows.append({"name": name, "ok": bool(ok), "detail": detail, "fix": fix if not ok else ""})
     add("Nova.app", (APP / "Contents/MacOS/Nova").exists(), str(APP),
         "Nova.app is not built. Run install.sh in the Nova folder.")
-    helper, src = paths.ROOT / "audio" / "nova_audio", paths.ROOT / "audio" / "nova_audio.swift"
-    fresh = helper.exists() and (not src.exists() or helper.stat().st_mtime >= src.stat().st_mtime)
-    add("Audio helper", fresh, "built" if fresh else ("out of date" if helper.exists() else "missing"),
-        "The audio helper is missing or older than its source. Run install.sh to rebuild it.")
-    helper, src = paths.ROOT / "audio" / "meeting_audio", paths.ROOT / "audio" / "meeting_audio.swift"
-    fresh = helper.exists() and (not src.exists() or helper.stat().st_mtime >= src.stat().st_mtime)
-    add("Call audio helper", fresh, "built" if fresh else ("out of date" if helper.exists() else "missing"),
-        "The call audio helper (live help in calls) is missing or older than its source. Run install.sh.")
+    for name, binary, fix in (
+            ("Audio helper", "nova_audio", "The audio helper is missing or older than its source. Run install.sh to rebuild it."),
+            ("Call audio helper", "meeting_audio",
+             "The call audio helper (live help in calls) is missing or older than its source. Run install.sh.")):
+        helper, src = paths.ROOT / "audio" / binary, paths.ROOT / "audio" / f"{binary}.swift"
+        fresh = helper.exists() and (not src.exists() or helper.stat().st_mtime >= src.stat().st_mtime)
+        add(name, fresh, "built" if fresh else ("out of date" if helper.exists() else "missing"), fix)
     add("Voice (Pocket TTS)", pocket.installed(), str(pocket.DIR), pocket.missing_message())
     add(*speech_row())
     missing = []
@@ -501,7 +502,6 @@ def self_test(out_dir: str | Path, shots: bool = True) -> dict:
     os.environ["NOVA_DATA_DIR"] = tmp
     checks = res["checks"]
     try:
-
         got = []
         sock = Path(tmp) / "c.sock"
         cs = control.ControlServer(lambda c: (got.append(c), {"ok": True, "echo": c.get("cmd")})[1], sock).start()

@@ -6,7 +6,7 @@ stdin, one object per line, any subset of keys:
     {"state": "listening"}     sleeping | waking | listening | thinking |
                                speaking | acting | error
     {"level": 0.42}            0..1, mic level or the assistant's voice level
-    {"caption": "Opening Safari"}   short text under the mascot, "" hides it
+    {"caption": "Opening your notes"}   short text under the mascot, "" hides it
     {"mode": "active"}         active | passive: listening to everything shows a steady ring
     {"show": true}             end a "Hide for an hour" snooze early
     {"quit": true}
@@ -38,34 +38,28 @@ import json
 import math
 import os
 import signal
-import stat
 import sys
 import threading
 
-import objc
-from AppKit import (
+if not __package__:   # started by path, so this folder is on sys.path in place of the repo root
+    sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+import objc  # noqa: E402
+from AppKit import (  # noqa: E402
     NSApplication,
     NSApplicationActivationPolicyAccessory,
-    NSBackingStoreBuffered,
     NSColor,
     NSCursor,
     NSEvent,
     NSMenu,
     NSMenuItem,
-    NSPanel,
     NSScreen,
     NSStatusWindowLevel,
     NSView,
-    NSWindowCollectionBehaviorCanJoinAllSpaces,
-    NSWindowCollectionBehaviorFullScreenAuxiliary,
-    NSWindowCollectionBehaviorIgnoresCycle,
-    NSWindowCollectionBehaviorStationary,
     NSWindowSharingNone,
     NSWindowSharingReadOnly,
-    NSWindowStyleMaskBorderless,
-    NSWindowStyleMaskNonactivatingPanel,
 )
-from Foundation import (
+from Foundation import (  # noqa: E402
     NSURL,
     NSMakePoint,
     NSMakeRect,
@@ -75,8 +69,12 @@ from Foundation import (
     NSRunLoopCommonModes,
     NSTimer,
 )
-from PyObjCTools import AppHelper
-from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration
+from PyObjCTools import AppHelper  # noqa: E402
+from WebKit import WKUserContentController, WKWebView, WKWebViewConfiguration  # noqa: E402
+
+from novakit.ui.overlay import companion_io  # noqa: E402
+from novakit.ui.overlay.companion_io import emit, log  # noqa: E402
+from novakit.ui.overlay.screens import NonKeyPanel, make_panel  # noqa: E402
 
 try:
     from WebKit import WKInactiveSchedulingPolicyNone
@@ -90,33 +88,6 @@ DEFAULT_STATE_FILE = os.path.expanduser("~/Library/Application Support/Nova/over
 POLL_SECONDS = 0.05
 HIT_PAD = 3
 DRAG_THRESHOLD = 3.0
-
-DEBUG = False
-
-
-def log(*args):
-    if DEBUG:
-        print("[nova-overlay]", *args, file=sys.stderr, flush=True)
-
-
-# ---- stdout events ------------------------------------------------------------
-def _prepare_stdout():
-    """Never let a parent that is not reading stdout block the UI thread."""
-    try:
-        fd = sys.stdout.fileno()
-        if stat.S_ISFIFO(os.fstat(fd).st_mode):
-            os.set_blocking(fd, False)
-    except Exception:
-        pass
-
-
-def emit(event: dict):
-    try:
-        data = (json.dumps(event, separators=(",", ":")) + "\n").encode("utf-8")
-        os.write(sys.stdout.fileno(), data)
-        log("event", event)
-    except Exception as exc:  # pipe full, closed, or no stdout
-        log("event dropped", event, exc)
 
 
 # ---- screens and positions ------------------------------------------------------
@@ -177,14 +148,6 @@ def screen_for_rect(x, y):
         if nearest_d is None or d < nearest_d:
             nearest, nearest_d = s, d
     return best or nearest or menu_bar_screen()
-
-
-class OverlayPanel(NSPanel):
-    def canBecomeKeyWindow(self):
-        return False
-
-    def canBecomeMainWindow(self):
-        return False
 
 
 class HitView(NSView):
@@ -253,28 +216,8 @@ class Controller(NSObject):
     # ---- window -------------------------------------------------------------
     @objc.python_method
     def build(self):
-        style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
-        win = OverlayPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            self.initial_frame(), style, NSBackingStoreBuffered, False
-        )
-        win.setOpaque_(False)
-        win.setBackgroundColor_(NSColor.clearColor())
-        win.setHasShadow_(False)
-        win.setIgnoresMouseEvents_(True)
-        win.setCollectionBehavior_(
-            NSWindowCollectionBehaviorCanJoinAllSpaces
-            | NSWindowCollectionBehaviorStationary
-            | NSWindowCollectionBehaviorFullScreenAuxiliary
-            | NSWindowCollectionBehaviorIgnoresCycle
-        )
-        win.setHidesOnDeactivate_(False)
-        win.setFloatingPanel_(True)
-        win.setBecomesKeyOnlyIfNeeded_(True)
-        win.setLevel_(NSStatusWindowLevel)  # after setFloatingPanel_, which resets the level
-        win.setReleasedWhenClosed_(False)
-        win.setAnimationBehavior_(2)  # NSWindowAnimationBehaviorNone
-        win.setMovable_(False)  # we move it ourselves
-        win.setSharingType_(NSWindowSharingReadOnly if self.capturable else NSWindowSharingNone)
+        win = make_panel(NonKeyPanel, self.initial_frame(), NSStatusWindowLevel,
+                         NSWindowSharingReadOnly if self.capturable else NSWindowSharingNone)
 
         config = WKWebViewConfiguration.alloc().init()
         prefs = config.preferences()
@@ -298,9 +241,9 @@ class Controller(NSObject):
         web.setNavigationDelegate_(self)
         web.setAutoresizingMask_(18)  # width + height sizable
         container.addSubview_(web)
-        hitview = HitView.alloc().initWithFrame_controller_(bounds, self)
-        hitview.setAutoresizingMask_(18)
-        container.addSubview_(hitview)
+        hit = HitView.alloc().initWithFrame_controller_(bounds, self)
+        hit.setAutoresizingMask_(18)
+        container.addSubview_(hit)
         win.setContentView_(container)
 
         url = NSURL.fileURLWithPath_(HTML_PATH)
@@ -308,7 +251,6 @@ class Controller(NSObject):
 
         self.window = win
         self.webview = web
-        self.hitview = hitview
         win.orderFrontRegardless()
         log("window frame", win.frame())
 
@@ -603,30 +545,7 @@ def clean_message(obj):
     return out or None
 
 
-def reader(ctrl):
-    stream = sys.stdin.buffer
-    while True:
-        try:
-            raw = stream.readline()
-        except Exception:
-            break
-        if not raw:
-            break
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = clean_message(json.loads(raw))
-        except Exception:
-            continue
-        if msg:
-            ctrl.enqueue(msg)
-    log("stdin closed")
-    ctrl.enqueue({"quit": True})
-
-
 def main(argv=None):
-    global DEBUG
     parser = argparse.ArgumentParser(description="Nova mascot overlay")
     parser.add_argument("--debug-capturable", action="store_true",
                         help="allow screen capture of the overlay (for visual checks)")
@@ -634,8 +553,7 @@ def main(argv=None):
     parser.add_argument("--state-file", default=DEFAULT_STATE_FILE,
                         help="where the dragged position is saved")
     args = parser.parse_args(argv)
-    DEBUG = args.debug
-    _prepare_stdout()
+    companion_io.name, companion_io.debug = "nova-overlay", args.debug
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
@@ -644,7 +562,8 @@ def main(argv=None):
     ctrl.build()
 
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    threading.Thread(target=reader, args=(ctrl,), daemon=True).start()
+    threading.Thread(target=companion_io.read_commands, args=(clean_message, ctrl.enqueue, {"quit": True}),
+                     daemon=True).start()
     AppHelper.runEventLoop(installInterrupt=True)
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from novakit.assistant import proactive as pro
+from novakit.assistant import proactive_signals as PS
 from novakit.voice.listen.own_voice import own_share, word_count
 
 K_ANSWERS = "meeting.calls"          # [{app, titles, call}], the newest last
@@ -67,7 +68,7 @@ class Calls:
 def times(ev: dict) -> tuple[float, float] | None:
     """(start, end) of an event that is a meeting with a time, else None."""
     start, end = pro._parse_dt(ev.get("start")), pro._parse_dt(ev.get("end"))
-    if start is None or ev.get("all_day") or not pro.event_is_meeting(ev):
+    if start is None or ev.get("all_day") or not PS.event_is_meeting(ev):
         return None
     return start.timestamp(), (end or start + timedelta(minutes=30)).timestamp()
 

@@ -14,6 +14,7 @@ import json
 import sys
 
 from . import canonical, catalog, keycheck, keys
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.brain import providers
 from novakit.settings import Settings
 

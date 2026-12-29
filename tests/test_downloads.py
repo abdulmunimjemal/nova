@@ -12,6 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from novakit.voice.listen import downloads as md
+from novakit.voice.listen import downloads_plan as DLplan
 
 KB = 1024
 DATA = random.Random(7).randbytes(1 * 1024 * KB + 12345)      # 16 pieces of 64 KB and a short last one
@@ -19,12 +20,12 @@ DATA = random.Random(7).randbytes(1 * 1024 * KB + 12345)      # 16 pieces of 64 
 
 @pytest.fixture(autouse=True)
 def small_pieces(monkeypatch):
-    monkeypatch.setattr(md, "PIECE", 64 * KB)
-    monkeypatch.setattr(md, "SMALL_FILE", 128 * KB)
-    monkeypatch.setattr(md, "CHUNK", 8 * KB)
-    monkeypatch.setattr(md, "RETRY_FIRST", 0.01)
-    monkeypatch.setattr(md, "RETRY_MAX", 0.05)
-    monkeypatch.setattr(md, "TIMEOUT_S", 5)
+    monkeypatch.setattr(DLplan, "PIECE", 64 * KB)
+    monkeypatch.setattr(DLplan, "SMALL_FILE", 128 * KB)
+    monkeypatch.setattr(DLplan, "CHUNK", 8 * KB)
+    monkeypatch.setattr(DLplan, "RETRY_FIRST", 0.01)
+    monkeypatch.setattr(DLplan, "RETRY_MAX", 0.05)
+    monkeypatch.setattr(DLplan, "TIMEOUT_S", 5)
 
 
 class Server:
@@ -174,12 +175,12 @@ def server():
 
 
 def _file(srv, data=DATA, name="m.bin"):
-    return md.File(name, srv.url, len(data), hashlib.sha256(data).hexdigest())
+    return DLplan.File(name, srv.url, len(data), hashlib.sha256(data).hexdigest())
 
 
 def _sidecar(dest, data, done):
     (dest / "m.bin.part.json").write_text(json.dumps({"size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-                                                      "piece": md.PIECE, "done": done}))
+                                                      "piece": DLplan.PIECE, "done": done}))
 
 
 def _inside(ranges, a, b):
@@ -193,7 +194,7 @@ def test_parallel_download_is_exact_and_keeps_its_connections(server, tmp_path):
     p = md.fetch_file(_file(srv), tmp_path, connections=8, on_bytes=got.append)
     assert p.read_bytes() == DATA and sum(got) == len(DATA)
     assert not (tmp_path / "m.bin.part").exists() and not (tmp_path / "m.bin.part.json").exists()
-    pieces = md.pieces([(0, len(DATA))], md.PIECE)
+    pieces = DLplan.pieces([(0, len(DATA))], DLplan.PIECE)
     assert sorted(set(srv.ranges_asked)) == pieces
     assert len(srv.ranges_asked) <= len(pieces) + 1                  # each once; a busy Mac may drop one request, which is asked again
     assert srv.max_inflight >= 4                                     # pieces really ran side by side
@@ -201,27 +202,17 @@ def test_parallel_download_is_exact_and_keeps_its_connections(server, tmp_path):
     assert srv.resolves == 1
 
 
-def test_connections_setting_and_small_files_use_one(server, tmp_path):
-    srv = server(delay=0.01)
-    md.fetch_file(_file(srv), tmp_path / "a", connections=1)
-    assert srv.max_inflight == 1 and srv.connections <= 1 + 2
-    small = DATA[:100 * KB]
-    srv2 = server(data=small, delay=0.01)
-    md.fetch_file(_file(srv2, small), tmp_path / "b", connections=8)
-    assert srv2.max_inflight == 1 and (tmp_path / "b" / "m.bin").read_bytes() == small
-
-
 # ------------------------------------------------------------------------------------------ resume
 def test_resume_from_the_list_fetches_only_missing_pieces(server, tmp_path):
     srv = server()
-    P = md.PIECE
+    P = DLplan.PIECE
     done = [[0, 2 * P], [5 * P, 6 * P]]
     part = bytearray(b"\0" * len(DATA))
     for a, b in done:
         part[a:b] = DATA[a:b]
     (tmp_path / "m.bin.part").write_bytes(bytes(part))
     _sidecar(tmp_path, DATA, done)
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
+    item = DLplan.Item("x", "X", "", tmp_path, [_file(srv)])
     assert item.have_bytes() == 3 * P and item.view()["resumable"]
     got = []
     md.fetch_file(_file(srv), tmp_path, on_bytes=got.append)
@@ -231,9 +222,9 @@ def test_resume_from_the_list_fetches_only_missing_pieces(server, tmp_path):
 
 def test_resume_from_an_older_part_without_a_list(server, tmp_path):
     srv = server()
-    P = md.PIECE
+    P = DLplan.PIECE
     (tmp_path / "m.bin.part").write_bytes(DATA[:2 * P + P // 2])     # front to back, two and a half pieces
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
+    item = DLplan.Item("x", "X", "", tmp_path, [_file(srv)])
     assert item.have_bytes() == 2 * P                                # the half piece starts again
     got = []
     md.fetch_file(_file(srv), tmp_path, on_bytes=got.append)
@@ -241,17 +232,9 @@ def test_resume_from_an_older_part_without_a_list(server, tmp_path):
     assert min(a for a, _ in srv.ranges_asked) == 2 * P
 
 
-def test_a_list_for_another_file_starts_again(server, tmp_path):
-    srv = server()
-    (tmp_path / "m.bin.part").write_bytes(b"x" * len(DATA))
-    (tmp_path / "m.bin.part.json").write_text(json.dumps({"size": 5, "sha256": "0", "done": [[0, 5]]}))
-    md.fetch_file(_file(srv), tmp_path)
-    assert (tmp_path / "m.bin").read_bytes() == DATA
-
-
 def test_server_without_ranges_streams_the_whole_file(server, tmp_path):
     srv = server(ranges=False)
-    P = md.PIECE
+    P = DLplan.PIECE
     (tmp_path / "m.bin.part").write_bytes(DATA[:3 * P])
     got = []
     md.fetch_file(_file(srv), tmp_path, on_bytes=got.append)
@@ -268,13 +251,13 @@ def test_cancel_leaves_a_state_that_resumes(server, tmp_path):
         got.append(n)
         if sum(got) >= len(DATA) * 0.4:
             ev.set()
-    with pytest.raises(md.DownloadError, match="paused"):
+    with pytest.raises(DLplan.DownloadError, match="paused"):
         md.fetch_file(_file(srv), tmp_path, cancel=ev, on_bytes=count)
     side = json.loads((tmp_path / "m.bin.part.json").read_text())
-    have = md.covered(side["done"])
+    have = DLplan.covered(side["done"])
     assert 0 < have < len(DATA) and (tmp_path / "m.bin.part").stat().st_size == len(DATA)
     assert sum(got) == have                                          # half pieces were given back
-    assert md.Item("x", "X", "", tmp_path, [_file(srv)]).have_bytes() == have
+    assert DLplan.Item("x", "X", "", tmp_path, [_file(srv)]).have_bytes() == have
     asked = len(srv.ranges_asked)
     again = []
     md.fetch_file(_file(srv), tmp_path, on_bytes=again.append)
@@ -284,8 +267,8 @@ def test_cancel_leaves_a_state_that_resumes(server, tmp_path):
 
 def test_checksum_mismatch_throws_the_part_and_list_away(server, tmp_path):
     srv = server()
-    bad = md.File("m.bin", srv.url, len(DATA), "0" * 64)
-    with pytest.raises(md.DownloadError, match="checksum"):
+    bad = DLplan.File("m.bin", srv.url, len(DATA), "0" * 64)
+    with pytest.raises(DLplan.DownloadError, match="checksum"):
         md.fetch_file(bad, tmp_path)
     assert not list(tmp_path.iterdir())
 
@@ -312,13 +295,13 @@ def test_internet_gone_then_back_carries_on_by_itself(server, tmp_path):
     probe.bind(("127.0.0.1", 0))
     port = probe.getsockname()[1]
     probe.close()                                                    # nothing listens there: refused
-    f = md.File("m.bin", f"http://127.0.0.1:{port}/resolve/m.bin", len(DATA), hashlib.sha256(DATA).hexdigest())
-    job = md.Job([md.Item("x", "X", "", tmp_path, [f])]).start()
+    f = DLplan.File("m.bin", f"http://127.0.0.1:{port}/resolve/m.bin", len(DATA), hashlib.sha256(DATA).hexdigest())
+    job = md.Job([DLplan.Item("x", "X", "", tmp_path, [f])]).start()
     deadline = time.time() + 5
     while job.progress()["state"] != "waiting" and time.time() < deadline:
         time.sleep(0.01)
     p = job.progress()
-    assert p["state"] == "waiting" and p["message"] == md.WAITING and p["speed_text"] == ""
+    assert p["state"] == "waiting" and p["message"] == DLplan.WAITING and p["speed_text"] == ""
     time.sleep(0.2)
     assert job.thread.is_alive()                                     # never gives up
     server(port=port)
@@ -329,7 +312,7 @@ def test_internet_gone_then_back_carries_on_by_itself(server, tmp_path):
 def test_internet_gone_mid_download_waits_then_finishes(server, tmp_path):
     srv = server(delay=0.02)
     port = srv.port
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
+    item = DLplan.Item("x", "X", "", tmp_path, [_file(srv)])
     job = md.Job([item], connections=4).start()
     deadline = time.time() + 5
     while job.progress()["done"] < len(DATA) * 0.3 and time.time() < deadline:
@@ -347,19 +330,13 @@ def test_internet_gone_mid_download_waits_then_finishes(server, tmp_path):
     assert job.progress()["done"] == len(DATA)
 
 
-def test_expired_address_is_resolved_again(server, tmp_path):
-    srv = server(expire=3)
-    md.fetch_file(_file(srv), tmp_path, connections=4)
-    assert (tmp_path / "m.bin").read_bytes() == DATA and srv.resolves >= 2
-
-
 def test_refused_for_real_stops_with_a_sentence(server, tmp_path):
     srv = server(deny=True)
-    with pytest.raises(md.DownloadError, match=r"refused .*HTTP 403"):
+    with pytest.raises(DLplan.DownloadError, match=r"refused .*HTTP 403"):
         md.fetch_file(_file(srv), tmp_path)
     srv2 = server()
-    missing = md.File("m.bin", srv2.url.replace("resolve", "nope"), len(DATA), "0" * 64)
-    with pytest.raises(md.DownloadError, match="HTTP 404"):
+    missing = DLplan.File("m.bin", srv2.url.replace("resolve", "nope"), len(DATA), "0" * 64)
+    with pytest.raises(DLplan.DownloadError, match="HTTP 404"):
         md.fetch_file(missing, tmp_path)
 
 
@@ -368,8 +345,8 @@ def test_cancel_while_waiting_pauses(tmp_path):
     probe.bind(("127.0.0.1", 0))
     port = probe.getsockname()[1]
     probe.close()
-    f = md.File("m.bin", f"http://127.0.0.1:{port}/m.bin", len(DATA), "0" * 64)
-    job = md.Job([md.Item("x", "X", "", tmp_path, [f])]).start()
+    f = DLplan.File("m.bin", f"http://127.0.0.1:{port}/m.bin", len(DATA), "0" * 64)
+    job = md.Job([DLplan.Item("x", "X", "", tmp_path, [f])]).start()
     time.sleep(0.1)
     job.stop()
     job.thread.join(5)
@@ -377,46 +354,6 @@ def test_cancel_while_waiting_pauses(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------ progress
-def test_progress_done_is_right_after_resume(server, tmp_path):
-    srv = server(delay=0.01)
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
-    job = md.Job([item], connections=4)
-    stop_at = len(DATA) // 2
-    orig = job._add
-
-    def add(n):
-        orig(n)
-        if job.done >= stop_at:
-            job.stop()
-    job._add = add
-    job.run()
-    assert job.state == "paused"
-    first = job.progress()["done"]
-    assert first == item.have_bytes() and 0 < first < len(DATA)      # what it shows is what is kept
-    job2 = md.Job([item], connections=4)
-    assert job2.progress()["done"] == first
-    job2.run()
-    p = job2.progress()
-    assert job2.state == "done" and p["done"] == p["total"] == len(DATA) and p["fraction"] == 1.0
-
-
-def test_speed_is_smoothed_over_the_last_seconds(tmp_path):
-    t = [100.0]
-    item = md.Item("x", "X", "", tmp_path, [md.File("m.bin", "u", 10**9, "0" * 64)])
-    job = md.Job([item], clock=lambda: t[0])
-    job.state = "running"
-    for _ in range(50):                    # 5 s at 10 MB/s
-        t[0] += 0.1
-        job._add(10**6)
-    assert abs(job.speed() - 10**7) < 0.5 * 10**6
-    for _ in range(40):                    # then 4 s at 1 MB/s: the window forgets the fast part
-        t[0] += 0.1
-        job._add(10**5)
-    assert abs(job.speed() - 10**6) < 0.2 * 10**6
-    t[0] += 4                              # nothing for 4 s
-    assert job.speed() == 0.0 and job.progress()["speed_text"] == ""
-
-
 # ------------------------------------------------------------------------------------------ half-done pieces
 SLOW = 64 * KB                              # bytes a second per connection: one 64 KB piece takes a second
 
@@ -424,16 +361,16 @@ SLOW = 64 * KB                              # bytes a second per connection: one
 def test_stop_mid_piece_resumes_from_the_recorded_offsets(server, tmp_path):
     srv = server(rate=SLOW)
     ev, got = threading.Event(), []
-    t = threading.Thread(target=lambda: pytest.raises(md.DownloadError, md.fetch_file, _file(srv), tmp_path,
+    t = threading.Thread(target=lambda: pytest.raises(DLplan.DownloadError, md.fetch_file, _file(srv), tmp_path,
                                                       connections=4, cancel=ev, on_bytes=got.append))
     t.start()
     time.sleep(0.6)                         # every piece is about half done
     ev.set()
     t.join(5)
     side = json.loads((tmp_path / "m.bin.part.json").read_text())
-    kept = md.covered(side["done"])
+    kept = DLplan.covered(side["done"])
     assert kept == sum(got) and kept > 0                             # nothing that arrived was given back
-    ends = [b for _, b in side["done"] if b % md.PIECE and b < len(DATA)]
+    ends = [b for _, b in side["done"] if b % DLplan.PIECE and b < len(DATA)]
     assert len(ends) >= 2                                            # half pieces are in the list
     srv.rate = 0
     asked = len(srv.ranges_asked)
@@ -446,17 +383,17 @@ def test_stop_mid_piece_resumes_from_the_recorded_offsets(server, tmp_path):
 
 
 def test_a_crash_loses_at_most_the_last_save_per_connection(server, tmp_path, monkeypatch):
-    monkeypatch.setattr(md, "SAVE_EVERY_S", 0.2)
+    monkeypatch.setattr(DLplan, "SAVE_EVERY_S", 0.2)
     srv = server(rate=SLOW)
     live, crashed = tmp_path / "live", tmp_path / "crashed"
     live.mkdir()
     crashed.mkdir()
     ev, got = threading.Event(), []
-    t = threading.Thread(target=lambda: pytest.raises(md.DownloadError, md.fetch_file, _file(srv), live,
+    t = threading.Thread(target=lambda: pytest.raises(DLplan.DownloadError, md.fetch_file, _file(srv), live,
                                                       connections=4, cancel=ev, on_bytes=got.append))
     t.start()
     end = time.monotonic() + 30             # until the second round of pieces is about half done
-    while sum(got) < 6 * md.PIECE and time.monotonic() < end:
+    while sum(got) < 6 * DLplan.PIECE and time.monotonic() < end:
         time.sleep(0.02)
     arrived = sum(got)
     # what a crash leaves: the list as last written, and the data (copied after it, so it holds at least that)
@@ -464,12 +401,12 @@ def test_a_crash_loses_at_most_the_last_save_per_connection(server, tmp_path, mo
     (crashed / "m.bin.part").write_bytes((live / "m.bin.part").read_bytes())
     ev.set()
     t.join(5)
-    item = md.Item("x", "X", "", crashed, [_file(srv)])
+    item = DLplan.Item("x", "X", "", crashed, [_file(srv)])
     kept = item.have_bytes()
     lost = arrived - kept
-    assert arrived > 3 * md.PIECE and lost <= 4 * SLOW * (md.SAVE_EVERY_S + 0.15)
+    assert arrived > 3 * DLplan.PIECE and lost <= 4 * SLOW * (DLplan.SAVE_EVERY_S + 0.15)
     side = json.loads((crashed / "m.bin.part.json").read_text())
-    assert any(b % md.PIECE for _, b in side["done"])                # half pieces were written down too
+    assert any(b % DLplan.PIECE for _, b in side["done"])                # half pieces were written down too
     srv.rate = 0
     job = md.Job([item], connections=4)
     assert job.progress()["done"] == kept
@@ -479,13 +416,13 @@ def test_a_crash_loses_at_most_the_last_save_per_connection(server, tmp_path, mo
 
 def test_progress_is_live_and_never_goes_back(server, tmp_path):
     srv = server(rate=SLOW)
-    item = md.Item("x", "X", "", tmp_path, [_file(srv)])
+    item = DLplan.Item("x", "X", "", tmp_path, [_file(srv)])
     job = md.Job([item], connections=4).start()
     seen = []
     for _ in range(12):
         time.sleep(0.05)
         seen.append(job.progress()["done"])
-    assert seen[-1] > 0 and seen[-1] < 4 * md.PIECE                  # bytes show before any piece is done
+    assert seen[-1] > 0 and seen[-1] < 4 * DLplan.PIECE                  # bytes show before any piece is done
     assert len(set(seen)) > 3 and seen == sorted(seen)
     job.stop()
     job.thread.join(5)

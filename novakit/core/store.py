@@ -1,4 +1,4 @@
-"""Nova's local database: conversations, searchable history, tasks, notices, seen items, state.
+"""Nova's local database: conversations, searchable history, tasks, notices, seen items, state, and memory.
 
 One SQLite file (WAL mode) at ~/Library/Application Support/Nova/nova.db. Safe to share one
 Store between threads (one connection guarded by a lock); other processes (the UI server) can
@@ -13,7 +13,6 @@ persistence/sqlite/conversation/_store/search.py).
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import threading
 import time
@@ -22,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 from novakit.core import meetings, paths
+from novakit.core.store_schema import SCHEMA, or_relaxed, sanitize_fts5_query
 
 
 ROLES = ("user", "nova", "event", "tool")
@@ -31,136 +31,9 @@ INTERACTIVE_SOURCES = ("voice", "typed")
 DEMOTED_SCORE = 0.5       # bm25 is negative (lower is better): halving it ranks a demoted hit lower
 TASK_STATUSES = ("active", "waiting_on_user", "done", "dropped")
 NOTICE_KINDS = ("brief", "alert", "nudge", "update")
+GENERAL_NOTICE = "update"      # what a notice of any other kind is kept as (it is never dropped)
 URGENCIES = ("low", "normal", "urgent")
 _TASK_FIELDS = ("title", "details", "status", "source", "due_at")
-
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS sessions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    started_at TEXT NOT NULL,
-    ended_at TEXT,
-    title TEXT NOT NULL DEFAULT '',
-    summary TEXT NOT NULL DEFAULT '',
-    reflected INTEGER NOT NULL DEFAULT 0,
-    parent_id INTEGER,
-    source TEXT NOT NULL DEFAULT 'voice'
-);
-CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id INTEGER NOT NULL REFERENCES sessions(id),
-    ts TEXT NOT NULL,
-    role TEXT NOT NULL,
-    text TEXT NOT NULL DEFAULT '',
-    meta TEXT
-);
-CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
-
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-    text, content='messages', content_rowid='id', tokenize='porter unicode61'
-);
-CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
-END;
-CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.id, old.text);
-    INSERT INTO messages_fts(rowid, text) VALUES (new.id, new.text);
-END;
-
-CREATE VIRTUAL TABLE IF NOT EXISTS sessions_fts USING fts5(
-    title, summary, content='sessions', content_rowid='id', tokenize='porter unicode61'
-);
-CREATE TRIGGER IF NOT EXISTS sessions_ai AFTER INSERT ON sessions BEGIN
-    INSERT INTO sessions_fts(rowid, title, summary) VALUES (new.id, new.title, new.summary);
-END;
-CREATE TRIGGER IF NOT EXISTS sessions_ad AFTER DELETE ON sessions BEGIN
-    INSERT INTO sessions_fts(sessions_fts, rowid, title, summary)
-        VALUES ('delete', old.id, old.title, old.summary);
-END;
-CREATE TRIGGER IF NOT EXISTS sessions_au AFTER UPDATE OF title, summary ON sessions BEGIN
-    INSERT INTO sessions_fts(sessions_fts, rowid, title, summary)
-        VALUES ('delete', old.id, old.title, old.summary);
-    INSERT INTO sessions_fts(rowid, title, summary) VALUES (new.id, new.title, new.summary);
-END;
-
-CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    details TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'active',
-    source TEXT NOT NULL DEFAULT 'nova',
-    due_at TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    done_at TEXT
-);
-CREATE TABLE IF NOT EXISTS notices (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    ts TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    title TEXT NOT NULL,
-    body TEXT NOT NULL DEFAULT '',
-    urgency TEXT NOT NULL DEFAULT 'normal',
-    meta TEXT,
-    delivered_via TEXT,
-    delivered_at TEXT,
-    read_at TEXT
-);
-CREATE TABLE IF NOT EXISTS seen (
-    source TEXT NOT NULL,
-    item_id TEXT NOT NULL,
-    ts TEXT NOT NULL,
-    PRIMARY KEY (source, item_id)
-);
-CREATE TABLE IF NOT EXISTS state (
-    key TEXT PRIMARY KEY,
-    value TEXT,
-    updated_at TEXT NOT NULL
-);
-"""
-
-# ---- FTS5 query sanitizing (adapted from Hermes) -------------------------------------------
-MAX_FTS5_QUERY_CHARS = 500
-_FTS5_SPECIAL_RE = re.compile("[" + re.escape('+{}():"^@/#&|~[]<>,;!?$=\\\'%') + "]")
-_QUOTED_PHRASE_RE = re.compile(r'"[^"]*"')
-_TOKEN_RE = re.compile(r'"[^"]+"|\S+')
-
-
-def sanitize_fts5_query(query: str) -> str:
-    """Make free text safe for FTS5 MATCH: keep balanced quoted phrases, strip special
-    characters (an unquoted 'TODO: fix' would parse as column:term), drop dangling boolean
-    operators, and quote dotted or hyphenated terms so they match as phrases."""
-    query = (query or "")[:MAX_FTS5_QUERY_CHARS]
-    held: list[str] = []
-
-    def _hold(m: re.Match) -> str:
-        held.append(m.group(0))
-        return f"\x00Q{len(held) - 1}\x00"
-
-    s = _QUOTED_PHRASE_RE.sub(_hold, query).replace('"', " ")
-    s = _FTS5_SPECIAL_RE.sub(" ", s)
-    s = re.sub(r"\*+", "*", s)
-    s = re.sub(r"(^|\s)\*", r"\1", s)
-    s = re.sub(r"(?i)^(AND|OR|NOT|NEAR)\b\s*", "", s.strip())
-    s = re.sub(r"(?i)\s+(AND|OR|NOT|NEAR)\s*$", "", s.strip())
-    s = re.sub(r"\b(\w+(?:[._-]\w+)+)\b", r'"\1"', s)
-    for i, q in enumerate(held):
-        s = s.replace(f"\x00Q{i}\x00", q)
-    return " ".join(s.split())
-
-
-def _or_relaxed(query: str) -> str | None:
-    """The implicit-AND query rewritten as any-term OR, or None when it cannot relax."""
-    units = []
-    for tok in _TOKEN_RE.findall(query):
-        up = tok.upper()
-        if up in ("OR", "NOT"):
-            return None
-        if up != "AND":
-            units.append(tok)
-    return " OR ".join(units) if len(units) >= 2 else None
 
 
 def now_iso() -> str:
@@ -189,10 +62,12 @@ class Store:
                         raise
                     time.sleep(0.02 * (attempt + 1))
             self._db.execute("PRAGMA foreign_keys=ON")
-            self._db.executescript(_SCHEMA + meetings.SCHEMA)
-            # a deleted meeting leaves none of its words behind in the search index or in free pages
-            if not self._db.execute("SELECT 1 FROM meeting_lines_fts_config WHERE k = 'secure-delete'").fetchone():
-                self._db.execute("INSERT INTO meeting_lines_fts(meeting_lines_fts, rank) VALUES ('secure-delete', 1)")
+            self._db.executescript(SCHEMA + meetings.SCHEMA)
+            # a deleted meeting, a forgotten memory or a wiped line leaves none of its words behind in the search index
+            # or in free pages
+            for fts in ("meeting_lines_fts", "memories_fts", "messages_fts", "sessions_fts"):
+                if not self._db.execute(f"SELECT 1 FROM {fts}_config WHERE k = 'secure-delete'").fetchone():
+                    self._db.execute(f"INSERT INTO {fts}({fts}, rank) VALUES ('secure-delete', 1)")
             self._db.execute("PRAGMA secure_delete=ON")
             self._migrate()
 
@@ -201,15 +76,17 @@ class Store:
         defaults), so old rows keep every value and an older Nova can still read the file. Runs
         inside BEGIN IMMEDIATE and re-checks the columns, so two processes opening the same file
         at once cannot both add a column."""
-        want = (("parent_id", "INTEGER"), ("source", "TEXT NOT NULL DEFAULT 'voice'"))
-        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
-        if any(c not in cols for c, _ in want):
+        for table, want in (("sessions", (("parent_id", "INTEGER"), ("source", "TEXT NOT NULL DEFAULT 'voice'"))),
+                            ("memories", (("ends_at", "TEXT"), ("private", "INTEGER NOT NULL DEFAULT 0")))):
+            cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+            if all(c in cols for c, _ in want):
+                continue
             self._db.execute("BEGIN IMMEDIATE")
             try:
-                cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
+                cols = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
                 for col, decl in want:
                     if col not in cols:
-                        self._db.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+                        self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
                 self._db.execute("COMMIT")
             except Exception:
                 self._db.execute("ROLLBACK")
@@ -219,8 +96,11 @@ class Store:
     # ---- helpers ------------------------------------------------------------------------
     @contextmanager
     def transaction(self):
-        """Everything inside is written together or not at all."""
+        """Everything inside is written together or not at all. A transaction inside another is part of the outer one."""
         with self._lock:
+            if self._db.in_transaction:
+                yield
+                return
             self._db.execute("BEGIN IMMEDIATE")
             try:
                 yield
@@ -232,7 +112,7 @@ class Store:
     def fts_rows(self, sql: str, query: str, limit: int, relax: bool = True) -> list[dict]:
         """Runs a search statement whose arguments are (match, limit): every word first, then (relax) any of them."""
         q = sanitize_fts5_query(query)
-        for match in (q, _or_relaxed(q) if relax else None):
+        for match in (q, or_relaxed(q) if relax else None):
             try:
                 if match and (rows := self._all(sql, (match, limit))):
                     return rows
@@ -281,6 +161,22 @@ class Store:
             source = row["source"] if row else None
         return self._exec("INSERT INTO sessions(started_at, parent_id, source) VALUES (?,?,?)",
                           (now_iso(), parent_id or None, source or "voice")).lastrowid
+
+    WIPED = "[forgotten on request]"
+
+    def wipe_messages(self, ids: list[int]) -> int:
+        """Replaces the text of these messages for good (the search index follows); for forgetting on request."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return 0
+        return self._exec(f"UPDATE messages SET text = ?, meta = NULL WHERE id IN ({','.join('?' for _ in ids)}) "
+                          "AND text != ?", [self.WIPED, *ids, self.WIPED]).rowcount
+
+    def clear_summaries(self, sids: list[int]) -> None:
+        """Empties the title and summary of these conversations (for forgetting on request); a later learning step may
+        write new ones."""
+        for sid in sids or []:
+            self._exec("UPDATE sessions SET title = '', summary = '' WHERE id = ?", (int(sid),))
 
     def end_session(self, sid: int, title: str | None = None, summary: str | None = None) -> None:
         """Marks the session ended (first call wins for the end time) and sets title/summary."""
@@ -365,7 +261,7 @@ class Store:
         return [self._meta_out(r) for r in list(reversed(before)) + rest]
 
     def search(self, query: str, limit: int = 8, session_id: int | None = None,
-               roles: tuple[str, ...] = ("user", "nova", "event")) -> list[dict]:
+               roles: tuple[str, ...] = ("user", "nova", "event"), skip: int | None = None) -> list[dict]:
         """FTS5 search over message text and session titles/summaries. Best matches first,
         newest first on ties. Each hit: session_id, message_id (None for a summary hit), ts,
         role ('summary' for a summary hit), snippet, session_title, root_id (the chain the
@@ -373,22 +269,26 @@ class Store:
         All terms must match; if that finds nothing, any term may match.
         Across conversations: one hit per conversation chain, so a conversation split by
         compaction counts once, and scheduled or agent check-in sessions rank lower. With
-        session_id: every hit inside that conversation's whole chain."""
+        session_id: every hit inside that conversation's whole chain. skip: a conversation (its whole chain) left out,
+        before the any-term retry, so a question never only finds itself."""
         q = sanitize_fts5_query(query)
         if not q:
             return []
-        hits = self._search_once(q, limit, session_id, roles)
-        if not hits and (relaxed := _or_relaxed(q)):
-            hits = self._search_once(relaxed, limit, session_id, roles)
+        hits = self._search_once(q, limit, session_id, roles, skip)
+        if not hits and (relaxed := or_relaxed(q)):
+            hits = self._search_once(relaxed, limit, session_id, roles, skip)
         return hits
 
     def _search_once(self, q: str, limit: int, session_id: int | None,
-                     roles: tuple[str, ...]) -> list[dict]:
+                     roles: tuple[str, ...], skip: int | None = None) -> list[dict]:
         scan = max(limit * 4, 20)
         chain = self.lineage(session_id) if session_id else []
+        out_ids = self.lineage(skip) if skip else []
         role_sql = f" AND m.role IN ({','.join('?' for _ in roles)})" if roles else ""
         sess_sql = f" AND m.session_id IN ({','.join('?' for _ in chain)})" if chain else ""
-        args: list[Any] = [q, *roles, *chain, scan]
+        skip_sql = f" AND m.session_id NOT IN ({','.join('?' for _ in out_ids)})" if out_ids else ""
+        skip_sum = f" AND s.id NOT IN ({','.join('?' for _ in out_ids)})" if out_ids else ""
+        args: list[Any] = [q, *roles, *chain, *out_ids, scan]
         try:
             msg_rows = self._all(
                 "SELECT m.session_id, m.id AS message_id, m.ts, m.role, "
@@ -396,7 +296,7 @@ class Store:
                 "s.title AS session_title, s.source AS source, bm25(messages_fts) AS score "
                 "FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid "
                 "JOIN sessions s ON s.id = m.session_id "
-                f"WHERE messages_fts MATCH ?{role_sql}{sess_sql} "
+                f"WHERE messages_fts MATCH ?{role_sql}{sess_sql}{skip_sql} "
                 "ORDER BY score ASC, m.id DESC LIMIT ?", args)
             sum_rows = [] if session_id else self._all(
                 "SELECT s.id AS session_id, NULL AS message_id, COALESCE(s.ended_at, s.started_at) AS ts, "
@@ -405,7 +305,7 @@ class Store:
                 "ELSE s.title END AS snippet, "
                 "s.title AS session_title, s.source AS source, bm25(sessions_fts) AS score "
                 "FROM sessions_fts JOIN sessions s ON s.id = sessions_fts.rowid "
-                "WHERE sessions_fts MATCH ? ORDER BY score ASC, s.id DESC LIMIT ?", (q, scan))
+                f"WHERE sessions_fts MATCH ?{skip_sum} ORDER BY score ASC, s.id DESC LIMIT ?", (q, *out_ids, scan))
         except sqlite3.OperationalError:
             return []
         roots: dict[int, int] = {}
@@ -479,9 +379,9 @@ class Store:
     def add_notice(self, kind: str, title: str, body: str, urgency: str = "normal",
                    meta: dict | None = None) -> int:
         if kind not in NOTICE_KINDS:
-            raise ValueError(f"kind must be one of {NOTICE_KINDS}")
+            kind = GENERAL_NOTICE
         if urgency not in URGENCIES:
-            raise ValueError(f"urgency must be one of {URGENCIES}")
+            urgency = "normal"
         return self._exec("INSERT INTO notices(ts, kind, title, body, urgency, meta) VALUES (?,?,?,?,?,?)",
                           (now_iso(), kind, title, body or "", urgency, self._meta_in(meta))).lastrowid
 

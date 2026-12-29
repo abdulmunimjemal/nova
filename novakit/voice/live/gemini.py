@@ -326,9 +326,6 @@ class GeminiLiveSession:
         self._send_json({"realtimeInput": {"audio": {
             "mimeType": f"audio/pcm;rate={rate}", "data": base64.b64encode(pcm_chunk).decode("ascii")}}})
 
-    def send_audio_end(self) -> None:
-        self._send_json({"realtimeInput": {"audioStreamEnd": True}})
-
     def send_frame(self, frame: Frame, *, wait: bool = False) -> bool:
         """JPEG frame with the 1 fps cap. False when dropped by the cap (wait=False)."""
         min_interval = self.config.clamped_min_frame_interval()

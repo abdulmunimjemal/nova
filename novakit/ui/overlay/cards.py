@@ -13,6 +13,7 @@ from AppKit import (
 from Foundation import NSMakeRect
 
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 from novakit.ui.overlay import paint
 from novakit.ui.overlay.drawing_layers import color_of
 from novakit.ui.overlay.paint import TEXT, TEXT2, ns, tap
@@ -82,7 +83,7 @@ def _add_header(card, icon, accent, y):
 def answer_text(text, accent):
     """The answer's Markdown subset as an attributed string (no live links: the brain removed them)."""
     writer = _AnswerWriter(accent)
-    blocks = K.answer_blocks(text)
+    blocks = KC.answer_blocks(text)
     for k, block in enumerate(blocks):
         writer.block(block)
         if k < len(blocks) - 1:
@@ -124,7 +125,7 @@ class _AnswerWriter:
     def _inline(self, text, para, plain=None):
         """Text with **bold**, *italic* and `code` runs; plain is the font of the rest."""
         fonts = {"bold": self.bold, "italic": self.italic, "code": self.mono}
-        for run, style in K.inline_runs(text):
+        for run, style in KC.inline_runs(text):
             self._add(run, fonts.get(style, plain or self.base), para, self.color,
                       self.code_background if style == "code" else None)
 
@@ -258,23 +259,12 @@ def card_size(item):
     """The card's real size (measured): answers grow to the text, scrolling past 420 pt."""
     spec = item["spec"]
     text = spec.get("text") or ""
-    if spec["shape"] == "answer":
-        th = text_height(answer_text(text, color_of(spec)), K.ANSWER_WIDTH - 28)
-        return (K.ANSWER_WIDTH, min(K.ANSWER_MAX_HEIGHT, th + 40 + 14))
-    tw, th = paint.measure(text, 12.5, K.CARD_WIDTH - 36)
-    return (min(K.CARD_WIDTH + 20, max(120.0, tw + 36)), th + 22 + K.CARD_HEADER)
+    if spec["shape"] != "answer":
+        return KC.card_size(text, paint.measure)
+    th = text_height(answer_text(text, color_of(spec)), K.ANSWER_WIDTH - 28)
+    return (K.ANSWER_WIDTH, min(K.ANSWER_MAX_HEIGHT, th + 40 + 14))
 
 
 def card_rect(item, bounds):
     """The card's global rect on the display with these bounds."""
-    spec, size = item["spec"], card_size(item)
-    ax, ay = item["place"]["anchor"][:2]
-    if spec["shape"] != "answer":
-        return K.place_card(size, (ax - 1, ay - 1, 2, 2), bounds, margin=8, top_inset=8)
-    if not spec.get("nums") and not spec.get("el"):
-        near = None
-    elif item.get("on_element"):
-        near = item["place"]["rect"]
-    else:
-        near = (ax, ay, 0, 0)
-    return K.place_card(size, near, bounds)
+    return KC.card_rect(item, card_size(item), bounds)

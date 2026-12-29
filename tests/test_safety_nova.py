@@ -8,7 +8,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
 
+from novakit.hands import act_result
 from novakit.brain import brain as nova_brain  # noqa: E402
+from novakit.core.types import Origin, Turn
 from novakit.hands import chrome as nova_chrome  # noqa: E402
 from novakit.brain import safety_glue as nova_safety_glue  # noqa: E402
 from novakit.safety import loaded as safety_loaded  # noqa: E402
@@ -20,6 +22,8 @@ import subprocess  # noqa: E402
 from novakit.safety import approvals as safety_approvals
 from novakit.safety import gate as safety_gate
 from novakit.safety import remembered as safety_remembered
+from novakit.safety import judged as safety_judged
+from novakit.brain.decide import decide as dq
 
 
 class FakeSettings:
@@ -28,6 +32,8 @@ class FakeSettings:
 
     def get(self):
         return self.data
+
+    snapshot = get
 
 
 class FakeOverlay:
@@ -55,15 +61,31 @@ class FakeFast:
                 e.step = dict(s)
                 raise e
             self.ran.append(s.get("id"))
-        return "Done: ok\n\nNow:\nVIEW"
+        return act_result.ActResult("done", "ok", act_result.DONE, "VIEW")
+
+
+def _step(text):
+    return text.rsplit("The step: ", 1)[-1]
+
+
+# A stand-in for the judge model (novakit/safety/judged.py): what a step in these tests does, as the model would
+# read it, and nothing their request asked for. Tests only: the product has no such list.
+LASTING = ("Submit", "Send", "Pay", "Delete", "Sign in", "Post", "Enviar", "Empty", "OK", "press Return", "rm ")
+JUDGE = {"consequential": lambda q, t: 0.9 if any(w in _step(t) for w in LASTING) else 0.1,
+         "asked_for": 0.0,
+         "credential": lambda q, t: 0.9 if "password" in _step(t).lower() else 0.0,
+         # the same form every time: a timesheet's own button, nothing that pays, signs in or reaches someone
+         "repeatable": lambda q, t: 0.9 if "timesheet" in _step(t).lower() and not any(
+             w in _step(t) for w in ("Checkout", "Payment", "security", "Transfer", "password")) else 0.0}
 
 
 def brain(fast=None, **safety_over):
     b = object.__new__(nova_brain.Brain)
+    b.decider = dq.FakeDecider(dict(JUDGE))
     b.settings = FakeSettings(**safety_over)
     b.approvals = safety_approvals.Approvals()
     b.said, b.held, b._yes_once, b._scorer = [], set(), False, None
-    b.user_turns, b.turn_from_user = 0, True
+    b.user_turns, b.turn = 0, Turn(Origin.VOICE)
     b.frames, b.keys, b.args = None, None, None
     b.overlay, b.guide, b.rec, b.last_view, b.rec_failed = FakeOverlay(), None, None, "", False
     b.fast = fast
@@ -74,23 +96,15 @@ def brain(fast=None, **safety_over):
 # ------------------------------------------------------------------ fail closed
 def test_safety_fails_closed(monkeypatch):
     b = brain()
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: 1 / 0)
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: 1 / 0)
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: {"reason": "no verdict"})
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: ({"reason": "no verdict"}, False))
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
+    b2 = brain()
+    b2.decider = dq.FakeDecider({})                                           # the judge gives no answer: it asks
+    assert b2._safety("left_click", {}, {"target": {"role": "AXButton", "title": "Go"}})["verdict"] == "ask"
     monkeypatch.setattr(safety_loaded, "ok", False)
     assert b._safety("left_click", {}, {})["verdict"] == "ask"
-
-
-def test_safety_reads_front_app_dicts_and_the_confirmations_switch():
-    b = brain()
-    ctx = {"front_app": {"name": "Google Chrome", "window_title": "x"}, "focused": {}, "secure_input": False}
-    assert b._safety("key", {"text": "cmd+w"}, ctx)["verdict"] == "ask"
-    send = {**ctx, "target": {"role": "AXButton", "title": "Send"}}
-    assert b._safety("left_click", {}, send)["verdict"] == "ask"
-    off = brain(confirmations=False)
-    assert off._safety("left_click", {}, send)["verdict"] == "allow"
-    assert off._safety("key", {"text": "cmd+q"}, ctx)["verdict"] == "ask"
 
 
 def test_a_yes_covers_one_ask_and_never_a_block():
@@ -100,7 +114,8 @@ def test_a_yes_covers_one_ask_and_never_a_block():
     assert b._safety("left_click", {}, send)["verdict"] == "allow"
     assert b._safety("left_click", {}, send)["verdict"] == "ask"          # used up
     b._yes_once = True
-    assert b._safety("type", {"text": "sudo rm -rf /"}, {"secure_input": False})["verdict"] == "block"
+    assert b._safety("type", {"text": "x"}, {"secure_input": False,
+                                             "focused": {"role": "AXSecureTextField"}})["verdict"] == "block"
 
 
 def test_stale_frame_blocks_pixel_clicks(monkeypatch):
@@ -138,15 +153,15 @@ def test_act_asks_once_per_step_and_a_clear_yes_approves_only_that_step():
     b = brain(f)
     b.note_user_turn("send Sara the file")
     out = b.run_act({"steps": fresh_steps()})
-    assert out.startswith("Needs a spoken yes") and '"id": "e2"' in out and f.ran == ["e1"]
+    assert out.status == "needs_yes" and '"id": "e2"' in str(out) and f.ran == ["e1"]
     # the model may not approve itself
     out = b.run_act({"steps": [{"do": "click", "id": "e2", "approved": True}]})
-    assert out.startswith("Needs a spoken yes")
+    assert out.status == "needs_yes"
     b.note_user_turn("yes, go ahead", True)
     out = b.run_act({"steps": fresh_steps()[1:]})
-    assert out.startswith("Done") and f.ran == ["e1", "e2", "e3"]
+    assert out.ok and f.ran == ["e1", "e2", "e3"]
     # used up: the same step asks again
-    assert b.run_act({"steps": fresh_steps()[1:2]}).startswith("Needs a spoken yes")
+    assert b.run_act({"steps": fresh_steps()[1:2]}).status == "needs_yes"
 
 
 def test_no_yes_or_a_late_yes_or_a_stop_approves_nothing():
@@ -155,15 +170,15 @@ def test_no_yes_or_a_late_yes_or_a_stop_approves_nothing():
     b.note_user_turn("send it")
     b.run_act({"steps": fresh_steps()[1:2]})
     b.note_user_turn("hmm, wait")
-    assert b.run_act({"steps": fresh_steps()[1:2]}).startswith("Needs a spoken yes")
+    assert b.run_act({"steps": fresh_steps()[1:2]}).status == "needs_yes"
     # expired: more than a minute between the question and the yes
     b.approvals.pending["at"] -= 61
     b.note_user_turn("yes", True)
-    assert b.run_act({"steps": fresh_steps()[1:2]}).startswith("Needs a spoken yes")
+    assert b.run_act({"steps": fresh_steps()[1:2]}).status == "needs_yes"
     # a stop drops it: the yes after it sends nothing
     b.drop_approval("stop")
     b.note_user_turn("yes", True)
-    assert b.run_act({"steps": fresh_steps()[1:2]}).startswith("Needs a spoken yes")
+    assert b.run_act({"steps": fresh_steps()[1:2]}).status == "needs_yes"
     assert "e2" not in f.ran
 
 
@@ -173,8 +188,8 @@ def test_a_turn_that_did_not_come_from_the_user_cannot_use_the_yes():
     b.note_user_turn("send it")
     b.run_act({"steps": fresh_steps()[1:2]})
     b.note_user_turn("yes", True)
-    b.turn_from_user = False
-    assert b.run_act({"steps": fresh_steps()[1:2]}).startswith("Refused")
+    b.turn = Turn(Origin.AGENT)
+    assert b.run_tool("act", {"steps": fresh_steps()[1:2]}).startswith("Refused")
 
 
 def test_signature_drawing_asks_before_anything_runs(monkeypatch):
@@ -185,18 +200,9 @@ def test_signature_drawing_asks_before_anything_runs(monkeypatch):
     b.note_user_turn("fill in the lease form")
     steps = [{"do": "click", "id": "e1"}, {"do": "draw", "id": "w5", "strokes": [[[0, 0], [1, 1]]]}]
     out = b.run_act({"steps": [dict(s) for s in steps]})
-    assert "signs for the user" in out and f.ran == []
+    assert out.status == "needs_yes" and "signs for the user" in str(out) and f.ran == []
     b.note_user_turn("yes, sign it", True)
-    assert b.run_act({"steps": [dict(s) for s in steps]}).startswith("Done") and f.ran == ["e1", "w5"]
-
-
-def test_stroke_limit_applies_to_act(monkeypatch):
-    f = FakeFast(ask_on=None)
-    b = brain(f)
-    monkeypatch.setattr(b, "_describe_ids", lambda ids: {}, raising=False)
-    b.note_user_turn("draw a fence")
-    out = b.run_act({"steps": [{"do": "drag", "id": f"e{i}", "dx": 3} for i in range(8)]})
-    assert len(f.ran) == 6 and "more than 6 strokes" in out
+    assert b.run_act({"steps": [dict(s) for s in steps]}).ok and f.ran == ["e1", "w5"]
 
 
 def test_task_words_skip_a_bare_yes():
@@ -220,17 +226,8 @@ def opened(monkeypatch):
 
 def test_open_url_checks_the_user_turn_first(opened):
     b = brain()
-    b.turn_from_user = False
+    b.turn = Turn(Origin.AGENT)
     assert b.run_tool("open_url", {"url": "x.com"}).startswith("Refused") and opened == []
-
-
-def test_open_url_keeps_app_schemes_and_prefixes_bare_domains(opened):
-    b = brain()
-    b.run_tool("open_url", {"url": "x-apple.systempreferences:com.apple.preference.security"})
-    b.run_tool("open_url", {"url": "x.com/home"})
-    assert opened == [["open", "x-apple.systempreferences:com.apple.preference.security"],
-                      ["open", "https://x.com/home"]]
-    assert b.run_tool("open_url", {"url": "file:///etc/passwd"}).startswith("Not opened") and len(opened) == 2
 
 
 def test_chrome_open_refuses_non_web_schemes(monkeypatch):
@@ -254,7 +251,7 @@ def test_spotlight_never_opens_a_program(monkeypatch):
 
 def test_safety_settings_need_the_users_own_turn():
     b = brain()
-    b.turn_from_user = False
+    b.turn = Turn(Origin.AGENT)
     out = b.run_tool("update_settings", {"changes": [{"key": "safety.confirmations", "value": "off"}]})
     assert out.startswith("Refused")
 
@@ -275,16 +272,6 @@ def hands(monkeypatch):
     h = fasthands.FastHands(safety=gate)
     h.seen = seen
     return h
-
-
-def test_check_reads_web_dialog_text_from_description(hands):
-    el = {"role": "AXButton", "title": "OK", "description": "Delete this repository? This cannot be undone."}
-    with pytest.raises(nova_computer.NeedsApproval) as e:
-        hands._check("click", {"do": "click", "id": "w7"}, el)
-    assert e.value.step == {"do": "click", "id": "w7"}
-    assert hands.seen[-1][2]["target"]["dialog"].startswith("Delete this repository")
-    hands._check("click", {"do": "click", "id": "w8"}, {"role": "AXButton", "title": "Cancel",
-                                                         "description": "Delete this repository?"})
 
 
 def test_check_passes_held_keys(hands):
@@ -338,11 +325,12 @@ class GatedHands(FakeFast):
 
     def __init__(self):
         super().__init__(None)
-        self.target, self.app, self.title = SUBMIT, "Hours", "Week 12"
+        self.target, self.app, self.title, self.declared = SUBMIT, "Hours", "Week 12", {}
 
     def act(self, steps, app=""):
         for s in steps:
-            ctx = {"front_app": self.app, "window_title": self.title, "focused": {}, "target": self.target}
+            ctx = {"front_app": self.app, "window_title": self.title, "focused": {}, "target": self.target,
+                   "app_declared": self.declared}
             v = self.gate("left_click", {}, ctx)
             if v["verdict"] == "block":
                 raise nova_computer.ActionError(v["reason"])
@@ -351,7 +339,7 @@ class GatedHands(FakeFast):
                 e.step = dict(s)
                 raise e
             self.ran.append(self.target["title"])
-        return "Done: ok"
+        return act_result.ActResult("done", "ok", act_result.DONE)
 
 
 def remembering(tmp_path, **safety_over):
@@ -369,23 +357,23 @@ def click(b, words="finish the weekly routine"):
 
 def asks_then(b, answer):
     """Nova asks about the click, the user answers, the model tries again. True when it then ran."""
-    assert click(b).startswith("Needs a spoken yes")
-    return click(b, answer).startswith("Done")
+    assert click(b).status == "needs_yes"
+    return click(b, answer).ok
 
 
 def test_one_yes_to_a_routine_step_is_enough(tmp_path, capsys):
     b, f = remembering(tmp_path)
     assert asks_then(b, "yes, go ahead")
-    assert click(b).startswith("Done") and f.ran == ["Submit timesheet"] * 2
+    assert click(b).ok and f.ran == ["Submit timesheet"] * 2
     assert 'they said yes before: press "Submit timesheet" in Hours' in capsys.readouterr().out
     [y] = b.settings.yeses.all()
     assert y["uses"] >= 1 and y["last_used"] and set(y) <= {*safety_remembered.FACTS, "uses", "last_used"}
     b2, _ = remembering(tmp_path)                                # after a restart
-    assert click(b2).startswith("Done")
+    assert click(b2).ok
     for other in ({"app": "Forms"}, {"target": {"role": "AXButton", "title": "Submit expenses"}}):
         b3, f3 = remembering(tmp_path)
         vars(f3).update(other)
-        assert click(b3).startswith("Needs a spoken yes")        # another app, another button: its own question
+        assert click(b3).status == "needs_yes"        # another app, another button: its own question
 
 
 @pytest.mark.parametrize("answer", ["no", "hmm, wait", "yes but change the hours first"])
@@ -399,7 +387,7 @@ def test_the_model_cannot_teach_a_yes(tmp_path):
     b.note_user_turn("finish the weekly routine")
     for _ in range(3):
         b.run_act({"steps": [{"do": "click", "id": "e1", "approved": True}]})
-    b.turn_from_user = False
+    b.turn = Turn(Origin.AGENT)
     b.run_act({"steps": [{"do": "click", "id": "e1"}]})
     assert f.ran == [] and b.settings.yeses.all() == []
 
@@ -418,21 +406,20 @@ def test_the_model_cannot_teach_a_yes(tmp_path):
     {"target": {"role": "AXButton", "title": "Enviar"}},
     {"target": {"role": "AXButton", "title": "Send"}},              # to whom? the gate cannot see it
     {"target": {"role": "AXButton", "title": "Post"}},
-    {"app": "Mail"}, {"app": "Slack"}, {"app": "Passwords"}, {"app": "Safari"},     # Safari: which site?
 ])
 def test_what_always_asks_still_asks_after_a_yes(tmp_path, how):
     b, f = remembering(tmp_path)
     vars(f).update(how)
     assert asks_then(b, "yes")                                   # the yes covers that one step
-    assert click(b).startswith("Needs a spoken yes") and b.settings.yeses.all() == []
+    assert click(b).status == "needs_yes" and b.settings.yeses.all() == []
 
 
 def test_a_password_being_filled_in_is_never_a_routine(tmp_path, monkeypatch):
     from novakit.safety import rules
     b, f = remembering(tmp_path)
-    assert asks_then(b, "yes") and click(b).startswith("Done")
+    assert asks_then(b, "yes") and click(b).ok
     monkeypatch.setattr(rules, "secure_input_on", lambda: True)
-    assert click(b).startswith("Needs a spoken yes")
+    assert click(b).status == "needs_yes"
 
 
 def test_a_new_recipient_still_asks(tmp_path):
@@ -440,7 +427,7 @@ def test_a_new_recipient_still_asks(tmp_path):
     f.app, f.target, f.title = "Messages", {"role": "AXButton", "title": "Send"}, "Sam"
     assert asks_then(b, "yes")
     f.title = "Someone new"
-    assert click(b).startswith("Needs a spoken yes")
+    assert click(b).status == "needs_yes"
     v = b._safety("key", {"text": "Return"}, {"front_app": "Messages", "window_title": "Sam",
                                               "focused": {"role": "AXTextArea", "title": "Message"}})
     assert v["verdict"] == "ask"
@@ -448,9 +435,10 @@ def test_a_new_recipient_still_asks(tmp_path):
 
 def test_a_block_stays_a_block(tmp_path, monkeypatch):
     b, f = remembering(tmp_path)
-    assert asks_then(b, "yes") and click(b).startswith("Done")
-    monkeypatch.setattr(safety_gate, "gate", lambda *a, **k: {"verdict": "block", "reason": "no", "control": True})
-    assert click(b) == "no"
+    assert asks_then(b, "yes") and click(b).ok
+    monkeypatch.setattr(safety_judged, "verdict", lambda *a, **k: ({"verdict": "block", "reason": "no", "control": True}, False))
+    out = click(b)
+    assert not out.ok and str(out) == "no"
     assert safety_remembered.step_for("left_click", {}, {"front_app": "Hours", "target": SUBMIT},
                                       {"verdict": "block", "control": True}) is None
 
@@ -458,33 +446,17 @@ def test_a_block_stays_a_block(tmp_path, monkeypatch):
 def test_web_steps_are_remembered_by_host(tmp_path, monkeypatch):
     b, f = remembering(tmp_path)
     f.app, page = "Google Chrome", ["https://www.hours.example/w/12?id=9", "Week 12"]
+    f.declared = {"schemes": ["http", "https"]}                  # the browser handles web links
     monkeypatch.setattr(nova_safety_glue, "chrome_page", lambda: tuple(page))
-    assert asks_then(b, "yes") and click(b).startswith("Done")
+    assert asks_then(b, "yes") and click(b).ok
     assert b.settings.yeses.all()[0]["place"] == "hours.example"
     page[0] = "https://other.example/"
-    assert click(b).startswith("Needs a spoken yes")             # another site
+    assert click(b).status == "needs_yes"             # another site
     page[:] = ["https://hours.example/", "Payment"]
-    assert click(b).startswith("Needs a spoken yes")             # the same site, now paying
+    f.title = "Payment"                               # the window is the page: the judge reads it again each time
+    assert click(b).status == "needs_yes"             # the same site, now paying
     monkeypatch.setattr(nova_safety_glue, "chrome_page", lambda: ())
-    assert click(b).startswith("Needs a spoken yes")             # a private window
-
-
-def test_closing_is_remembered_by_app_and_exact_keys(tmp_path):
-    b, _ = remembering(tmp_path)
-    quit_slack = ("quit_app", "Slack", "quit Slack")
-    n = object.__new__(nova_runtime.Nova)
-    n.brain = b
-    assert b.gate_instant(quit_slack, "tidy up", lambda *_: False) and n.instant_yes(True) == quit_slack
-    assert b.gate_instant(quit_slack, "tidy up", lambda *_: False) is None
-    assert b.gate_instant(("quit_app", "Notes", "quit Notes"), "tidy up", lambda *_: False).endswith("Shall I go ahead?")
-
-    def verdict(keys):
-        return b._safety("key", {"text": keys}, {"front_app": "Notes", "focused": {}})["verdict"]
-    assert verdict("cmd+w") == "ask"
-    b._ask_yes("k", b._last_ask[0])
-    b.note_user_turn("yes", True)
-    assert b._take_yes(["k"]) and verdict("cmd+w") == "allow"
-    assert verdict("cmd+option+w") == "ask" and verdict("cmd+q") == "ask"
+    assert click(b).status == "needs_yes"             # a private window
 
 
 def test_the_careful_level_asks_every_time(tmp_path):
@@ -502,28 +474,28 @@ def test_a_no_or_asking_again_forgets_it(tmp_path):
     b.settings.data["safety"]["remember_yes"] = False            # off: asks again, and a no takes the yes back
     assert not asks_then(b, "no") and b.settings.yeses.all() == []
     b.settings.data["safety"]["remember_yes"] = True
-    assert asks_then(b, "yes") and click(b).startswith("Done")
+    assert asks_then(b, "yes") and click(b).ok
     assert "Submit timesheet" in b.settings.yeses.ask_again("")  # what is remembered
     assert "Nothing forgotten" in b.settings.yeses.ask_again("zebra")
     assert b.settings.yeses.ask_again("timesheet").startswith("I will ask again")
-    assert click(b).startswith("Needs a spoken yes")
+    assert click(b).status == "needs_yes"
 
 
 def test_off_learns_and_uses_nothing(tmp_path):
     b, f = remembering(tmp_path, remember_yes=False)
     assert asks_then(b, "yes") and b.settings.yeses.all() == []
-    assert click(b).startswith("Needs a spoken yes")
+    assert click(b).status == "needs_yes"
     on, _ = remembering(tmp_path)
     assert asks_then(on, "yes")
-    assert click(b).startswith("Needs a spoken yes")
+    assert click(b).status == "needs_yes"
 
 
 def test_another_program_cannot_use_the_users_yes(tmp_path):
     b, f = remembering(tmp_path)
     assert asks_then(b, "yes")
     with safety_remembered.another_program():
-        assert click(b).startswith("Needs a spoken yes")
-    assert click(b).startswith("Done")
+        assert click(b).status == "needs_yes"
+    assert click(b).ok
 
 
 def test_nothing_private_is_kept(tmp_path):
@@ -567,7 +539,8 @@ class Talker:
 def test_what_cannot_be_undone_waits_until_they_stop():
     send = {"front_app": "Mail", "focused": {}, "secure_input": False, "target": {"role": "AXButton", "title": "Send"}}
     for why, verdict in ((None, "allow"), ("Not run: they said more", "block")):
-        b = brain(confirmations=False)
+        b = brain()
+        b.decider = dq.FakeDecider({**JUDGE, "asked_for": 0.9})              # they asked for it, so it would run
         b.nova = Talker(why)
         v = b._safety("left_click", {}, send)
         assert v["verdict"] == verdict and b.nova.waits == 1

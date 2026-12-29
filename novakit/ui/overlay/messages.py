@@ -5,7 +5,9 @@ from __future__ import annotations
 import math
 import re
 
+from novakit.safety import drawing as drawing_rules
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 
 LABEL_MAX = 60
 MAX_SECONDS = 30.0
@@ -92,9 +94,9 @@ def clean_spec(spec):
     if text is not None:
         text = str(text)
         text = text.strip() if shape in ("card", "answer") else " ".join(text.split())
-        if not text or len(text) > TEXT_MAX.get(shape, 120) or K.asks_for_secret(text):
+        if not text or len(text) > TEXT_MAX.get(shape, 120) or drawing_rules.asks_for_secret(text):
             return None
-        out["text"] = K.strip_links(text)
+        out["text"] = drawing_rules.strip_links(text)
     elif shape in ("label", "card", "text", "answer"):
         return None
     name = spec.get("name")
@@ -108,7 +110,7 @@ def clean_spec(spec):
         out["color"] = str(spec["color"]).lower()
     icon = spec.get("icon")
     if icon is not None:
-        if not isinstance(icon, str) or not _ICON.fullmatch(icon) or icon in K.REFUSED_ICONS:
+        if not isinstance(icon, str) or not _ICON.fullmatch(icon) or icon in drawing_rules.REFUSED_ICONS:
             return None
         out["icon"] = icon
     for key, lo, hi in (("width", 1, 24), ("speed", 50, 4000), ("step", 1, 99)):
@@ -117,7 +119,7 @@ def clean_spec(spec):
             if v is None or not lo <= v <= hi:
                 return None
             out[key] = v
-    for key in ("keep", "straight", "legacy"):
+    for key in ("keep", "straight"):
         if spec.get(key):
             out[key] = True
     if spec.get("life") is not None:
@@ -148,10 +150,8 @@ def _point(obj):
 
 
 def _highlight(obj):
-    vals = _nums(obj, "x", "y", "w", "h")
-    if vals is None or vals[2] <= 0 or vals[3] <= 0:
-        return None
-    return {**dict(zip(("x", "y", "w", "h"), vals)), **_label_and_time(obj)}
+    r = _rect4(obj)
+    return None if r is None else {**r, **_label_and_time(obj)}
 
 
 def _circle(obj):
@@ -220,13 +220,13 @@ def _settings(obj):
 
 
 def _status(obj):
-    return {"state": str(obj.get("state") or "")[:20], "text": K.fit(obj["text"], 28) if obj.get("text") else None}
+    return {"state": str(obj.get("state") or "")[:20], "text": KC.fit(obj["text"], 28) if obj.get("text") else None}
 
 
 def _confirm(obj):
     if not obj.get("id") or not obj.get("summary"):
         return None
-    return {"id": str(obj["id"])[:64], "summary": K.fit(obj["summary"], 60), "seconds": _num(obj.get("seconds"))}
+    return {"id": str(obj["id"])[:64], "summary": KC.fit(obj["summary"], 60), "seconds": _num(obj.get("seconds"))}
 
 
 def _bubble(obj):
@@ -237,7 +237,7 @@ def _bubble(obj):
 
 
 def _notice(obj):
-    text = K.fit(obj.get("text") or "")
+    text = KC.fit(obj.get("text") or "")
     return {"text": text} if text else None
 
 

@@ -27,6 +27,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable
 
 from novakit.assistant import proactive as pro
+from novakit.assistant import proactive_signals as PS
 from novakit.assistant import todo as todo_mod
 from novakit.settings import catchup as catchup_settings
 
@@ -59,7 +60,7 @@ class Away:
         self._last, self._last_mono = clock(), mono()
         self._gaps: list[dict] = []
         self._saved_at = 0.0
-        self.changed = threading.Event()
+        self.changed: Callable[[], Any] = lambda: None    # a new gap: the catch-up looks at once
 
     def config(self) -> dict:
         return catchup_settings.config(self.settings) if self.settings is not None else \
@@ -79,7 +80,8 @@ class Away:
             if cfg["enabled"] and last and cfg["grace_s"] < now - last < 30 * 86400:
                 gap = {"start": last, "end": now, "reason": "off"}
                 self._gaps.append(gap)
-                self.changed.set()
+        if gap:
+            self.changed()
         self._save(now, force=True)
         return gap
 
@@ -96,8 +98,9 @@ class Away:
                 reason = "asleep" if dw - dm > min(60.0, dw / 2) else "away"
                 gap = {"start": prev, "end": now, "reason": reason}
                 self._gaps.append(gap)
-                self.changed.set()
             waiting = bool(self._gaps)
+        if gap:
+            self.changed()
         if not waiting:                 # while a gap waits to be collected, the stored heartbeat keeps its start
             self._save(now)
         return gap
@@ -191,25 +194,21 @@ def phrase(i: dict, now: datetime) -> str:
     return i.get("title") or "something"
 
 
-def _join(parts: list[str]) -> str:
-    if len(parts) == 1:
-        return parts[0]
-    return "; ".join(parts[:-1]) + "; and " + parts[-1]
+def _ranked(items: list[dict]) -> list[dict]:
+    """Most important first, then the earliest."""
+    return sorted(items, key=lambda i: (i["rank"], _dt(i["at"])))
 
 
 def _reason(items: list[dict]) -> str:
+    """Why the gap was, for items or gaps: Nova off, else the Mac asleep, else Nova stalled."""
     reasons = {i.get("reason") for i in items}
     return "off" if "off" in reasons else "asleep" if "asleep" in reasons else "away"
 
 
-def _lead(items: list[dict]) -> str:
-    return LEADS[_reason(items)]
-
-
 def spoken(items: list[dict], now: datetime, later: bool = False) -> str:
     """The one line Nova says: grouped, most important first, at most three named."""
-    items = sorted(items, key=lambda i: (i["rank"], _dt(i["at"])))
-    lead = _lead(items)
+    items = _ranked(items)
+    lead = LEADS[_reason(items)]
     if later:
         lead = "From earlier: " + lead[:1].lower() + lead[1:]
     parts = [phrase(i, now) for i in items[:3]]
@@ -223,10 +222,10 @@ def spoken(items: list[dict], now: datetime, later: bool = False) -> str:
             ask = " Say open it to join."
         return f"{lead}, one thing came up: {parts[0]}.{ask}"
     n = WORDS.get(len(items), str(len(items)))
-    return f"{lead}, {n} things came up: {_join(parts)}."      # no "want me to...?": the user asks if they want more
+    return f"{lead}, {n} things came up: {'; '.join(parts[:-1])}; and {parts[-1]}."   # no "want me to...?": they ask for more
 
 
-def _detail(i: dict, now: datetime, user: str) -> str:
+def _detail(i: dict, now: datetime) -> str:
     at, k = _dt(i["at"]), i["kind"]
     late = f"{_ago(at, now)}"
     if k == "reminder":
@@ -252,7 +251,7 @@ def _detail(i: dict, now: datetime, user: str) -> str:
 def context(items: list[dict], now: datetime, said: str, seq: int, user: str = "the user",
             told: bool = True) -> str:
     """The items for the model: what each is, how late, and how to act on it when the user decides."""
-    items = sorted(items, key=lambda i: (i["rank"], _dt(i["at"])))
+    items = _ranked(items)
     starts = [_dt(i["gap_start"]) for i in items if i.get("gap_start")]
     ends = [_dt(i["gap_end"]) for i in items if i.get("gap_end")]
     why = REASONS[_reason(items)]
@@ -268,7 +267,7 @@ def context(items: list[dict], now: datetime, said: str, seq: int, user: str = "
              "When they say, use your tools: tasks update with the task id and due to snooze or move a to-do (like "
              "'in an hour'), status done or dropped; schedule with its id, done when they say they did it; morning_brief for the "
              "brief. If they ask what else, go through the rest in order.")
-    return head + "\n" + "\n".join(f"{n}. {_detail(i, now, user)}" for n, i in enumerate(items, 1))
+    return head + "\n" + "\n".join(f"{n}. {_detail(i, now)}" for n, i in enumerate(items, 1))
 
 
 def _line(i: dict) -> str:
@@ -288,11 +287,6 @@ def _line(i: dict) -> str:
     if k == "brief":
         return f"Morning brief, due {t(at)}: ask for it with Brief me now"
     return i.get("title") or ""
-
-
-def notice_body(items: list[dict], now: datetime) -> str:
-    items = sorted(items, key=lambda i: (i["rank"], _dt(i["at"])))
-    return "\n".join(f"- {_line(i)}" for i in items)
 
 
 # --------------------------------------------------------------------------- the catch-up
@@ -315,7 +309,7 @@ class CatchUp:
         self.now, self.user = now, user or (lambda: "the user")
         self.log = log or (lambda s: None)
         self._lock = threading.RLock()
-        self._stop = threading.Event()
+        self._job = None
         self._waiting_logged = False
 
     # ---- state
@@ -336,10 +330,6 @@ class CatchUp:
         except Exception:
             pass
 
-    def pending(self) -> list[dict]:
-        with self._lock:
-            return list(self._state()["pending"])
-
     # ---- collecting
     def collect(self) -> list[dict]:
         """Take what fell in the gaps from every source; mark it given there; keep it until it is told."""
@@ -350,7 +340,7 @@ class CatchUp:
             now = self.now()
             in_gap = lambda when: self.away.in_gaps(when, gaps)     # noqa: E731
             last = max(gaps, key=lambda g: g["end"])
-            base = {"reason": "off" if any(g["reason"] == "off" for g in gaps) else last["reason"],
+            base = {"reason": _reason(gaps),
                     "gap_start": datetime.fromtimestamp(min(g["start"] for g in gaps)).isoformat(timespec="seconds"),
                     "gap_end": datetime.fromtimestamp(last["end"]).isoformat(timespec="seconds")}
             found: list[dict] = []
@@ -409,7 +399,7 @@ class CatchUp:
             return []
         out = []
         for ev in cal.get("events") or []:
-            if ev.get("all_day") or ev.get("declined") or not pro.event_is_meeting(ev):
+            if ev.get("all_day") or not PS.event_is_meeting(ev):
                 continue
             start, end = pro._parse_dt(ev.get("start")), pro._parse_dt(ev.get("end"))
             if start is None or start > now or not in_gap(start):
@@ -440,10 +430,11 @@ class CatchUp:
                 "asked": all(i.get("asked") for i in items), "items": items, "seq": s["seq"],
                 "todo_id": todos[0]["task_id"] if len(todos) == 1 else None}
 
-    def _notice(self, items: list[dict], now: datetime):
+    def _notice(self, items: list[dict]):
         """The Nova window's Today page lists it under "Needs your attention"."""
         try:
-            self.store.add_notice("nudge", "While you were away", notice_body(items, now), urgency="normal",
+            body = "\n".join(f"- {_line(i)}" for i in _ranked(items))
+            self.store.add_notice("nudge", "While you were away", body, urgency="normal",
                                   meta={"catch_up": [i["key"] for i in items]})
         except Exception:
             pass
@@ -480,7 +471,7 @@ class CatchUp:
                 s["pending"] = [i for i in pending if not i.get("asked")]
                 if own:
                     shown = self._payload(s, own, now, told=False)
-                    self._notice(own, now)
+                    self._notice(own)
                 later = False
             else:
                 say = pending
@@ -488,12 +479,12 @@ class CatchUp:
                 s["pending"] = []
             out = None
             if say:
-                say = sorted(say, key=lambda i: (i["rank"], _dt(i["at"])))
+                say = _ranked(say)
                 s["told"].extend(i["key"] for i in say)
                 out = self._payload(s, say, now, later=later)
                 fresh = [i for i in say if not i.get("shown")]
                 if fresh:
-                    self._notice(fresh, now)
+                    self._notice(fresh)
                 s["last"] = {"seq": out["seq"], "at": now.isoformat(timespec="seconds"), "context": out["context"]}
             self._save(s)
             if shown:
@@ -543,22 +534,15 @@ class CatchUp:
         self.collect()
         return self.deliver()
 
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="catch-up").start()
+    def start(self, clock):
+        self._job = clock.every("catch-up", TICK_S, self.tick, first=0)
+        self.away.changed = self._job.poke
         return self
 
     def stop(self):
-        self._stop.set()
-        self.away.changed.set()
-
-    def _loop(self):
-        while not self._stop.is_set():
-            try:
-                self.tick()
-            except Exception as e:
-                self.log(f"  (catch-up failed: {type(e).__name__})")
-            self.away.changed.wait(TICK_S)
-            self.away.changed.clear()
+        if self._job is not None:
+            self._job.cancel()
+        self.away.changed = lambda: None
 
 
 def _has(history: list | None, marker: str) -> bool:

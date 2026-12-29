@@ -35,7 +35,7 @@ def press_element(el) -> str | None:
                     last_focused[pid] = n
                 return "ax-focus"
             return None
-        if (role in ax.PRESS_ROLES or "AXPress" in ax.actions(n)) and role != "AXWindow" and "AXPress" in ax.actions(n):
+        if role != "AXWindow" and "AXPress" in ax.actions(n):
             return "ax-press" if ax.perform(n, "AXPress") else None
         n = ax.attr(n, "AXParent")
     return None
@@ -163,18 +163,6 @@ def scroll_element(i: str, direction: str, amount: int = 3) -> bool:
 
 
 # --------------------------------------------------------------- verified select-all (Executor.selectAll)
-def selected_range(el) -> tuple[int, int] | None:
-    """(start, length) of the selection in UTF-16 units, or None when the field does not say."""
-    raw = ax.attr(el, "AXSelectedTextRange")
-    if raw is None:
-        return None
-    try:
-        ok, r = A.AXValueGetValue(raw, A.kAXValueCFRangeType, None)
-        return (int(r[0]), int(r[1])) if ok else None
-    except Exception:
-        return None
-
-
 def select_all(el) -> dict | None:
     """Select a text field's whole value through AX and verify the selection really covers it
     (a background app can ignore a posted cmd+a). Returns the selection record for
@@ -193,7 +181,7 @@ def select_all(el) -> dict | None:
     except Exception:
         ax.fail("selection_unverified")
         return None
-    if not ax.set_attr(el, "AXSelectedTextRange", rng) or selected_range(el) != (0, n):
+    if not ax.set_attr(el, "AXSelectedTextRange", rng) or ax.selected_range(el) != (0, n):
         ax.fail("selection_unverified: the old text was not selected")
         return None
     return {"el": el, "range": (0, n), "hash": hash(value)}
@@ -204,7 +192,7 @@ def selection_holds(sel: dict) -> bool:
     if not sel:
         return False
     value = ax.as_text(ax.attr(sel["el"], "AXValue"))
-    return hash(value) == sel["hash"] and selected_range(sel["el"]) == sel["range"]
+    return hash(value) == sel["hash"] and ax.selected_range(sel["el"]) == sel["range"]
 
 
 def replace_selection(sel: dict, text: str) -> str | None:

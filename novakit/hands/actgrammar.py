@@ -25,6 +25,7 @@ Line grammar (coordinates are pixels of the last look image, origin top-left):
 """
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -159,83 +160,71 @@ def _nums(tokens: list[str], n: int) -> list[float] | None:
     return out
 
 
-def parse_line(line: str) -> dict | Problem | None:
-    """One line -> a step dict, a Problem, or None (blank or prose)."""
-    s = _clean(line)
-    if not s or s.startswith("#") or s.startswith("//"):
-        return None
-    if re.search(r"\b(?:x|y|id)\s*[:=]", s):
-        kv = kv_step(s)
-        if kv:
-            n = normalize_step(kv)
-            return n
-    m = re.match(r"([A-Za-z_]+)\b(.*)$", s, re.S)
-    if not m:
-        return None
-    word, rest = m.group(1), m.group(2).strip()
-    verb_raw = word.lower()
-    verb = VERB_ALIASES.get(verb_raw, verb_raw)
-    if verb not in LINE_VERBS:
-        return None
-    bad = lambda why: Problem(f"{s!r}: {why}")    # noqa: E731
-    toks = [t for t in re.split(r"[\s,]+", rest) if t]
+ID_VERBS = ("click", "press", "focus", "type", "menu", "double", "move", "insert")
+MOUSE_VERBS = ("move", "double", "click", "drag", "scroll", "inspect", "copy")
 
-    # Element-id lines: click e12 / press #w3 / focus e5 / type e5 "text" / menu e2
-    if toks and _ID.match(toks[0]) and verb in ("click", "press", "focus", "type", "menu", "double", "move", "insert"):
-        i = _ID.match(toks[0]).group(1).lower()
-        tail = rest[len(toks[0]):].strip().lstrip(",").strip()
-        if verb in ("click", "press"):
-            if verb_raw in ("rightclick", "right_click"):
-                return {"do": "right_click", "id": i}
-            if tail:
-                return bad("click ID takes no options")
-            return {"do": "click", "id": i}
-        if verb == "double":
-            return {"do": "double_click", "id": i}
-        if verb == "move":
-            return {"do": "move", "id": i}
-        if verb in ("focus", "menu"):
-            return {"do": verb, "id": i}
-        if tail.startswith(":"):
-            tail = tail[1:].strip()
-        if _unterminated(tail):
-            return bad("unterminated quoted string")
-        if not (len(tail) >= 2 and tail[0] in "\"'" and tail[-1] == tail[0]):
-            return bad('type ID needs quoted text: type e5 "text"')
-        text = unquote(tail)
+
+def _id_step(verb: str, verb_raw: str, rest: str, toks: list[str], bad) -> dict | Problem:
+    """Element-id lines: click e12 / press #w3 / focus e5 / type e5 "text" / menu e2"""
+    i = _ID.match(toks[0]).group(1).lower()
+    tail = rest[len(toks[0]):].strip().lstrip(",").strip()
+    if verb in ("click", "press"):
+        if verb_raw in ("rightclick", "right_click"):
+            return {"do": "right_click", "id": i}
+        if tail:
+            return bad("click ID takes no options")
+        return {"do": "click", "id": i}
+    if verb == "double":
+        return {"do": "double_click", "id": i}
+    if verb == "move":
+        return {"do": "move", "id": i}
+    if verb in ("focus", "menu"):
+        return {"do": verb, "id": i}
+    if tail.startswith(":"):
+        tail = tail[1:].strip()
+    if _unterminated(tail):
+        return bad("unterminated quoted string")
+    if not (len(tail) >= 2 and tail[0] in "\"'" and tail[-1] == tail[0]):
+        return bad('type ID needs quoted text: type e5 "text"')
+    text = unquote(tail)
+    if not text:
+        return bad("type needs text")
+    if len(text) > MAX_TYPE_CHARS:
+        return bad(f"type text longer than {MAX_TYPE_CHARS} characters")
+    return {"do": "type", "id": i, "text": text}
+
+
+def _string_step(verb: str, word: str, rest: str, bad) -> dict | Problem | None:
+    """Lines whose rest is one string: type, insert, point, open, and the ignored words."""
+    quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
+    if not quoted and word[0].isupper():
+        return None                    # "Type the query into..." is prose
+    if rest.startswith(":"):
+        rest = rest[1:].strip()
+    if verb in ("type", "insert"):         # "type text: Item" / "type text=Item": the label is not the text
+        rest = re.sub(r"^text\s*[:=]\s*", "", rest, flags=re.I)
+    if _unterminated(rest):
+        return bad("unterminated quoted string")
+    text = unquote(rest)
+    if verb in IGNORED:
+        return {"do": "noop", "said": verb}
+    if verb in ("type", "insert"):
         if not text:
             return bad("type needs text")
         if len(text) > MAX_TYPE_CHARS:
             return bad(f"type text longer than {MAX_TYPE_CHARS} characters")
-        return {"do": "type", "id": i, "text": text}
+        return {"do": verb, "text": text}
+    if verb == "point":
+        if not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
+            return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable characters)")
+        return {"do": "point", "target": text}
+    if not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
+        return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable characters)")
+    return {"do": "open", "name": text}
 
-    if verb in STRING_VERBS:
-        quoted = len(rest) >= 2 and rest[0] in "\"'" and rest[-1] == rest[0]
-        if not quoted and word[0].isupper():
-            return None                    # "Type the query into..." is prose
-        if rest.startswith(":"):
-            rest = rest[1:].strip()
-        if verb in ("type", "insert"):         # "type text: Item" / "type text=Item": the label is not the text
-            rest = re.sub(r"^text\s*[:=]\s*", "", rest, flags=re.I)
-        if _unterminated(rest):
-            return bad("unterminated quoted string")
-        text = unquote(rest)
-        if verb in IGNORED:
-            return {"do": "noop", "said": verb}
-        if verb in ("type", "insert"):
-            if not text:
-                return bad("type needs text")
-            if len(text) > MAX_TYPE_CHARS:
-                return bad(f"type text longer than {MAX_TYPE_CHARS} characters")
-            return {"do": verb, "text": text}
-        if verb == "point":
-            if not (text.strip() and len(text) <= MAX_POINT_CHARS and text.isprintable()):
-                return bad(f"point needs one short instruction (1-{MAX_POINT_CHARS} printable characters)")
-            return {"do": "point", "target": text}
-        if not (text.strip() and len(text) <= MAX_OPEN_CHARS and text.isprintable()):
-            return bad(f"open needs an app, folder or link (1-{MAX_OPEN_CHARS} printable characters)")
-        return {"do": "open", "name": text}
 
+def _mouse_step(verb: str, verb_raw: str, rest: str, toks: list[str], bad) -> dict | Problem | None:
+    """Lines made of coordinates: move, double, click, drag, scroll, inspect, copy."""
     if verb in ("move", "double"):
         xy = _nums(toks, 2)
         if xy is None:
@@ -289,6 +278,11 @@ def parse_line(line: str) -> dict | Problem | None:
         if verb == "copy" and (v[2] < MIN_COPY_PX or v[3] < MIN_COPY_PX):
             return bad(f"copy needs W and H of at least {MIN_COPY_PX}")
         return {"do": verb, "x": v[0], "y": v[1], "w": v[2], "h": v[3]}
+    return None
+
+
+def _key_step(verb: str, rest: str, toks: list[str], bad) -> dict | Problem | None:
+    """Key and wait lines: press, hold, release, wait."""
     if verb == "press":
         if not toks:
             return bad("press needs KEY[+KEY]")
@@ -318,6 +312,36 @@ def parse_line(line: str) -> dict | Problem | None:
             return bad(f"wait must be 0-{MAX_WAIT_MS} ms")
         return {"do": "wait", "ms": v[0]}
     return None
+
+
+def parse_line(line: str) -> dict | Problem | None:
+    """One line -> a step dict, a Problem, or None (blank or prose)."""
+    s = _clean(line)
+    if not s or s.startswith("#") or s.startswith("//"):
+        return None
+    if re.search(r"\b(?:x|y|id)\s*[:=]", s):
+        kv = kv_step(s)
+        if kv:
+            n = normalize_step(kv)
+            return n
+    m = re.match(r"([A-Za-z_]+)\b(.*)$", s, re.S)
+    if not m:
+        return None
+    word, rest = m.group(1), m.group(2).strip()
+    verb_raw = word.lower()
+    verb = VERB_ALIASES.get(verb_raw, verb_raw)
+    if verb not in LINE_VERBS:
+        return None
+    bad = lambda why: Problem(f"{s!r}: {why}")    # noqa: E731
+    toks = [t for t in re.split(r"[\s,]+", rest) if t]
+
+    if toks and _ID.match(toks[0]) and verb in ID_VERBS:
+        return _id_step(verb, verb_raw, rest, toks, bad)
+    if verb in STRING_VERBS:
+        return _string_step(verb, word, rest, bad)
+    if verb in MOUSE_VERBS:
+        return _mouse_step(verb, verb_raw, rest, toks, bad)
+    return _key_step(verb, rest, toks, bad)
 
 
 def parse_text(text: str) -> tuple[list[dict], list[Problem]]:
@@ -378,6 +402,20 @@ def normalize_step(st: dict) -> dict | Problem:
         kv = kv_step(st["do"])
         if kv:
             st = {**{k: v for k, v in st.items() if k != "do"}, **kv}
+    named = _named_step(st)
+    if isinstance(named, Problem):
+        return named
+    s, do, raw_do = named
+    _fold_points(s)
+    bad_mods = _fold_modifiers(s)
+    if bad_mods:
+        return bad_mods
+    s = _fold_actions(s, do, raw_do)
+    return _check_step(s, st)
+
+
+def _named_step(st: dict):
+    """The step with canonical field names and its action word: (step, do, raw do), or a Problem."""
     s: dict[str, Any] = {}
     for k, v in st.items():
         kk = FIELD_ALIASES.get(str(k).lower(), str(k).lower())
@@ -401,6 +439,11 @@ def normalize_step(st: dict) -> dict | Problem:
         m = _ID.match(s["id"].strip())
         if m:
             s["id"] = m.group(1).lower()
+    return s, do, raw_do
+
+
+def _fold_points(s: dict) -> None:
+    """Coordinates, targets and regions written in other shapes become x y, x2 y2 and x y w h."""
     for xy_key in ("coordinate", "coords", "position", "point", "at", "xy"):
         v = s.get(xy_key)
         if isinstance(v, (list, tuple)) and len(v) == 2 and "x" not in s:
@@ -416,6 +459,10 @@ def normalize_step(st: dict) -> dict | Problem:
     region = s.get("region") or s.get("rect")
     if isinstance(region, (list, tuple)) and len(region) == 4 and "w" not in s:
         s["x"], s["y"], s["w"], s["h"] = region
+
+
+def _fold_modifiers(s: dict) -> Problem | None:
+    """Modifier names become canonical key names; an unknown one is a Problem."""
     if "mods" in s:
         mods = []
         for m in _as_list(s["mods"]):
@@ -424,6 +471,11 @@ def normalize_step(st: dict) -> dict | Problem:
                 return Problem(f"unknown modifier {m!r}")
             mods.append(k)
         s["mods"] = mods
+    return None
+
+
+def _fold_actions(s: dict, do: str, raw_do: str) -> dict:
+    """Click kinds, held keys and key lists fold into the canonical actions."""
     if do in ("right_click", "middle_click", "triple_click", "double_click") and "x" in s:
         s["button"] = {"right_click": "right", "middle_click": "middle"}.get(do, "left")
         s["count"] = {"double_click": 2, "triple_click": 3}.get(do, int(s.get("count") or 1))
@@ -440,6 +492,11 @@ def normalize_step(st: dict) -> dict | Problem:
         s["do"] = "hold_mouse" if do == "hold" else "release_mouse"
     if do == "key" and isinstance(s.get("keys"), (list, tuple)):
         s["keys"] = "+".join(str(k) for k in s["keys"])
+    return s
+
+
+def _check_step(s: dict, st: dict) -> dict | Problem:
+    """The limits every canonical step must meet; a Problem when one is broken."""
     if s["do"] == "key" and not str(s.get("keys") or s.get("key") or "").strip() and not s.get("id"):
         return Problem(f"{st!r}: key needs keys, like {{\"do\": \"key\", \"keys\": \"cmd+a\"}}")
     if s["do"] == "key" and isinstance(s.get("keys"), str) and len(s["keys"].strip()) > 1 \
@@ -489,8 +546,7 @@ def normalize(steps) -> tuple[list[dict], list[Problem]]:
     """Whatever the model sent as steps -> (canonical steps, problems)."""
     if isinstance(steps, str):
         txt = steps.strip()
-        if txt.startswith("[") or txt.startswith("{"):
-            import json
+        if txt.startswith(("[", "{")):
             try:
                 steps = json.loads(txt)
             except ValueError:
@@ -514,41 +570,3 @@ def normalize(steps) -> tuple[list[dict], list[Problem]]:
     return out, problems
 
 
-# ------------------------------------------------------------------ coordinate grid
-PIXELS, NORM1000 = "pixels", "norm1000"
-
-
-def model_space(model: str) -> str:
-    """Freefall commands.model_space: Gemini and Qwen3-VL write on a 0-1000 grid, others pixels."""
-    model = str(model or "").lower()
-    name = model.rsplit("/", 1)[-1]
-    if re.match(r"qwen3-vl(?:$|[:-])", name):
-        return NORM1000
-    return NORM1000 if "gemini" in model else PIXELS
-
-
-def coordinate_space(setting: str, model: str) -> str:
-    s = str(setting or "auto").lower()
-    if s in (PIXELS, NORM1000):
-        return s
-    return model_space(model)
-
-
-def grid_to_px(v: float, size: int) -> int:
-    v = max(0, min(GRID - 1, float(v)))
-    return max(0, min(size - 1, int(v / GRID * size)))
-
-
-def grid_len_to_px(v: float, size: int) -> int:
-    return max(1, round(max(0, min(GRID, float(v))) / GRID * size))
-
-
-def step_to_pixels(step: dict, width: int, height: int) -> dict:
-    """A step written on the 0-1000 grid -> image pixels (points and sizes; scroll amounts stay)."""
-    s = dict(step)
-    for kx, ky in (("x", "y"), ("x2", "y2")):
-        if kx in s and ky in s:
-            s[kx], s[ky] = grid_to_px(s[kx], width), grid_to_px(s[ky], height)
-    if "w" in s and "h" in s and s.get("do") in ("copy", "inspect"):
-        s["w"], s["h"] = grid_len_to_px(s["w"], width), grid_len_to_px(s["h"], height)
-    return s

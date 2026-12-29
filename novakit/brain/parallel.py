@@ -12,10 +12,11 @@ Every call still goes through Brain.run_tool, with its checks. A stop does not w
 
 import threading
 from concurrent.futures import Future
+from novakit.hands import act_result
 from novakit.core.log import log
 from novakit.safety import redact
 
-EARLY = {"check_email", "read_email", "calendar", "search_history", "recent_activity", "think_hard"}
+EARLY = {"check_email", "read_email", "calendar", "recall", "recent_activity", "recent_notifications", "think_hard"}
 TOGETHER = EARLY | {"morning_brief", "check_now"}
 STOPPED = "Not finished: the user stopped it."
 
@@ -87,4 +88,5 @@ def run_calls(brain, blocks, result: dict, interrupt: threading.Event, duplicate
             outs[b.id] = STOPPED if interrupt.is_set() else brain.run_tool(b.name, inputs[b.id])
     for i, fut in waiting.items():
         outs[i] = finish(fut, interrupt)
-    return [(b, inputs[b.id], outs[b.id], bool(repeats[b.id])) for b in blocks]
+    # The model reads text: a result that was a value for the code around it (an act result) becomes its text here.
+    return [(b, inputs[b.id], act_result.as_text(outs[b.id]), bool(repeats[b.id])) for b in blocks]

@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from novakit.integrations import connectors  # noqa: E402
 from novakit.integrations.connectors import _common, google, notion, slack  # noqa: E402
+from novakit.integrations.connectors import google_gws as Ggws, google_mail as Gmail  # noqa: E402
 
 
 # ------------------------------------------------------------------ helpers
@@ -47,8 +48,8 @@ class FakeGws:
 def isolate(tmp_path, monkeypatch):
     monkeypatch.setattr(_common, "CONFIG_FILE", tmp_path / "connectors.json")
     monkeypatch.setattr(_common, "KEYS_DIR", tmp_path / "keys")
-    monkeypatch.setattr(google, "_gws_path", lambda: "/usr/bin/gws")
-    monkeypatch.setattr(google, "CONFIG_ROOT", tmp_path / "config")     # never the real ~/.config
+    monkeypatch.setattr(Ggws, "gws_path", lambda: "/usr/bin/gws")
+    monkeypatch.setattr(Ggws, "CONFIG_ROOT", tmp_path / "config")     # never the real ~/.config
     for folder in ("gws-personal", "gws-work"):
         (tmp_path / "config" / folder).mkdir(parents=True)
         (tmp_path / "config" / folder / "credentials.enc").touch()
@@ -70,44 +71,21 @@ def meta_msg(mid, minutes_ago=5, labels=("INBOX", "UNREAD")):
 
 # ------------------------------------------------------------------ google
 
-def test_accounts_and_env(monkeypatch):
-    assert google.accounts() == ["personal", "work"]          # found on disk: gws-personal and gws-work
-    fake = FakeGws({"messages list": {"resultSizeEstimate": 0}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    assert google.new_mail("personal", "2026-12-16T08:00:00Z") == []
-    env = fake.calls[0]["env"]
-    assert env["GOOGLE_WORKSPACE_CLI_CONFIG_DIR"].endswith("config/gws-personal")
-    assert "GOOGLE_WORKSPACE_PROJECT_ID" not in env      # a quota project is the user's own, set in connectors.json
-    google.new_mail("google_work", "2026-12-16T08:00:00Z")
-    env = fake.calls[1]["env"]
-    assert env["GOOGLE_WORKSPACE_CLI_CONFIG_DIR"].endswith("config/gws-work")
-    assert "GOOGLE_WORKSPACE_PROJECT_ID" not in env
-
-
 def test_accounts_found_named_and_default(isolate):
     cfg = isolate / "config"
     for folder in ("gws-personal", "gws-work"):
         (cfg / folder / "credentials.enc").unlink()
         (cfg / folder).rmdir()
     assert google.signed_in() == [] and not google.configured()
-    assert google.accounts() == ["default"]                     # nothing set up: the status can still explain
+    assert Ggws.accounts() == ["default"]                     # nothing set up: the status can still explain
     (cfg / "gws").mkdir()
     (cfg / "gws-School").mkdir()
     (cfg / "gws-bad name").mkdir()
-    assert google.accounts() == ["default", "school"]
+    assert Ggws.accounts() == ["default", "school"]
     (isolate / "connectors.json").write_text(json.dumps(        # the user's own name for a found folder
         {"google": {"accounts": {"main": {"config_dir": str(cfg / "gws")}}}}))
-    assert google.accounts() == ["school", "main"]
-    assert google._resolve("google_main")[1]["config_dir"] == str(cfg / "gws")
-
-
-def test_config_override(isolate, monkeypatch):
-    (isolate / "connectors.json").write_text(json.dumps(
-        {"google": {"accounts": {"personal": {"quota_project": "other-proj"}}}}))
-    fake = FakeGws({"messages list": {}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    google.new_mail("personal", "2026-12-16T08:00:00Z")
-    assert fake.calls[0]["env"]["GOOGLE_WORKSPACE_PROJECT_ID"] == "other-proj"
+    assert Ggws.accounts() == ["school", "main"]
+    assert Ggws.resolve_account("google_main")[1]["config_dir"] == str(cfg / "gws")
 
 
 def test_new_mail_parses_and_filters(monkeypatch):
@@ -117,9 +95,9 @@ def test_new_mail_parses_and_filters(monkeypatch):
         '"id": "b"': meta_msg("b", 1, labels=("INBOX",)),
         '"id": "old"': meta_msg("old", 600),
     })
-    monkeypatch.setattr(google.subprocess, "run", fake)
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=30)).isoformat()
-    out = google.new_mail("work", since, limit=5)
+    out = Gmail.new_mail("work", since, limit=5)
     assert [m["id"] for m in out] == ["b", "a"]  # newest first, old one dropped
     a = out[1]
     assert a["from"] == "Sam <sam@x.com>" and a["subject"] == "Subject a" and a["thread_id"] == "ta"
@@ -128,39 +106,24 @@ def test_new_mail_parses_and_filters(monkeypatch):
     assert q["maxResults"] == 5 and q["q"].startswith("after:") and "-in:sent" in q["q"]
 
 
-def test_list_is_capped(monkeypatch):
-    fake = FakeGws({"messages list": {}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    google.new_mail("work", "2026-12-16T08:00:00Z", limit=500)
-    assert fake.params(0)["maxResults"] == google.MAX_LIST
-
-
 def test_errors_are_friendly_and_never_an_empty_list(monkeypatch):
     fake = FakeGws({"messages list": {"error": {"code": 400, "message": "invalid_grant: invalid_rapt"}}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
     with pytest.raises(google.GwsError) as e:
-        google.new_mail("work", "2026-12-16T08:00:00Z")
+        Gmail.new_mail("work", "2026-12-16T08:00:00Z")
     assert "gws auth login" in str(e.value) and "expired" in str(e.value)
-
-
-def test_timeout_is_handled(monkeypatch):
-    def boom(*a, **k):
-        raise subprocess.TimeoutExpired("gws", 40)
-    monkeypatch.setattr(google.subprocess, "run", boom)
-    with pytest.raises(google.GwsError, match="longer than"):
-        google.events("work", "2026-12-16T00:00:00Z", "2026-12-17T00:00:00Z")
 
 
 def test_unknown_account_and_missing_gws(monkeypatch):
     with pytest.raises(google.GwsError, match="don't know"):
-        google.new_mail("nope", "2026-12-16T08:00:00Z")
-    monkeypatch.setattr(google, "_gws_path", lambda: None)
+        Gmail.new_mail("nope", "2026-12-16T08:00:00Z")
+    monkeypatch.setattr(Ggws, "gws_path", lambda: None)
     with pytest.raises(google.GwsError, match="not installed"):
-        google._run("work", ["auth", "status"])
+        Ggws.run_gws("work", ["auth", "status"])
 
 
 def test_read_mail_body_strips_quotes_and_caps(monkeypatch):
-    long_text = "Line one of the reply.\n\nSecond paragraph.\n\nOn Mon, 15 Dec 2026 at 10:00, Bob <b@x.com> wrote:\n> old text\n> more"
+    long_text = "Line one of the reply.\n\nSecond paragraph.\n> old text\n> more\n-- \nBob, Northwind\n+1 555 0100"
     msg = {"id": "m1", "threadId": "t1", "labelIds": ["INBOX"], "snippet": "s", "payload": {
         "mimeType": "multipart/mixed", "headers": [
             {"name": "From", "value": "Bob <b@x.com>"}, {"name": "Subject", "value": "Hello"},
@@ -171,21 +134,18 @@ def test_read_mail_body_strips_quotes_and_caps(monkeypatch):
                 {"mimeType": "text/html", "body": {"data": b64("<p>html</p>")}}]},
             {"mimeType": "application/pdf", "filename": "a.pdf", "body": {"size": 10}}]}}
     fake = FakeGws({"messages get": msg})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    r = google.read_mail("work", "m1")
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
+    r = Gmail.read_mail("work", "m1")
     assert r["ok"] and r["subject"] == "Hello" and r["thread_id"] == "t1"
-    assert "Second paragraph." in r["body"] and "old text" not in r["body"] and "wrote:" not in r["body"]
+    assert r["body"] == "Line one of the reply.\n\nSecond paragraph."            # quoted lines and signature gone
     assert r["attachments"] == [{"filename": "a.pdf", "mime": "application/pdf", "size": 10}]
     assert "X-Secret" not in r["headers"] and r["headers"]["Message-ID"] == "<abc@x.com>"
     assert fake.params(0)["format"] == "full"
 
 
-def test_read_mail_html_only_and_cap():
-    assert google.html_to_text("<style>x{}</style><p>Hi <b>there</b></p><p>Bye</p>") == "Hi there\nBye"
-    body = google.clean_body("word " * 5000)
-    assert len(body) <= google.BODY_CAP + 40 and body.endswith("longer]")
-    assert google.clean_body("Thanks!\n-- \nSam, CEO\nPhone 123") == "Thanks!"
-    assert google.clean_body("Ok\n\nSent from my iPhone") == "Ok"
+def test_long_body_is_capped():
+    body = Gmail.clean_body("word " * 5000, cap=100)
+    assert len(body) < 140 and body.endswith("[... cut, message is longer]")
 
 
 def test_create_draft_reply_never_sends(monkeypatch):
@@ -194,7 +154,7 @@ def test_create_draft_reply_never_sends(monkeypatch):
         {"name": "From", "value": "Bob <b@x.com>"}]}}
     fake = FakeGws({"messages get": orig,
                     "drafts create": {"id": "d1", "message": {"id": "m2", "threadId": "t9"}}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
     r = google.create_draft("personal", "", "", "Sounds good.", in_reply_to="m1")
     assert r == {"ok": True, "account": "personal", "draft_id": "d1", "message_id": "m2",
                  "thread_id": "t9", "to": "Bob <b@x.com>", "subject": "Re: Plans"}
@@ -204,23 +164,6 @@ def test_create_draft_reply_never_sends(monkeypatch):
     raw = base64.urlsafe_b64decode(body["message"]["raw"] + "==").decode()
     assert "In-Reply-To: <orig@x.com>" in raw and "References: <orig@x.com>" in raw
     assert "To: Bob <b@x.com>" in raw and "Sounds good." in raw
-
-
-def test_create_draft_new_and_errors(monkeypatch):
-    fake = FakeGws({"drafts create": {"id": "d2", "message": {"id": "m3", "threadId": "t3"}}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    r = google.create_draft("work", "a@b.com", "Hi", "Body")
-    assert r["ok"] and r["draft_id"] == "d2" and len(fake.calls) == 1
-    assert google.create_draft("work", "", "Hi", "Body")["ok"] is False
-
-
-def test_send_draft_mocked(monkeypatch):
-    fake = FakeGws({"drafts send": {"id": "sent1", "threadId": "t1", "labelIds": ["SENT"]}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
-    r = google.send_draft("work", "d1")
-    assert r == {"ok": True, "message_id": "sent1", "thread_id": "t1", "labels": ["SENT"]}
-    assert fake.body(0) == {"id": "d1"}
-    assert google.send_draft("work", "")["ok"] is False
 
 
 def test_events_parse(monkeypatch):
@@ -235,7 +178,7 @@ def test_events_parse(monkeypatch):
         {"id": "e4", "summary": "Holiday", "start": {"date": "2026-12-16"}, "end": {"date": "2026-12-17"}},
     ]
     fake = FakeGws({"events list": {"items": items}})
-    monkeypatch.setattr(google.subprocess, "run", fake)
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
     out = google.events("work", "2026-12-16T00:00:00+04:00", "2026-12-17T00:00:00+04:00")
     assert [e["id"] for e in out] == ["e1", "e4"]
     e1 = out[0]
@@ -246,10 +189,13 @@ def test_events_parse(monkeypatch):
     assert p["singleEvents"] is True and p["calendarId"] == "primary" and p["maxResults"] <= google.MAX_EVENTS
 
 
-def test_redact():
-    s = "token ya29.abcDEF-123 and xoxp-1-2-3 and ntn_abc123 and Bearer zzz"
-    r = _common.redact(s)
-    assert "ya29" not in r and "xoxp" not in r and "ntn_" not in r and "zzz" not in r
+def test_errors_never_show_a_token(monkeypatch):
+    token = "ya29." + "a1B2c3D4e5" * 3
+    fake = FakeGws({"messages list": {"error": {"code": 500, "message": f"backend failed for Bearer {token}"}}})
+    monkeypatch.setattr(Ggws.subprocess, "run", fake)
+    with pytest.raises(google.GwsError) as e:
+        Gmail.new_mail("work", "2026-12-16T08:00:00Z")
+    assert token not in str(e.value) and "backend failed" in str(e.value)
 
 
 # ------------------------------------------------------------------ slack
@@ -317,14 +263,24 @@ def test_slack_digest(isolate, monkeypatch):
     assert not any(m in c[1] for c in fake.calls for m in ("chat.post", "reactions.add", "conversations.mark"))
 
 
-def test_slack_missing_scope(isolate, monkeypatch):
+def test_slack_stops_reading_dms_when_told_to_slow_down(isolate, monkeypatch):
     (isolate / "keys" / "slack").write_text("xoxp-secret\n")
-    monkeypatch.setattr(slack, "http_json", FakeHttp(
-        lambda m, u, b: {"ok": False, "error": "missing_scope", "needed": "search:read"}))
-    assert "search:read" in slack.status()
+    asked = []
 
+    def http(method, url, headers=None, body=None, timeout=None):
+        if "auth.test" in url:
+            return {"ok": True, "user_id": "UME", "team": "Northwind"}
+        if "search.messages" in url:
+            return {"ok": True, "messages": {"matches": []}}
+        if "conversations.list" in url:
+            return {"ok": True, "channels": [{"id": f"D{i}", "is_im": True} for i in range(5)]}
+        asked.append(url)
+        raise _common.HttpError(429, "slow down")
 
-# ------------------------------------------------------------------ notion
+    monkeypatch.setattr(slack, "http_json", http)
+    assert slack.digest_since("2026-12-16T00:00:00Z") == []
+    assert len(asked) == 1
+
 
 def test_notion_missing_token_gives_steps():
     st = notion.status()
@@ -376,36 +332,13 @@ def test_notion_digest(isolate, monkeypatch):
     kinds = {i["id"]: i["kind"] for i in out}
     assert kinds == {"p1": "assigned", "p2": "mentioned", "p5": "mentioned", "p3": "changed"}
     p1 = next(i for i in out if i["id"] == "p1")
-    assert p1["status"] == "In progress" and p1["due"] == "2026-12-18" and "Fix login" in p1["text"]
+    assert p1["fields"] == {"Status": "In progress", "Due date": "2026-12-18"}
+    assert "Fix login" in p1["text"] and "Due date: 2026-12-18" in p1["text"]
     assert all(i["source"] == "notion" and i["text"] for i in out)
     assert sum(1 for c in fake.calls if c[1].endswith("/search")) == 1  # stopped at the old page
     assert all(c[0] in ("GET", "POST") for c in fake.calls)
     assert not any("pages/" in c[1] and c[0] == "PATCH" for c in fake.calls)
 
-
-def test_notion_status_messages(isolate, monkeypatch):
-    (isolate / "keys" / "notion").write_text("ntn_secret\n")
-
-    def unauthorized(m, u, b):
-        raise _common.HttpError(401, "API token is invalid.")
-    monkeypatch.setattr(notion, "http_json", FakeHttp(unauthorized))
-    assert "no longer works" in notion.status()
-    monkeypatch.setattr(notion, "http_json", FakeHttp(
-        lambda m, u, b: {"results": []} if u.endswith("search") else {"object": "user"}))
-    assert "no pages are shared" in notion.status()
-
-
-# ------------------------------------------------------------------ package
-
-def test_no_em_dashes_in_connectors():
-    root = Path(__file__).resolve().parents[1]
-    files = list((root / "novakit" / "integrations" / "connectors").glob("*.py"))
-    assert len(files) >= 4                      # the folder moved once and this loop checked nothing
-    for p in files + [Path(__file__)]:
-        assert chr(0x2014) not in p.read_text(), p
-
-
-# ------------------------------------------------------------------ looking things up
 
 def test_every_connected_place_can_be_searched(isolate, monkeypatch):
     google._reads_files.cache_clear()

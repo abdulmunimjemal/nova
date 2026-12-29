@@ -193,7 +193,10 @@ def _files(top: Path, largest: int, until: float) -> list[Path]:
     if top.is_symlink() and not top.is_dir():
         return []
     if top.is_file():
-        return [top] if top.suffix in KINDS and top.stat().st_size <= largest else []
+        try:
+            return [top] if top.suffix in KINDS and top.stat().st_size <= largest else []
+        except OSError:                                      # gone since it was listed
+            return []
     out, looked, todo = [], 0, deque([(top, 0)])
     while todo and looked < MAX_LOOKED and time.monotonic() < until:
         d, deep = todo.popleft()

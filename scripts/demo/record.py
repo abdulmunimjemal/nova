@@ -29,6 +29,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "bench")]
 import web_bench as bench  # noqa: E402
 import websocket  # noqa: E402
 from novakit.app import runtime  # noqa: E402
+from novakit.core.types import Origin, Turn  # noqa: E402
 from novakit.hands import apps, capture  # noqa: E402
 from novakit.ui import overlay_state  # noqa: E402
 
@@ -167,7 +168,7 @@ def main():
                     said.append((time.perf_counter(), s.strip()))
             return " ".join(out), False
         n.speak_stream, n._say = speak, lambda text: said.append((time.perf_counter(), text))
-        b.nova, b.turn_from_user = n, True
+        b.nova, b.turn = n, Turn(Origin.VOICE)
         b.note_user_turn(ask, False)
         offered = b.tools
         b.tools = lambda: [t for t in offered() if t["name"] not in AWAY]

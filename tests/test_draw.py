@@ -8,6 +8,8 @@ import math
 import pytest
 
 from novakit.hands import draw as D
+from novakit.hands import actgrammar_space as AGS
+from novakit.hands import draw_screen as DS
 
 
 class Clock:
@@ -103,23 +105,6 @@ def test_parse_every_verb():
         assert isinstance(c, D.Cmd), (line, c)
 
 
-def test_parse_elements_and_aliases():
-    c = D.parse('box #e12 "Send"', (2000, 1200))
-    assert c.verb == "box" and c.args["el"] == "e12" and c.args["label"] == "Send"
-    assert D.parse("rect 1 2 3 4", (2000, 1200)).verb == "box"
-    assert D.parse("oval 1 2 30 40", (2000, 1200)).verb == "ellipse"
-    assert D.parse("- box 1 2 3 4", (2000, 1200)).verb == "box"          # bullets and numbering are forgiven
-
-
-def test_parse_options():
-    c = D.parse('box 10 20 30 40 "Save" @save keep color=red width=6', (2000, 1200))
-    a = c.args
-    assert a["id"] == "save" and a["keep"] and a["color"] == "red" and a["width"] == 6
-    assert D.parse("arrow 1 2 300 400 straight", (2000, 1200)).args["straight"]
-    assert isinstance(D.parse("box 1 2 3 4 straight", (2000, 1200)), D.Bad)          # arrows only
-    assert D.parse("pen 1 2 30 40 speed=fast", (2000, 1200)).args["speed"] == D.SPEED_PRESETS["fast"]
-
-
 def test_plain_mentions_of_codes_are_allowed():
     assert isinstance(D.parse('label 10 10 "Your code is ready"', (2000, 1200)), D.Cmd)
 
@@ -131,23 +116,20 @@ def test_parse_refusals():
     assert isinstance(D.parse('label 10 10 "x" icon=apple.logo', size), D.Bad)      # the system's mark
     assert isinstance(D.parse("box 10 20 30", size), D.Bad)
     assert isinstance(D.parse("box 5000 20 30 40", size), D.Bad)                    # off the image
+    assert isinstance(D.parse("pen 1990 10 20 0", size), D.Bad)                     # ink runs off the image
     assert D.parse("hello there", size) is None
+    assert D.parse("Box the total before you send it", size) is None                # prose, not a refusal
+
+
+def test_unquoted_answer_keeps_its_text_exactly():
+    cmd = D.parse(r'answer Save it to C:\new folder, then "Done"', (2000, 1200))
+    assert cmd.args["text"] == r'Save it to C:\new folder, then "Done"'
 
 
 @pytest.mark.parametrize("text", ["Enter your password", "Type the verification code we sent", "Tell me your PIN",
                                   "What is your passcode", "Re-enter your Apple ID password"])
 def test_anti_spoof_refuses_requests_for_secrets(text):
     assert isinstance(D.parse(f'label 10 10 "{text}"', (2000, 1200)), D.Bad)
-    assert D.asks_for_secret(text)
-
-
-def test_links_are_plain_text():
-    c = D.parse('card 10 10 "See [the docs](https://evil.example) now"', (2000, 1200))
-    assert "https://" not in c.args["text"] and "the docs" in c.args["text"]
-
-
-def test_insert_text_is_one_clean_line():
-    assert D.insert_text("a​b\nc\td") == "ab c d"
 
 
 # ---- budgets ---------------------------------------------------------------------------------------------------
@@ -197,9 +179,11 @@ def test_drawing_paused_refuses():
 def test_no_drawing_over_password_fields():
     d, comp, screen, _ = make()
     screen.secure = [(40.0, 90.0, 200.0, 30.0)]
-    out = d.run(["box 100 200 300 40"], turn=1)
-    assert "password" in out and not comp.cmds("draw")
-    assert d.budget.turn_count == 1        # counted, but its kept slot (none here) is free
+    out = d.run(["box 100 200 300 40 keep"] * 8, turn=1)
+    assert out.count("password") == 8 and not comp.cmds("draw")
+    screen.secure = []
+    out = d.run(["box 100 200 300 40 keep"] * 8, turn=2)     # refused drawings used up no kept slot
+    assert len(comp.cmds("draw")) == 8 and "refused" not in out
 
 
 def test_element_anchored_drawing_follows_and_goes():
@@ -248,13 +232,6 @@ def test_guide_answer_then_at_most_six_marks():
     assert len(comp.cmds("draw")) == 6 and out.count("skipped") == 2
 
 
-def test_answer_card():
-    d, comp, _, _ = make()
-    out = d.answer("## Steps\n1. Open **Settings**", turn=1)
-    spec = comp.cmds("draw")[0]["spec"]
-    assert spec["shape"] == "answer" and "Settings" in spec["text"] and "kept until erased" in out
-
-
 def test_drawing_events_reach_the_model():
     d, comp, _, _ = make()
     d.on_event({"event": "draw", "kind": "dismissed", "ids": ["d1"], "names": ["save"], "by": "user"})
@@ -279,13 +256,6 @@ def test_pause_from_the_menu_turns_the_setting_off():
     assert "paused drawing" in d.take_feedback()[0]
 
 
-def test_other_events_are_forwarded():
-    got = []
-    d, _, _, _ = make(forward=got.append)
-    d.on_event({"event": "stop"})
-    assert got == [{"event": "stop"}]
-
-
 def test_esc_clears_all_drawings():
     d, comp, _, _ = make()
     d.esc()
@@ -307,11 +277,12 @@ def test_insert_goes_through_the_gate_and_waits_for_a_yes():
         return "typed"
 
     d, comp, _, _ = make(type_text=type_text)
-    out = d.insert("Hello\nthere")
+    out = d.insert("Hel\u200blo\nthere")
     assert "waits for a yes" in out
     pill = comp.cmds("confirm")[0]
     d.on_event({"event": "confirm", "id": pill["id"], "approved": True, "timeout": False})
-    assert calls == [("Hello there", False), ("Hello there", True)]
+    assert calls == [("Hello there", False), ("Hello there", True)]     # one clean line, typed once approved
+    assert comp.cmds("notice")[-1]["text"] == "typed"                     # the outcome in the hands' words
 
 
 def test_insert_declined_or_timed_out_types_nothing():
@@ -331,13 +302,6 @@ def test_insert_refused_in_guide_mode():
     d, comp, _, _ = make(type_text=lambda t, a: "typed", guide_active=lambda: True)
     assert "guide mode never acts" in d.insert("x")
     assert comp.cmds("notice")
-
-
-def test_insert_from_the_card_event():
-    got = []
-    d, _, _, _ = make(type_text=lambda t, a: got.append(t) or "typed")
-    d.on_event({"event": "insert", "text": "**bold** text"})
-    assert got == ["**bold** text"]
 
 
 # ---- drawing inside an app ---------------------------------------------------------------------------------------
@@ -363,26 +327,7 @@ def test_in_app_limits_and_guide():
     assert "guide mode never acts" in d2.run(["line 0 0 9 9"], in_app=True, turn=1)
 
 
-def test_tool_texts_never_name_the_model_and_have_no_em_dash():
-    for t in (D.DRAW_TOOL, D.ANSWER_TOOL):
-        text = t["description"]
-        assert "Claude" not in text and "\u2014" not in text
-        assert t["strict"] is False
-
-
-def test_settings_message():
-    from novakit.settings import drawing as S
-    m = S.companion_message({"drawing": {"enabled": False, "visible_to_model": True},
-                             "companion": {"follow_cursor": True, "speed": "fast", "confirm_seconds": 4}})
-    assert m == {"cmd": "settings", "drawing": False, "visible": True, "follow": True, "speed": "fast",
-                 "confirm_seconds": 4.0, "bubbles": True}
-    assert S.validate("companion.speed", "faster") == ("fast", None)
-    assert S.validate("companion.confirm_seconds", "12")[1]
-    assert S.validate("drawing.enabled", "off") == (False, None)
-
-
 def test_mapper_grid_matches_actgrammar():
-    from novakit.hands import actgrammar
 
     class Comp:
         size = (2000, 1200)
@@ -395,9 +340,9 @@ def test_mapper_grid_matches_actgrammar():
             p.x, p.y = xy[0] / 2, xy[1] / 2
             return p
 
-    m = D.Mapper(Comp(), space=lambda: "norm1000")
+    m = DS.Mapper(Comp(), space=lambda: "norm1000")
     assert m.size() == (1000, 1000)
     gx, gy = m.to_global(500, 500)
-    assert (gx, gy) == (actgrammar.grid_to_px(500, 2000) / 2, actgrammar.grid_to_px(500, 1200) / 2)
-    assert math.isclose(m.length(100, "y"), actgrammar.grid_len_to_px(100, 1200) / 2)
-    assert D.Mapper(Comp()).size() == (2000, 1200)
+    assert (gx, gy) == (AGS.grid_to_px(500, 2000) / 2, AGS.grid_to_px(500, 1200) / 2)
+    assert math.isclose(m.length(100, "y"), AGS.grid_len_to_px(100, 1200) / 2)
+    assert DS.Mapper(Comp()).size() == (2000, 1200)

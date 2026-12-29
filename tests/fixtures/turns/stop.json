@@ -1,0 +1,25 @@
+{
+ "history": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "Tell me about the weather this week."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "text": "Monday is sunny. [cut off here by the user]"
+    }
+   ]
+  }
+ ],
+ "acts": [],
+ "spoken": [
+  "Monday is sunny."
+ ],
+ "quick_checks": 0
+}

@@ -1,0 +1,26 @@
+{
+ "history": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "How are you today?"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "text": "I'm well, thanks. The day is quiet so far, nothing waiting for you."
+    }
+   ]
+  }
+ ],
+ "acts": [],
+ "spoken": [
+  "I'm well, thanks.",
+  "The day is quiet so far, nothing waiting for you."
+ ],
+ "quick_checks": 1
+}

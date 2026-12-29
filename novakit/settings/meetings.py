@@ -30,60 +30,67 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from novakit.settings import schema, values
+from novakit.settings.schema import S, section
 
 # the list before any app was judged by what it does
 OLD_APPS = ("Microsoft Teams, zoom.us, Webex, Slack, FaceTime, Discord, WhatsApp, Skype, Google Chrome, Safari, Arc, "
             "Microsoft Edge, Firefox, Brave Browser")
 
-DEFAULTS: dict[str, Any] = {"meetings": {
-    "enabled": True, "assist": "ask", "auto_help": "few", "length": "auto", "my_words": "when_unmuted", "notes": True,
-    "store": "keep", "keep_transcript_days": 30, "web_search": True, "screen": True, "read_shared_screen": True,
-    "names": True, "code_agent": True, "hide_when_sharing": True, "remember": True, "brief": True, "brief_minutes": 5, "look_up": True, "about_me": "", "speak": False,
-    "apps": "", "ignore_apps": "", "max_cost_usd": 1.0}}
 RENAMED = {"meetings.cards": "meetings.auto_help"}        # a value the user chose moves to the new name
 
-_CHOICES = {"assist": ("ask", "always", "notes_only", "off"), "auto_help": ("off", "few", "many"),
-            "length": ("short", "auto", "long"), "my_words": ("always", "when_unmuted", "never"),
-            "store": ("keep", "notes_only", "nothing")}
-_NUMBERS = {"brief_minutes": (1, 60, int), "keep_transcript_days": (0, 3650, int), "max_cost_usd": (0, 100, float)}
+
+def _apps(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
+    names = [re.sub(r"\.app$", "", n, flags=re.I) for n in values.items(value, r",")]
+    if len(names) > 40 or any(len(n) > 60 or not re.match(r"^[\w .&'+-]+$", n) for n in names):
+        return None, f"{key} must be app names separated by commas, like Microsoft Teams, zoom.us."
+    return ", ".join(names), None
 
 
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] == "meetings"
-
-
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    leaf = key.split(".", 1)[1]
+def _about_me(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
     s = str(value if value is not None else "").strip()
-    if leaf in _CHOICES:
-        v, ok = s.lower(), _CHOICES[leaf]
-        return (v, None) if v in ok else (None, f"{key} must be one of: {', '.join(ok[:-1])} or {ok[-1]}.")
-    if leaf in _NUMBERS:
-        lo, hi, kind = _NUMBERS[leaf]
-        try:
-            n = kind(float(s))
-        except ValueError:
-            return None, f"{key} must be a number."
-        return (n, None) if lo <= n <= hi else (None, f"{key} must be between {lo} and {hi}.")
-    if leaf in ("apps", "ignore_apps"):
-        raw = value if isinstance(value, list) else s.split(",")
-        names = [re.sub(r"\.app$", "", str(n).strip(), flags=re.I) for n in raw if str(n).strip()]
-        if len(names) > 40 or any(len(n) > 60 or not re.match(r"^[\w .&'+-]+$", n) for n in names):
-            return None, f"{key} must be app names separated by commas, like Microsoft Teams, zoom.us."
-        return ", ".join(dict.fromkeys(names)), None
-    if leaf == "about_me":
-        return (s, None) if len(s) <= 2000 else (None, f"{key} is too long (2000 characters at most).")
-    v = {"true": True, "yes": True, "on": True, "1": True, "false": False, "no": False, "off": False, "0": False}.get(s.lower())
-    return (v, None) if v is not None else (None, f"{key} must be on or off.")
+    return (s, None) if len(s) <= 2000 else (None, f"{key} is too long (2000 characters at most).")
+
+
+SETTINGS = section(
+    "Accounts, agents and calls",
+    S("meetings.enabled", True, values.on_off,
+      "Spot calls (another app records and plays sound): called by name or the talk key only. Nova's microphone is closed whenever another app records."),
+    S("meetings.assist", "ask", values.choice("ask", "always", "notes_only", "off"),
+      "ask: an offer at each call, nothing transcribed before the yes; always; notes_only: always, but no help while it runs; off."),
+    S("meetings.auto_help", "few", values.choice("off", "few", "many"),
+      "Help nobody asked for: off, few (what you are asked, terms, wrong numbers) or many."),
+    S("meetings.length", "auto", values.choice("short", "auto", "long"), "How long an answer is."),
+    S("meetings.my_words", "when_unmuted", values.choice("always", "when_unmuted", "never"),
+      "Your own words: always kept, kept when unmuted (when the mute button cannot be read they are kept), or never."),
+    S("meetings.notes", True, values.on_off, "Write notes after the call."),
+    S("meetings.store", "keep", values.choice("keep", "notes_only", "nothing"),
+      "keep the transcript, keep notes_only, or keep nothing. Audio is never kept."),
+    S("meetings.keep_transcript_days", 30, values.number(0, 3650, int), "After this many days the transcript goes and the notes stay; 0 keeps it."),
+    S("meetings.web_search", True, values.on_off, "An answer may use the web."),
+    S("meetings.screen", True, values.on_off, "An answer may use a picture of the screen."),
+    S("meetings.read_shared_screen", True, values.on_off, "Describe in words what the others show on the screen (the picture is never kept)."),
+    S("meetings.names", True, values.on_off, "Tell the others apart by voice and name them, from the call's window, the calendar or the talk."),
+    S("meetings.code_agent", True, values.on_off, "An answer may use your coding agent (also needs agents.delegate)."),
+    S("meetings.hide_when_sharing", True, values.on_off, "Nova's meeting windows are not in what you share."),
+    S("meetings.remember", True, values.on_off, "Meetings become pages in Nova's memory."),
+    S("meetings.brief", True, values.on_off, "Before a meeting in the calendar: what it is about, where it was left and what is open."),
+    S("meetings.brief_minutes", 5, values.number(1, 60, int), "The brief comes this many minutes before the start."),
+    S("meetings.look_up", True, values.on_off,
+      "Briefs and answers may look in past meetings, Nova's pages and the accounts you connected (read only)."),
+    S("meetings.about_me", "", _about_me, "What the model should know about you in every meeting."),
+    S("meetings.speak", False, values.on_off, "Speak replies aloud during a call (off: shown as text)."),
+    S("meetings.apps", "", _apps, "Apps that are always a call, separated by commas; the rest is judged."),
+    S("meetings.ignore_apps", "", _apps, "Apps that are never a call, separated by commas."),
+    S("meetings.max_cost_usd", 1.0, values.number(0, 100), "The most one meeting may cost, in US dollars; 0 is no limit."),
+)
+DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
+validate = schema.validator(SETTINGS)
 
 
 def config(settings) -> dict:
     """The meeting settings from a Settings object or a plain dict, every value checked; a bad one is the default."""
-    try:
-        s = settings.get() if hasattr(settings, "get") and not isinstance(settings, dict) else (settings or {})
-        saved = s.get("meetings") or {}
-    except Exception:
-        saved = {}
+    saved = values.read(settings).get("meetings") or {}
     out = {}
     for leaf, default in DEFAULTS["meetings"].items():
         v, err = validate(f"meetings.{leaf}", saved.get(leaf, default))

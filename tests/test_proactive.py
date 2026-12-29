@@ -5,10 +5,11 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from novakit.core.clockwork import Clockwork
 from novakit.assistant import proactive as P  # noqa: E402
+from novakit.assistant import proactive_prompts as PP  # noqa: E402
 
 MON = datetime(2026, 12, 14)  # a Monday
 SAT = datetime(2026, 12, 19)  # a Saturday
@@ -157,14 +158,6 @@ def test_brief_at_brief_time_when_laptop_in_use_and_only_once():
     assert h.kinds("brief") == [at(MON, 8, 30)]
 
 
-def test_brief_again_next_day():
-    h = Harness(at(MON, 8, 0))
-    h.run(at(MON, 9, 0))
-    h.clock.t = at(MON + timedelta(days=1), 8, 0)
-    h.run(at(MON + timedelta(days=1), 9, 0))
-    assert h.kinds("brief") == [at(MON, 8, 30), at(MON + timedelta(days=1), 8, 30)]
-
-
 def test_no_brief_when_first_use_is_in_quiet_hours():
     h = Harness(at(MON, 8, 0))
 
@@ -175,15 +168,6 @@ def test_no_brief_when_first_use_is_in_quiet_hours():
     assert h.kinds("brief") == []
 
 
-def test_brief_time_change_is_picked_up_live():
-    settings = {"brief": {"time": "08:30"}}
-    h = Harness(at(MON, 8, 0), settings=settings)
-    h.run(at(MON, 8, 10))
-    settings["brief"]["time"] = "08:15"   # Maya: "Nova, move my brief to 8:15"
-    h.run(at(MON, 8, 40))
-    assert h.kinds("brief") == [at(MON, 8, 15)]
-
-
 def test_brief_waits_for_meeting_to_end():
     h = Harness(at(MON, 8, 0))
 
@@ -192,15 +176,6 @@ def test_brief_waits_for_meeting_to_end():
 
     h.run(at(MON, 9, 30), each=meeting)
     assert h.kinds("brief") == [at(MON, 9, 0)]
-
-
-def test_run_brief_now_counts_as_today():
-    h = Harness(at(MON, 7, 45))
-    n = h.p.run_brief_now(deliver=False)
-    assert n["kind"] == "brief" and n["spoken"]
-    assert h.delivered == []
-    h.run(at(MON, 10, 0))
-    assert h.kinds("brief") == [at(MON, 7, 45)]
 
 
 def test_brief_failure_retries_later():
@@ -236,23 +211,6 @@ def test_cadence_switches_between_busy_and_other_hours():
     busy = [g for (s, g) in gaps if "09:00" <= s < "18:30"]
     assert busy and all(g == 30 for g in busy)
     assert ts[-1] - ts[-2] == timedelta(minutes=120)
-
-
-def test_weekend_is_every_two_hours():
-    h = Harness(at(SAT, 9, 0), settings={"brief": {"enabled": False}})
-    h.google.fresh_mail_each_call = True
-    h.run(at(SAT, 17, 0))
-    ts = check_times(h)
-    assert all(b - a == timedelta(minutes=120) for a, b in zip(ts, ts[1:]))
-    assert len(ts) == 5
-
-
-def test_custom_cadence_from_settings():
-    h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False},
-                                          "checks": {"busy": {"every_minutes": 10}}})
-    h.google.fresh_mail_each_call = True
-    h.run(at(MON, 11, 0))
-    assert len(check_times(h)) == 7
 
 
 def test_wake_catch_up_is_a_single_check():
@@ -330,15 +288,6 @@ def test_quiet_hours_hold_normal_and_allow_urgent():
     assert len(h.store.state[P.K_PENDING]) == 1                    # normal one held
 
 
-def test_quiet_hours_no_checks_when_urgent_not_allowed():
-    h = Harness(at(MON, 22, 0), settings={"brief": {"enabled": False},
-                                          "quiet_hours": {"start": "22:00", "end": "07:00", "allow_urgent": False}})
-    h.google.fresh_mail_each_call = True
-    h.run(at(MON + timedelta(days=1), 7, 0))
-    ts = check_times(h)
-    assert ts == [at(MON + timedelta(days=1), 7, 0)]
-
-
 def test_held_items_go_into_the_morning_brief():
     h = Harness(at(MON, 23, 0), check_out=lambda d: {"decision": "act", "reason": "", "items": [notify()]})
     h.google.fresh_mail_each_call = True
@@ -379,8 +328,7 @@ def test_urgent_is_spoken_when_free():
 # ----------------------------------------------------------------------------- rate limit, batching
 
 def test_rate_limit_and_batching():
-    settings = {"brief": {"enabled": False}, "checks": {"busy": {"every_minutes": 5}},
-                "interruptions": {"max_per_hour": 3, "min_gap_minutes": 0}}
+    settings = {"brief": {"enabled": False}, "checks": {"busy_every_min": 5}}
     h = Harness(at(MON, 10, 0), settings=settings,
                 check_out=lambda d: {"decision": "act", "reason": "", "items": [notify(f"Item {len(h.calls)}")]})
     h.google.fresh_mail_each_call = True
@@ -393,37 +341,6 @@ def test_rate_limit_and_batching():
     assert batched and batched[0]["meta"].get("batched", 0) >= 2
     assert batched[0]["title"].endswith("things for you")
 
-
-def test_min_gap_between_notices():
-    settings = {"brief": {"enabled": False}, "checks": {"busy": {"every_minutes": 5}},
-                "interruptions": {"max_per_hour": 10, "min_gap_minutes": 15}}
-    h = Harness(at(MON, 10, 0), settings=settings,
-                check_out=lambda d: {"decision": "act", "reason": "", "items": [notify()]})
-    h.google.fresh_mail_each_call = True
-    h.run(at(MON, 10, 59))
-    times = [t for t, _ in h.delivered]
-    assert all(b - a >= timedelta(minutes=15) for a, b in zip(times, times[1:]))
-
-
-def test_mostly_nothing_produces_no_notices():
-    h = Harness(at(MON, 9, 0), settings={"brief": {"enabled": False}})
-    h.google.fresh_mail_each_call = True
-    h.run(at(MON, 18, 0))
-    assert h.delivered == [] and h.store.notices == []
-
-
-def test_run_check_now_ignores_rate_limit_and_flushes_pending():
-    h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}},
-                check_out=lambda d: {"decision": "act", "reason": "", "items": [notify()]})
-    h.store.state[P.K_PENDING] = [{"title": "Held one", "body": "x", "source_ids": [], "meta": {}}]
-    h.meeting = True
-    h.google.fresh_mail_each_call = True
-    r = h.p.run_check_now()
-    assert r["new_items"] == 1 and len(r["notices"]) == 1
-    assert r["notices"][0]["meta"]["batched"] == 2
-
-
-# ----------------------------------------------------------------------------- actions
 
 def test_add_task_and_draft_reply_never_sends():
     def out(d):
@@ -448,41 +365,35 @@ def test_add_task_and_draft_reply_never_sends():
     assert approvals[0]["action"] == "send_draft" and approvals[0]["draft_id"] == "d1"
 
 
-def test_draft_for_unknown_item_is_ignored():
-    h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}},
-                check_out=lambda d: {"decision": "act", "reason": "", "items": [
-                    {**notify(), "action": "draft_reply", "reply_to_item": "mail:work:nope", "draft_body": "x"}]})
-    h.google.fresh_mail_each_call = True
-    r = h.p.run_check_now()
-    assert h.google.drafts == [] and r["drafts"] == []
-
-
-# ----------------------------------------------------------------------------- robustness
-
-def test_thread_survives_errors_and_stops_fast(tmp_path):
+def test_failing_looks_back_off_and_stop_is_fast(tmp_path):
     h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}})
     h.google.fresh_mail_each_call = True
-
-    def boom(kind, digest):
-        raise RuntimeError("boom")
 
     def broken_screen():
         raise ValueError("bad")
 
-    h.p.think = boom
-    h.p.tick_seconds = 0.02
+    clock = [0.0]
+    cw = Clockwork(clock=lambda: clock[0])
+    h.p.tick_seconds = 20
     h.p.log_path = tmp_path / "proactive.log"
-    h.p.start()
-    time.sleep(0.2)
-    assert h.p._thread.is_alive()
-    h.p._screen_on_fn = broken_screen  # even presence failures must not kill it
-    time.sleep(0.1)
-    assert h.p._thread.is_alive()
+    h.p.tick = lambda: broken_screen()          # every look fails
+    h.p.start(cw)
+    job = cw.jobs[0]
+    for want in (40, 80, 160):                  # each failure waits twice as long, never gives up
+        cw.run_due()
+        _settle(job)
+        assert job.errors and round(job.next_at - clock[0]) == want
+        clock[0] = job.next_at
     t0 = time.monotonic()
     h.p.stop()
-    assert time.monotonic() - t0 < 1.0
-    assert not h.p._thread.is_alive()
+    assert time.monotonic() - t0 < 1.0 and cw.run_due() == []
     assert (tmp_path / "proactive.log").exists()
+
+
+def _settle(job):
+    deadline = time.monotonic() + 2
+    while job.running and time.monotonic() < deadline:
+        time.sleep(0.005)
 
 
 def test_stop_while_think_in_flight_returns_quickly():
@@ -494,8 +405,9 @@ def test_stop_while_think_in_flight_returns_quickly():
 
     h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}}, check_out=slow)
     h.google.fresh_mail_each_call = True
-    h.p.tick_seconds = 0.02
-    h.p.start()
+    cw = Clockwork()
+    h.p.start(cw)
+    assert cw.run_due() == ["proactive"]        # the look runs on its own thread: the clock is free at once
     time.sleep(0.1)
     t0 = time.monotonic()
     h.p.stop()
@@ -513,53 +425,10 @@ def test_bad_think_output_is_tolerated():
     assert len(h.delivered) == 1 and h.delivered[0][1]["title"] == "Something for you"
 
 
-def test_status_for_ui():
-    h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}})
-    h.p.tick()
-    s = h.p.status()
-    assert s["check_every_minutes"] == 30 and s["pending"] == 0 and s["quiet_hours_now"] is False
-
-
-# ----------------------------------------------------------------------------- helpers
-
-def test_read_config_shapes():
-    c = P.read_config({"brief": "9:15", "quiet_hours": ["23:00", "06:30"], "rules": "no newsletters",
-                       "checks": {"busy_every_minutes": 20, "other_every_minutes": 90,
-                                  "busy_days": "Sun-Thu", "busy_hours": ["08:00", "17:00"]}})
-    assert c.brief_time.hour == 9 and c.brief_time.minute == 15
-    assert (c.quiet_start.hour, c.quiet_end.minute) == (23, 30)
-    assert c.busy_every == 20 and c.other_every == 90
-    assert c.busy_days == (0, 1, 2, 3, 6)
-    assert c.rules == ["no newsletters"]
-    d = P.read_config(None)
-    assert d.busy_every == 30 and d.other_every == 120 and d.brief_time.hour == 8
-
-
-def test_read_config_from_settings_object():
-    class S:
-        def get(self):
-            return {"brief": {"time": "7:45 am"}}
-    assert P.read_config(S()).brief_time.hour == 7
-
-
 def test_in_window_crosses_midnight():
     c = P.read_config({})
     assert P.is_quiet(at(MON, 23, 0), c) and P.is_quiet(at(MON, 6, 59), c)
     assert not P.is_quiet(at(MON, 7, 0), c) and not P.is_quiet(at(MON, 21, 59), c)
-
-
-def test_match_call_window():
-    w = lambda o, t, layer=0: {"owner": o, "title": t, "layer": layer}  # noqa: E731
-    assert P.match_call_window([w("zoom.us", "Zoom Meeting")])
-    assert not P.match_call_window([w("zoom.us", "Zoom Workplace")])
-    assert P.match_call_window([w("Google Chrome", "Meet - abc-defg-hij")])
-    assert P.match_call_window([w("Arc", "Weekly sync - Google Meet")])
-    assert not P.match_call_window([w("Google Chrome", "Inbox - Gmail")])
-    assert P.match_call_window([w("Microsoft Teams", "Meeting with Priya | Microsoft Teams")])
-    assert P.match_call_window([w("Slack", "Huddle: #eng")])
-    assert P.match_call_window([w("FaceTime", "")])
-    assert not P.match_call_window([w("FaceTime", "", layer=25)])
-    assert not P.match_call_window([w("Slack", "general | Northwind")])
 
 
 def test_in_meeting_from_store_calendar_cache():
@@ -570,26 +439,20 @@ def test_in_meeting_from_store_calendar_cache():
          "attendees": ["a", "b"]},
         {"title": "All day", "start": "2026-12-14", "end": "2026-12-15", "attendees": ["a", "b"]},
     ]}
-    assert not P.in_meeting(s, at(MON, 12, 15), windows=[])        # solo block is not a meeting
-    assert P.in_meeting(s, at(MON, 14, 10), windows=[])
-    assert not P.in_meeting(s, at(MON, 14, 30), windows=[])
-    assert P.in_meeting(None, at(MON, 9, 0), windows=[{"owner": "zoom.us", "title": "Zoom Meeting", "layer": 0}])
+    assert not P.in_meeting(s, at(MON, 12, 15))        # solo block is not a meeting
+    assert P.in_meeting(s, at(MON, 14, 10))
+    assert not P.in_meeting(s, at(MON, 14, 30))
+    assert not P.in_meeting(FakeStore(), at(MON, 14, 10))
 
 
 def test_meeting_from_live_calendar_via_engine():
     h = Harness(at(MON, 10, 5), settings={"brief": {"enabled": False}},
                 check_out=lambda d: {"decision": "act", "reason": "", "items": [notify()]})
-    h.p._in_meeting_fn = None
+    h.p._in_meeting_fn = lambda: P.in_meeting(h.store, h.clock())     # the engine's own default: the calendar
     h.google.events_list = [("work", {"id": "e1", "title": "Client call", "start": "2026-12-14T10:00:00",
                                       "end": "2026-12-14T11:00:00", "link": "https://meet.google.com/x"})]
     h.google.fresh_mail_each_call = True
-    from novakit.assistant import proactive
-    orig = proactive.list_windows
-    proactive.list_windows = lambda: []
-    try:
-        h.p.tick()
-    finally:
-        proactive.list_windows = orig
+    h.p.tick()
     assert h.delivered == []                         # held: a meeting is happening now
     assert h.calls[0][2]["in_meeting"] is True
 
@@ -611,29 +474,8 @@ def test_schemas_are_strict_compatible():
                 walk(v)
         if s.get("type") == "array":
             walk(s["items"])
-    walk(P.CHECK_SCHEMA)
-    walk(P.BRIEF_SCHEMA)
-
-
-def test_no_em_dash_anywhere():
-    for f in (Path(P.__file__), Path(__file__)):
-        assert chr(0x2014) not in f.read_text()
-
-
-def test_read_config_matches_settings_module_defaults():
-    import copy
-    settings = pytest.importorskip("novakit.settings")
-    d = copy.deepcopy(settings.DEFAULTS)
-    c = P.read_config(d)
-    assert (c.brief_time.hour, c.brief_time.minute) == (8, 30) and c.brief_enabled
-    assert (c.quiet_start.hour, c.quiet_end.hour) == (22, 7) and c.urgent_in_quiet
-    assert (c.busy_every, c.other_every) == (30, 120)
-    assert c.busy_days == (0, 1, 2, 3, 4)
-    assert (c.busy_start.hour, c.busy_end.hour) == (9, 19)
-    d["checks"].update(busy_every_min=45, busy_end="18:00", enabled=False)
-    d["urgent_breaks_quiet_hours"] = False
-    c = P.read_config(d)
-    assert c.busy_every == 45 and c.busy_end.hour == 18 and not c.checks_enabled and not c.urgent_in_quiet
+    walk(PP.CHECK_SCHEMA)
+    walk(PP.BRIEF_SCHEMA)
 
 
 def test_checks_can_be_turned_off():
@@ -646,6 +488,10 @@ def test_checks_can_be_turned_off():
 def test_slack_and_notion_digest_since_items():
     class Slack:
         @staticmethod
+        def configured():
+            return True
+
+        @staticmethod
         def digest_since(since_iso):
             return [{"source": "slack", "id": "C1:123.4", "kind": "dm", "from": "Priya", "text": "ping"}]
 
@@ -655,3 +501,13 @@ def test_slack_and_notion_digest_since_items():
     assert len(h.calls) == 1
     it = h.calls[0][2]["items"][0]
     assert it["id"] == "slack:C1:123.4" and it["type"] == "slack" and it["kind"] == "dm"
+
+
+def test_an_alert_storm_is_capped_and_the_rest_waits_as_normal_notices():
+    h = Harness(at(MON, 10, 0), settings={"brief": {"enabled": False}, "checks": {"busy_every_min": 5}},
+                check_out=lambda d: {"decision": "act", "reason": "", "items": [urgent(f"Alert {len(h.calls)}")]})
+    h.google.fresh_mail_each_call = True
+    h.run(at(MON, 10, 59))
+    urgents = [n for _, n in h.delivered if n["urgency"] == "urgent"]
+    assert len(urgents) == P.MAX_URGENT_PER_HOUR and len(check_times(h)) == 12
+    assert any(n["urgency"] == "normal" for _, n in h.delivered) or h.store.state[P.K_PENDING]

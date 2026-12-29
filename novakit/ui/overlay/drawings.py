@@ -2,14 +2,13 @@
 that dismisses, the right-click menu) and Esc. The rules about drawings are in drawkit.py; this is the live side."""
 from __future__ import annotations
 
-import math
-
 import Quartz
 from AppKit import NSMenu, NSMenuItem, NSPasteboard, NSPasteboardTypeString
 from Foundation import NSObject
 
 from novakit.ui.overlay import accessibility, cards, companion_io, drawing_layers, paint
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 from novakit.ui.overlay.companion_io import log
 from novakit.ui.overlay.paint import anim, now
 
@@ -66,9 +65,7 @@ class Drawings:
             p = self.screens.pointer()
             place = K.placement((p[0], p[1], 0, 0), anchor=p)
             spec = dict(spec, at_pointer=True)
-        draw_time = K.draw_time(spec, place, K.speed_factor(self.cfg["speed"]))
-        if spec["shape"] in ("pen", "marker", "stroke") and not accessibility.reduce_motion():
-            start += self.cursor.start_trace(place["points"], draw_time)
+        draw_time = K.draw_time(spec, place, KC.speed_factor(self.cfg["speed"]))
         item = K.make_item(spec, place, start, life=spec.get("life", K.LIFE), dtime=draw_time,
                            window=spec.get("window"), on_element=bool(el))
         try:
@@ -78,6 +75,10 @@ class Drawings:
             return
         for i in evicted:
             self._forget(i)
+        if spec["shape"] in ("pen", "marker", "stroke") and not accessibility.reduce_motion():
+            delay = self.cursor.start_trace(place["points"], draw_time)   # the ink starts when the cursor is there
+            item["start"] += delay
+            item["until"] += delay
         self._render(item, animate=True)
         if spec["shape"] == "answer":
             accessibility.announce("Nova's answer: " + (spec.get("text") or "")[:200])
@@ -95,8 +96,8 @@ class Drawings:
         if place is None:
             return
         item["spec"]["el"] = el
-        self.board.set_place(i, place)
-        self._render(self.board.get(i), animate=False)
+        item["place"] = place
+        self._render(item, animate=False)
 
     def shift(self, i, dx, dy):
         """Its window moved: everything drawn on that window moves along."""
@@ -107,7 +108,7 @@ class Drawings:
         if window is not None:
             self.board.move_window(window, dx, dy)
         else:
-            self.board.set_place(i, K.offset(item["place"], dx, dy))
+            item["place"] = K.offset(item["place"], dx, dy)
         for other in list(self.board.items):
             if other["id"] == i or (window is not None and other.get("window") == window):
                 self._render(other, animate=False)
@@ -147,10 +148,12 @@ class Drawings:
     def copy(self, text):
         pb = NSPasteboard.generalPasteboard()
         pb.clearContents()
-        pb.setString_forType_(K.plain_answer(text), NSPasteboardTypeString)
+        pb.setString_forType_(str(text).strip(), NSPasteboardTypeString)       # the answer as written
 
     def rebuilt(self):
-        """The displays changed and their windows are new: draw everything again."""
+        """The displays changed and their windows are new: draw everything again (the close button comes back
+        on the next frame)."""
+        self.close_layer = self.hover = None
         for it in self.board.items:
             self._render(it, animate=False)
 
@@ -224,7 +227,7 @@ class Drawings:
         item = self.board.get(i) if i else None
         if item is None or item["spec"]["shape"] in K.CARDS:
             return
-        r = K.close_rect(item)
+        r = KC.close_rect(item)
         k = self.screens.index_at(r[0], r[1])
         if k is None:
             return
@@ -235,7 +238,7 @@ class Drawings:
 
     # ---- the mouse ------------------------------------------------------------------------------------------
     def hit_at(self, p):
-        return K.hit(p, self.board.items, self.card_frames, self.hover, now(), lambda anchor: self.screens.rect_at(*anchor),
+        return KC.hit(p, self.board.items, self.card_frames, self.hover, now(), lambda anchor: self.screens.rect_at(*anchor),
                      paint.measure)
 
     def panel_event(self, event, panel):
@@ -290,7 +293,7 @@ class Drawings:
         for it in self.board.expire(t):
             self._unrender(it["id"])
         for it in self.board.items:
-            if it["until"] != math.inf and t >= it["until"] and it["id"] not in self.fading:
+            if not K.is_kept(it) and t >= it["until"] and it["id"] not in self.fading:
                 self._fade_out(it["id"])
         got = self.hit_at(pointer)
         self._set_hover(got[1] if got and got[0] in ("shape", "close") else None)

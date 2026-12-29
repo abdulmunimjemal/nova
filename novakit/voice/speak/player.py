@@ -12,12 +12,17 @@ from novakit.brain import chat as chat_mod  # everyday conversation: light conte
 from novakit.voice.speak import cloud as cloud_voice  # the cloud voice, with this Mac's voice as the fallback (voice.engine)
 from novakit.core.log import log
 from novakit.brain.brain import ACK, SEARCH
-from novakit.platform.mac.notify import notify
 from novakit.voice.speak import voice_out
+from novakit.voice.speak.lookahead import Lookahead
 from novakit.voice.speak.resample import to_16k
 from novakit.brain.decide import lines
+from novakit.brain.decide import local as local_mod
+from novakit.voice.speak import feeling as feeling_mod
+
 from novakit.voice.listen import listen_mode
 from novakit.voice.listen import ears as ears_mod      # how long speech recognition ran (the stutter log)
+
+PLAYED_LATE_S = 3.0      # how late the helper may report the last sound played before Nova stops waiting for it
 
 
 def hold_needed(expect_s: float, speed: float) -> float:
@@ -149,28 +154,6 @@ class SpeechMixin:
             return
         yield from self.tts.stream(text, voice)
 
-    def say_aside(self, text, asked: bool = False):
-        """Something Nova says on its own: spoken unless in quiet hours. asked: the user set it up themselves (a
-        timer, a reminder at the time they chose), so it is spoken in quiet hours too, like an alarm clock."""
-        if self.in_quiet_hours() and not asked:
-            log(f"  (quiet hours, shown, not spoken) {text}")
-            notify("Nova", text)
-            self.overlay.caption(text[:60])
-            self.pending_notices.append({"title": "Reminder", "body": text})
-            return
-        log(f"  [nova] {text}")
-        self.overlay.state("speaking")
-        self._say(text)
-        self.brain.archive("nova", text)
-        self.brain.history.append({"role": "user", "content": [{"type": "text", "text": f"[notice] (you said this on your own) {text}"}]}) \
-            if not self.brain.history or self.brain.history[-1]["role"] == "assistant" else None
-        if self.brain.history and self.brain.history[-1]["role"] == "user":
-            self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
-
     # -------------------------------------------------------- speaking
     def speak_stream(self, sentences: queue.Queue, cancel: threading.Event, wait=None):
         """Speak sentences as they arrive. Returns (spoken_text, interrupted). `wait` (asked once every sentence is
@@ -195,33 +178,63 @@ class SpeechMixin:
         self.audio.on_played = played.add
         said = []                      # (sentence, [chunk ids])
         speaking_state = False
+        # The next sentences are made while this one plays: an intake thread cleans each sentence as the model
+        # writes it and hands it to the look-ahead worker, which makes its audio at once (in order, one at a time).
+        ahead = Lookahead(self._tts_stream, self.interrupt.is_set)
+        items: queue.Queue = queue.Queue()
+        threading.Thread(target=self._intake, args=(sentences, items, ahead, cancel), daemon=True).start()
+        try:
+            return self._speak_items(items, cancel, wait, played, said, speaking_state)
+        finally:
+            ahead.close()
+            self._feelings().clear()
+
+    def _feelings(self) -> feeling_mod.Feelings:
+        """The feeling on the mascot's face while Nova talks (feeling.py)."""
+        f = getattr(self, "_feelings_now", None)
+        if f is None:
+            f = self._feelings_now = feeling_mod.Feelings(
+                getattr(self, "decider", None), lambda name: self.overlay.feel(name),
+                enabled=lambda: self._settings().get()["mascot"]["feelings"],
+                asked=self._last_asked, prio=local_mod.NORMAL)
+        return f
+
+    def _last_asked(self) -> str:
+        """What the person said last, for reading a line in its place."""
+        for m in reversed(list(getattr(getattr(self, "brain", None), "history", None) or [])[-6:]):
+            if m.get("role") == "user":
+                content = m.get("content")
+                texts = [c.get("text", "") for c in content if isinstance(c, dict)] if isinstance(content, list) else [str(content)]
+                text = " ".join(t for t in texts if t and not t.startswith("[")).strip()
+                if text:
+                    return text[:300]
+        return ""
+
+    def _log_gap(self):
+        """The silence between the end of what was played and the start of the next sentence (0 ms: no gap), and how
+        much audio was still queued when this sentence was ready. Every boundary is logged, so the gaps can be
+        measured from the log."""
+        now = time.perf_counter()
+        ahead = getattr(self, "_play_until", 0.0) - now
+        log(f"  (speech gap between sentences: {max(0.0, -ahead) * 1000:.0f} ms; "
+            f"{max(0.0, ahead):.1f}s was still queued)")
+
+    def _intake(self, sentences, items, ahead, cancel):
+        """Sentences from the model, cleaned and judged as they arrive, each one already being made as speech."""
         while True:
-            s = sentences.get()
+            try:
+                s = sentences.get(timeout=0.1)
+            except queue.Empty:
+                if self.interrupt.is_set() or cancel.is_set():
+                    break
+                continue
             if s is None or self.interrupt.is_set():
                 break
+            if s is ACK or s is SEARCH:
+                items.put((s, None))
+                continue
             if self.hush.is_set():
                 continue                       # the user is talking: let the round finish silently
-            if s is SEARCH:
-                clip = getattr(self, "let_me", None)
-                if self.acked_this_turn or clip is None:
-                    continue
-                self.acked_this_turn = True
-                self.overlay.state("speaking")
-                speaking_state = True
-                said.append(("Let me see.", [self.audio.play(clip)]))
-                self.first_audio_at = self.first_audio_at or time.perf_counter()
-                log("  nova: Let me see.  (web search)")
-                continue
-            if s is ACK:
-                if self.acked_this_turn or self.on_it is None:
-                    continue
-                self.acked_this_turn = True
-                self.overlay.state("speaking")
-                speaking_state = True
-                said.append(("On it.", [self.audio.play(self.on_it)]))
-                self.first_audio_at = self.first_audio_at or time.perf_counter()
-                log("  nova: On it.")
-                continue
             s = clean_for_speech(chat_mod.speakable(s))
             if not s:
                 continue
@@ -232,90 +245,35 @@ class SpeechMixin:
                 if why:
                     log(f"  (not said, {why}: {s[:80]})")
                     continue
+            items.put((s, ahead.submit(s)))
+            self._feelings().ask(s)                # answered while the voice is made, long before the line plays
+        items.put((None, None))
+
+    def _speak_items(self, items, cancel, wait, played, said, speaking_state):
+        while True:
+            s, job = items.get()
+            if s is None or self.interrupt.is_set():
+                break
+            if self.hush.is_set():
+                continue                       # the user is talking: let the round finish silently
+            if s is SEARCH or s is ACK:
+                clip, text = (getattr(self, "let_me", None), "Let me see.") if s is SEARCH else (self.on_it, "On it.")
+                if self.acked_this_turn or clip is None:
+                    continue
+                self.acked_this_turn = True
+                self.overlay.state("speaking")
+                speaking_state = True
+                said.append((text, [self.audio.play(clip)]))
+                self.first_audio_at = self.first_audio_at or time.perf_counter()
+                log("  nova: Let me see.  (web search)" if s is SEARCH else "  nova: On it.")
+                continue
             if not speaking_state:
                 self.overlay.state("speaking")
                 speaking_state = True
-            log(f"  nova: {s}")
-            if getattr(self, "wiring", None):
-                self.wiring.reply(s)            # the reply bubble beside the companion, when it is out
-            self.recent_said.append(s)
-            self._said_at = time.time()
-            ids = []
-            said.append((s, ids))
-            # A voice made slower than it plays (a busy Mac) lets the speaker run dry between pieces (choppy
-            # voice). Hold back just enough audio that generation stays ahead for the whole sentence, from the
-            # measured speed (learned as Nova talks). On a quiet Mac that is only the 0.15 s cushion.
-            first, held, t_gen = True, [], time.perf_counter()
-            expect = 0.068 * len(s) + 0.2                         # seconds of speech, roughly
-            cloud_voice.load_speed(self)                          # each voice keeps its own learned speed
-            speed = getattr(self, "_tts_speed", cloud_voice.LOCAL_SPEED)
-            # Hold back enough that generation finishes no later than playback: at speed s (seconds of audio per
-            # second of work) a sentence of T seconds needs T * (1 - s) held before the first sound. 10% margin on
-            # the measured speed, minus whatever audio is still queued to play.
-            need = hold_needed(expect, speed)
-            queued = max(0.0, getattr(self, "_play_until", 0.0) - time.perf_counter()) if self.audio.speaking else 0.0
-            need = max(0.0, need - queued)
-            made = 0.0
-            play_end, gaps = None, 0.0
-            for chunk in self._tts_stream(s):
-                if self.interrupt.is_set():
-                    break
-                chunk = np.asarray(chunk, dtype=np.float32)
-                if first:                         # soft start: no click on the first sample
-                    first = False
-                    chunk = chunk.copy()
-                    n = min(len(chunk), 384)
-                    chunk[:n] *= np.linspace(0.0, 1.0, n, dtype=np.float32)
-                made += len(chunk) / 48000
-                now_t = time.perf_counter()
-                if held is None and play_end is not None and now_t > play_end:
-                    gaps += now_t - play_end               # the speaker ran dry before this piece
-                    chunk = fade_in(chunk)                 # no click where the sound resumes
-                    # Slower than planned (the Mac is busy): hold again, from the speed measured right now, so
-                    # the rest of the sentence does not stutter piece by piece.
-                    now_speed = made / max(now_t - t_gen, 1e-3)
-                    rest = hold_needed(max(0.0, expect - made), now_speed) - 0.15
-                    if rest > 0.1:
-                        held, need, play_end = [], made + rest, None
-                if held is None:
-                    play_end = max(play_end or now_t, now_t) + len(chunk) / 48000
-                    self._play_until = play_end
-                if held is not None:
-                    held.append(chunk)
-                    if len(held) == 2 and not gaps:
-                        # The learned speed is from a quieter moment; the Mac may be busier now. Two pieces in,
-                        # measure the speed of this very sentence and hold back for that (learned 1.4x,
-                        # actual 0.5x, so the first syllable played and the speaker then ran dry for 3 s).
-                        now_speed = made / max(time.perf_counter() - t_gen, 1e-3)
-                        if now_speed < speed:
-                            need = max(need, hold_needed(expect, now_speed))
-                    if made < need or len(held) < 2:
-                        continue
-                    for c in held:
-                        ids.append(self.audio.play(c))
-                    self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
-                    play_end = max(time.perf_counter(), getattr(self, "_play_until", 0.0)) + \
-                        sum(len(c) for c in held) / 48000
-                    self._play_until = play_end
-                    held = None
-                else:
-                    ids.append(self.audio.play(chunk))
-                    self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
-                self.first_audio_at = self.first_audio_at or time.perf_counter()
-                self.overlay.level(min(1.0, float(np.sqrt(np.mean(chunk ** 2))) * 8))
-            if held and not self.interrupt.is_set():
-                for c in held:
-                    ids.append(self.audio.play(c))
-                self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
-                self.first_audio_at = self.first_audio_at or time.perf_counter()
-            el = time.perf_counter() - t_gen
-            if made > 0.6 and el > 0:
-                self._tts_speed = 0.6 * speed + 0.4 * min(made / el, 50.0)      # a recorded line is instant
-                cloud_voice.save_speed(self)
-            if gaps > 0.05:
-                heard = ears_mod.busy_between(t_gen, t_gen + el)
-                log(f"  (voice gaps {gaps * 1000:.0f} ms in that sentence; speed {made / max(el, 1e-6):.2f}x, "
-                    f"speech recognition ran {heard:.1f}s of it)")
+            ids = self._start_sentence(s, said)
+            self._feelings().show(s, max(0.0, getattr(self.audio, "_ends_at", 0.0) - time.perf_counter()))
+            made, gaps, t_gen, speed = self._play_pieces(s, job, said, ids)
+            self._note_speed(job, t_gen, made, gaps, speed)
             if self.interrupt.is_set():
                 break
         if self.interrupt.is_set():
@@ -324,9 +282,117 @@ class SpeechMixin:
             self.audio.on_played = None
             return " ".join(s for s, _ in said), False
         else:
-            while self.audio.speaking and not self.interrupt.is_set():
+            # Until the queued voice has played; never longer than it lasts (plus PLAYED_LATE_S): a helper that died
+            # never reports it, and the main loop must not wait forever (it hung a whole night that way).
+            until = max(time.perf_counter(), getattr(self.audio, "_ends_at", 0.0)) + PLAYED_LATE_S
+            while self.audio.speaking and not self.interrupt.is_set() and time.perf_counter() < until:
                 time.sleep(0.03)
         self.audio.on_played = None
+        return self._spoken_text(said, played), self.interrupt.is_set()
+
+    def _start_sentence(self, s: str, said: list) -> list:
+        """Log the sentence, show it beside the companion, remember it; the list its audio ids go in."""
+        log(f"  nova: {s}")
+        if getattr(self, "wiring", None):
+            self.wiring.reply(s)            # the reply bubble beside the companion, when it is out
+        self.recent_said.append(s)
+        self._said_at = time.time()
+        ids: list = []
+        said.append((s, ids))
+        return ids
+
+    def _play_pieces(self, s: str, job, said: list, ids: list):
+        """Play one sentence as the voice makes it, holding back enough audio that the speaker never runs dry.
+        Returns (seconds of audio made, seconds the speaker ran dry, when generation started, learned speed)."""
+        # A voice made slower than it plays (a busy Mac) lets the speaker run dry between pieces (choppy
+        # voice). Hold back just enough audio that generation stays ahead for the whole sentence, from the
+        # measured speed (learned as Nova talks). On a quiet Mac that is only the 0.15 s cushion.
+        first, held, t_gen = True, [], time.perf_counter()
+        expect = 0.068 * len(s) + 0.2                         # seconds of speech, roughly
+        cloud_voice.load_speed(self)                          # each voice keeps its own learned speed
+        speed = getattr(self, "_tts_speed", cloud_voice.LOCAL_SPEED)
+        # Hold back enough that generation finishes no later than playback: at speed s (seconds of audio per
+        # second of work) a sentence of T seconds needs T * (1 - s) held before the first sound. 10% margin on
+        # the measured speed, minus whatever audio is still queued to play.
+        need = hold_needed(expect, speed)
+        queued = max(0.0, getattr(self, "_play_until", 0.0) - time.perf_counter()) if self.audio.speaking else 0.0
+        need = max(0.0, need - queued)
+        made = 0.0
+        play_end, gaps = None, 0.0
+        follows = any(i for _, i in said[:-1])                 # a sentence of this reply was played before
+        for made_at, chunk in job.pieces():
+            if self.interrupt.is_set():
+                break
+            t_gen = job.started_at or t_gen        # made ahead of this loop: speed is measured from its start
+            chunk = np.asarray(chunk, dtype=np.float32)
+            if first:                         # soft start: no click on the first sample
+                first = False
+                chunk = chunk.copy()
+                n = min(len(chunk), 384)
+                chunk[:n] *= np.linspace(0.0, 1.0, n, dtype=np.float32)
+            made += len(chunk) / 48000
+            now_t = time.perf_counter()
+            if held is None and play_end is not None and now_t > play_end:
+                gaps += now_t - play_end               # the speaker ran dry before this piece
+                chunk = fade_in(chunk)                 # no click where the sound resumes
+                # Slower than planned (the Mac is busy): hold again, from the speed measured right now, so
+                # the rest of the sentence does not stutter piece by piece.
+                now_speed = made / max(made_at - t_gen, 1e-3)
+                rest = hold_needed(max(0.0, expect - made), now_speed) - 0.15
+                if rest > 0.1:
+                    held, need, play_end = [], made + rest, None
+            if held is None:
+                play_end = max(play_end or now_t, now_t) + len(chunk) / 48000
+                self._play_until = play_end
+            if held is not None:
+                held.append(chunk)
+                if len(held) == 2 and not gaps:
+                    # The learned speed is from a quieter moment; the Mac may be busier now. Two pieces in,
+                    # measure the speed of this very sentence and hold back for that (learned 1.4x,
+                    # actual 0.5x, so the first syllable played and the speaker then ran dry for 3 s).
+                    now_speed = made / max(made_at - t_gen, 1e-3)
+                    if now_speed < speed:
+                        need = max(need, hold_needed(expect, now_speed))
+                if made < need or len(held) < 2:
+                    continue
+                if follows:
+                    self._log_gap()
+                play_end = self._queue_sound(held, ids)
+                held = None
+            else:
+                ids.append(self.audio.play(chunk))
+                self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
+            self.first_audio_at = self.first_audio_at or time.perf_counter()
+        if held and not self.interrupt.is_set():
+            if follows:
+                self._log_gap()
+            self._queue_sound(held, ids)
+            self.first_audio_at = self.first_audio_at or time.perf_counter()
+        return made, gaps, t_gen, speed
+
+    def _queue_sound(self, chunks: list, ids: list) -> float:
+        """Queue held pieces to play one after another, after whatever still plays. Returns when they end."""
+        at = max(time.perf_counter(), getattr(self, "_play_until", 0.0))
+        for c in chunks:
+            ids.append(self.audio.play(c))
+            at += len(c) / 48000
+        self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
+        self._play_until = at
+        return at
+
+    def _note_speed(self, job, t_gen: float, made: float, gaps: float, speed: float) -> None:
+        """Learn how fast this voice makes speech, and say when the speaker ran dry."""
+        el = (job.done_at or time.perf_counter()) - t_gen
+        if made > 0.6 and el > 0:
+            self._tts_speed = 0.6 * speed + 0.4 * min(made / el, 50.0)      # a recorded line is instant
+            cloud_voice.save_speed(self)
+        if gaps > 0.05:
+            heard = ears_mod.busy_between(t_gen, t_gen + el)
+            log(f"  (voice gaps {gaps * 1000:.0f} ms in that sentence; speed {made / max(el, 1e-6):.2f}x, "
+                f"speech recognition ran {heard:.1f}s of it)")
+
+    def _spoken_text(self, said: list, played) -> str:
+        """What was said, cut where the person interrupted: whole sentences, then the part that played."""
         spoken = []
         for s, ids in said:
             heard = sum(1 for i in ids if i in played)
@@ -338,7 +404,7 @@ class SpeechMixin:
                 break
             else:
                 break
-        return " ".join(spoken), self.interrupt.is_set()
+        return " ".join(spoken)
 
     def _say(self, text):
         while getattr(self, "_ahead", None) and self.talking_ahead():      # their sentence first (app/ahead.py)

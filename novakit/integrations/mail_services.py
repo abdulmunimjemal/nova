@@ -14,7 +14,7 @@ from email.utils import parsedate_to_datetime
 from typing import Callable
 
 from novakit.integrations import mcp_find
-from novakit.integrations.connectors import google
+from novakit.integrations.connectors import google_mail as Gmail
 from novakit.integrations.service_accounts import direct, owner
 
 K_DRAFTS = "mail.drafts"
@@ -38,16 +38,19 @@ SEND = ("Send one mail now, exactly as it is here, and change nothing else. The 
         "{subject}\nText:\n{body}\n\nsent: true only when the service confirmed that it was sent.")
 
 
+def _object(fields: dict, required: list) -> dict:
+    return {"type": "object", "additionalProperties": False, "required": required,
+            "properties": {k: {"type": v} if isinstance(v, str) else v for k, v in fields.items()}}
+
+
 def _shape(**fields) -> dict:
-    return {"type": "object", "additionalProperties": False, "required": [*fields, "error", "none"],
-            "properties": {**{k: {"type": v} if isinstance(v, str) else v for k, v in fields.items()},
-                           "error": {"type": "string"}, "none": {"type": "boolean"}}}
+    """An answer with these fields, and error and none."""
+    return _object({**fields, "error": "string", "none": "boolean"}, [*fields, "error", "none"])
 
 
 def _rows(**fields) -> dict:
-    row = {"type": "object", "additionalProperties": False, "required": list(fields),
-           "properties": {k: {"type": v} if isinstance(v, str) else v for k, v in fields.items()}}
-    return _shape(items={"type": "array", "items": row})
+    """An answer with a list of items that have these fields."""
+    return _shape(items={"type": "array", "items": _object(fields, list(fields))})
 
 
 S, NAMES = "string", {"type": "array", "items": {"type": "string"}}
@@ -98,7 +101,7 @@ class Kept:
             over = self._runs.get(key)
             if over is None:
                 over = self._runs[key] = threading.Event()
-                threading.Thread(target=self._run, args=(key, read, over, more), name="nova-mail-services", daemon=True).start()
+                threading.Thread(target=self.run_gws, args=(key, read, over, more), name="nova-mail-services", daemon=True).start()
         if not over.wait(patience):
             raise Unread("it is still being read; ask for it again in a minute")
         g = self._got[key]
@@ -106,7 +109,7 @@ class Kept:
             raise Unread(g["why"])
         return g["items"]
 
-    def _run(self, key: tuple, read: Callable[[], list], over: threading.Event, more: dict) -> None:
+    def run_gws(self, key: tuple, read: Callable[[], list], over: threading.Event, more: dict) -> None:
         at, items, why = self.now(), [], ""
         try:
             items = read()
@@ -178,7 +181,7 @@ class ServiceSource:
         got = dict(self._ask(ONE.format(id=mid, box=self._box(self._mail(mid))), ONE_SHAPE))
         results, n = got.get("results") or [], got.get("call")
         if isinstance(n, int) and 0 < n <= len(results):              # its text was not typed again by the model
-            got["body"] = google.clean_body(results[n - 1])
+            got["body"] = Gmail.clean_body(results[n - 1])
         if not got.get("body"):
             return {"ok": False, "error": "its text could not be read"}
         return {"ok": True, **{k: got.get(k) for k in ("from", "to", "subject", "date", "body")}}
@@ -220,7 +223,7 @@ def sources(services, kind: str, kept: Kept, state) -> list[ServiceSource]:
     """Every account that holds this kind of thing, each with all the ways to it."""
     by: dict[tuple, list] = {}
     for r in services.holding(kind):
-            by.setdefault((mcp_find.key(r["label"]), owner(r)), []).append(r)
+        by.setdefault((mcp_find.key(r["label"]), owner(r)), []).append(r)
     chains = [sorted(rows, key=lambda r: not direct(r)) for rows in by.values()]
     labels = [c[0]["label"] for c in chains]
     return [ServiceSource(services, kind, c, kept, state, c[0]["label"] if labels.count(c[0]["label"]) == 1 else f"{c[0]['label']} ({c[0]['who']})")

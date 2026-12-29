@@ -9,6 +9,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from novakit.voice import live  # noqa: E402
+from novakit.core.types import Origin, Turn
 from novakit.voice.live.fake import FakeLiveBackend  # noqa: E402
 
 USER_NAME = "Sam"
@@ -36,7 +37,7 @@ class Brain:
     def __init__(self):
         self.settings = Settings()
         self.history, self.archived = [], []
-        self.user_turns, self.turn_from_user, self.sleep_requested = 0, False, True   # stale flag is reset
+        self.user_turns, self.turn, self.sleep_requested = 0, Turn(Origin.AGENT), True   # stale flag is reset
 
     def tools(self):
         return [{"name": "go_to_sleep", "description": "Sleep", "input_schema": {"type": "object", "properties": {}}}]
@@ -97,7 +98,7 @@ def test_run_until_sleep():
     be.call("go_to_sleep", {}, "c1")
     th.join(3)
     assert out.get("r") == "asked to sleep"
-    assert n.brain.user_turns == 1 and n.brain.turn_from_user
+    assert n.brain.user_turns == 1 and n.brain.turn.trusted
     assert ("user", "go to sleep") in n.brain.archived
     assert n.audio.played == [480]                       # 24 kHz resampled to Nova's 48 kHz
     assert getattr(n, "live_session", "x") is None

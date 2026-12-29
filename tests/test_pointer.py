@@ -1,5 +1,5 @@
-"""Pointer lane (novakit/hands/pointer.py): wire codec, gestures, lines, Dexter session with a fake server, model grounder.
-No network, no real input: the computer and the server are fakes."""
+"""Pointer lane (novakit/hands/pointer.py): wire codec, gestures, lines, Dexter session with a fake server, model
+grounder. No network, no real input: the computer and the server are fakes."""
 import os
 import queue
 import sys
@@ -11,31 +11,42 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("NOVA_NO_KEYCHAIN", "1")
 
 from novakit.hands import pointer as P  # noqa: E402
+from novakit.hands import pointer_dexter as D  # noqa: E402
+from novakit.hands import pointer_frames as F  # noqa: E402
+from novakit.hands import pointer_lane as L  # noqa: E402
+from novakit.hands import pointer_wire as W  # noqa: E402
+from novakit.brain.tools import BrainToolsMixin
+from novakit.core.types import Origin, Turn
 
 
 # ------------------------------------------------------------------ msgpack and wire
-def test_msgpack_roundtrip_covers_wire_types():
-    obj = {"type": "obs", "frame": b"\xff\xd8" * 200, "state": [0.5, -1.0, 0.0, 1.0, 3.25], "n": -5, "big": 70000,
-           "neg": -40000, "ok": True, "none": None, "s": "x" * 40, "list": list(range(20)),
-           "map": {str(i): i for i in range(20)}}
-    assert P.unpackb(P.packb(obj)) == obj
+def test_wire_round_trips_without_the_msgpack_library(monkeypatch):
+    monkeypatch.setattr(W, "_msgpack", None)          # the venv has none: the built-in codec carries the wire
+    value = {"a": [0, 127, 128, -1, -33, 70000, -(2 ** 40), 2 ** 63, 1.5, None, True, False],
+             "s": "x" * 40, "b": b"\x00" * 300, "l": list(range(20)), "m": {str(i): i for i in range(20)}}
+    assert W.unpackb(W.packb(value)) == value
+    kind, acts = W.decode(W.pack("actions", session_id="s1", rows=[[0.5, 0.5, 1, 0, 0]], first_frame_id=2,
+                                 read_frame_id=1, inference_ms=3.0, step_status="none"))
+    assert kind == "actions" and acts.rows == ((0.5, 0.5, 1.0, 0.0, 0.0),)
+    with pytest.raises(W.WireError):
+        W.unpackb(W.packb([1]) + b"\x01")             # trailing bytes
 
 
 def test_decode_rejects_bad_messages():
-    with pytest.raises(P.WireError):
-        P.decode("text")
-    with pytest.raises(P.WireError):
-        P.decode(b"\xc1")
-    with pytest.raises(P.WireError):
-        P.decode(P.pack("server_config", protocol_version=105))
-    with pytest.raises(P.WireError):
-        P.decode(P.pack("actions", session_id="s1", rows=[[0, 0, 0, 0]], first_frame_id=2, read_frame_id=1,
+    with pytest.raises(W.WireError):
+        W.decode("text")
+    with pytest.raises(W.WireError):
+        W.decode(b"\xc1")
+    with pytest.raises(W.WireError):
+        W.decode(W.pack("server_config", protocol_version=105))
+    with pytest.raises(W.WireError):
+        W.decode(W.pack("actions", session_id="s1", rows=[[0, 0, 0, 0]], first_frame_id=2, read_frame_id=1,
                         inference_ms=1.0))
-    with pytest.raises(P.WireError):
-        P.decode(P.pack("actions", session_id="s1", rows=[[0, 0, 0, 0, 0]], first_frame_id=1, read_frame_id=1,
+    with pytest.raises(W.WireError):
+        W.decode(W.pack("actions", session_id="s1", rows=[[0, 0, 0, 0, 0]], first_frame_id=1, read_frame_id=1,
                         inference_ms=1.0))
-    with pytest.raises(P.WireError):
-        P.decode(P.pack("mystery"))
+    with pytest.raises(W.WireError):
+        W.decode(W.pack("mystery"))
 
 
 def _server_config(**over):
@@ -45,75 +56,68 @@ def _server_config(**over):
              play={"button_threshold": 0.5, "cursor_deadzone": 0.0, "scroll_threshold": 0.5, "scroll_gain": 1.0},
              combine={"name": "play_steps"}, model="fake-dexter")
     m.update(over)
-    return P.pack("server_config", **m)
+    return W.pack("server_config", **m)
 
 
-def test_decode_server_config_and_actions():
-    kind, cfg = P.decode(_server_config())
-    assert kind == "server_config" and cfg.control_hz == 50 and cfg.combine == "play_steps"
-    kind, a = P.decode(P.pack("actions", session_id="nv_1", rows=[[0.5, 0.5, 1, 0, 0]], first_frame_id=3,
-                              read_frame_id=1, inference_ms=12.5, step_status="none"))
-    assert kind == "actions" and a.rows == ((0.5, 0.5, 1.0, 0.0, 0.0),)
+# ------------------------------------------------------------------ gestures and lines
+def _lines(steps, capture=W.Rect(0, 0, 100, 80)):
+    """The command lines a sequence of Dexter steps (lists of rows) turns into."""
+    lane = L.Lane(capture, cursor=(50, 40))
+    out = []
+    for rows in steps:
+        out += lane.lines(L.classify(rows, lane.held))
+    return out
 
 
-# ------------------------------------------------------------------ gestures
-def test_classify_and_lane():
-    cap = P.Rect(0, 0, 100, 80)
-    lane = P.Lane(cap, cursor=(50, 40))
-    assert P.classify([(0.5, 0.5, 1, 0, 0), (0.5, 0.5, 0, 0, 0)], False).kind == "click"
-    assert P.classify([(0.5, 0.5, 1, 0, 0), (0.5, 0.5, 0, 0, 0), (0.5, 0.5, 1, 0, 0)], False).kind == "double"
-    assert P.classify([(0.1, 0.1, 0, 1, 0)], False).kind == "right"
-    assert P.classify([(0.1, 0.1, 0, 0, -2)], False).ticks == -2
-    assert lane.lines(P.Gesture("click", 0.5, 0.5)) == ["click 50 40"]
-    # a hold becomes one drag on release, never a raw button press
-    assert lane.lines(P.Gesture("hold", 0.1, 0.1)) == []
-    assert lane.lines(P.Gesture("release", 0.9, 0.9)) == ["drag 10 8 90 72"]
-    assert lane.lines(P.Gesture("hold", 0.5, 0.5)) == []
-    assert lane.lines(P.Gesture("release", 0.51, 0.5)) == ["click 50 40"]
-    assert lane.lines(P.Gesture("scroll", 0.5, 0.5, -2)) == ["scroll 50 40 0 80"]
-    assert lane.lines(P.Gesture("move", 0.505, 0.5)) == []      # under MOVE_MIN_PX
-    assert P.to_px(1.0, 1.0, cap) == (99, 79)
+def test_a_hold_becomes_one_drag_or_a_click_never_a_raw_press():
+    held = [[0.1, 0.1, 1, 0, 0]] * 2
+    assert _lines([held, [[0.6, 0.5, 0, 0, 0]]]) == ["drag 10 8 60 40"]
+    assert _lines([held, [[0.11, 0.1, 0, 0, 0]]]) == ["click 10 8"]          # let go where it was held
+    assert _lines([held]) == []                                              # stopped mid-hold: nothing pressed
 
 
-def test_parse_line_and_actions():
-    assert P.line_to_action("click 10 20") == ("left_click", {"coordinate": [10, 20]})
-    assert P.line_to_action("click(10, 20)") == ("left_click", {"coordinate": [10, 20]})
-    assert P.line_to_action("click 10 20 right")[0] == "right_click"
-    assert P.line_to_action("click 10 20 middle")[0] == "middle_click"
-    assert P.line_to_action("click 10 20 x3")[0] == "triple_click"
-    assert P.line_to_action("double 1 2")[0] == "double_click"
-    assert P.line_to_action("drag 1 2 3 4") == ("left_click_drag", {"start_coordinate": [1, 2], "coordinate": [3, 4]})
-    assert P.line_to_action("scroll 5 5 0 80")[1]["scroll_direction"] == "down"
-    assert P.line_to_action("scroll 5 5 0 -120")[1] == {"coordinate": [5, 5], "scroll_direction": "up",
-                                                        "scroll_amount": 3}
-    assert P.line_to_action("move 3 4") == ("mouse_move", {"coordinate": [3, 4]})
-    assert P.line_to_action('type “hello there”') == ("type", {"text": "hello there"})
-    assert P.line_to_action("press cmd+t") == ("key", {"text": "cmd+t"})
-    assert P.line_to_action('point "Click Apply"') is None
-    assert P.parse_line('point "Click Apply"') == ("point", {"instruction": "Click Apply"})
-    assert P.parse_line("wait 50000") == ("wait", {"ms": 10000})
-    with pytest.raises(ValueError):
-        P.parse_line("explode 1 2")
-    with pytest.raises(ValueError):
-        P.parse_line("type " + "a" * 2001)
+def test_clicks_double_clicks_scrolls_and_small_moves():
+    assert _lines([[[0.2, 0.25, 1, 0, 0], [0.2, 0.25, 0, 0, 0]]]) == ["click 20 20"]
+    assert _lines([[[0.2, 0.25, 1, 0, 0], [0.2, 0.25, 0, 0, 0], [0.2, 0.25, 1, 0, 0]]]) == ["double 20 20"]
+    assert _lines([[[0.2, 0.25, 0, 1, 0]]]) == ["click 20 20 right"]
+    assert _lines([[[0.2, 0.25, 0, 0, -2]]]) == ["scroll 20 20 0 80"]
+    assert _lines([[[0.51, 0.5, 0, 0, 0]], [[0.9, 0.5, 0, 0, 0]]]) == ["move 90 40"]   # 1 px is not worth a move
+
+
+def test_lines_become_computer_actions():
+    assert L.line_to_action("click 10 20") == ("left_click", {"coordinate": [10, 20]})
+    assert L.line_to_action("double 10 20") == ("double_click", {"coordinate": [10, 20]})
+    assert L.line_to_action("click 10 20 right") == ("right_click", {"coordinate": [10, 20]})
+    assert L.line_to_action("hover 3 4") == ("mouse_move", {"coordinate": [3, 4]})
+    assert L.line_to_action("drag 1 2 30 40") == ("left_click_drag", {"start_coordinate": [1, 2], "coordinate": [30, 40]})
+    assert L.line_to_action("scroll 5 5 0 80") == ("scroll", {"coordinate": [5, 5], "scroll_direction": "down",
+                                                              "scroll_amount": 2})
+    assert L.line_to_action("press cmd+c") == ("key", {"text": "cmd+c"})
+    assert L.line_to_action("type hello there") == ("type", {"text": "hello there"})
+    assert L.line_to_action("wait 300") == ("wait", {"duration": 0.3})
+    assert L.line_to_action('say "on it"') is None and L.line_to_action('point "Click Apply"') is None
+    assert L.parse_line('point "Click Apply"') == ("point", {"instruction": "Click Apply"})
+    for line in ("click e12", "open Mail", "hold mouse", "explode", "click 1"):
+        with pytest.raises(ValueError):
+            L.line_to_action(line)
 
 
 # ------------------------------------------------------------------ URLs
 def test_urls_and_cleartext():
-    assert P.check_url("ws://127.0.0.1:8770/ws")
+    assert D.check_url("ws://127.0.0.1:8770/ws")
     for bad in ("http://x/ws", "ws://user:pw@host/ws", "ws://host:1/other", "ws://host/ws?k=1"):
-        with pytest.raises(P.PointerError) as e:
-            P.check_url(bad)
+        with pytest.raises(W.PointerError) as e:
+            D.check_url(bad)
         assert "pw" not in str(e.value)
-    assert P.cleartext_remote("ws://10.0.0.5:8770/ws")
-    assert not P.cleartext_remote("ws://localhost:8770/ws")
-    assert not P.cleartext_remote("wss://gpu.example/ws")
-    with pytest.raises(P.PointerError):
-        P.pointer_url("ws://10.0.0.5:8770/ws")
-    assert P.pointer_url("ws://10.0.0.5:8770/ws", allow_cleartext=True)
-    assert P.parse_box("0,0,10,10") == (0, 0, 10, 10)
-    with pytest.raises(P.PointerError):
-        P.parse_box("1,2,3")
+    assert D.cleartext_remote("ws://10.0.0.5:8770/ws")
+    assert not D.cleartext_remote("ws://localhost:8770/ws")
+    assert not D.cleartext_remote("wss://gpu.example/ws")
+    with pytest.raises(W.PointerError):
+        D.pointer_url("ws://10.0.0.5:8770/ws")
+    assert D.pointer_url("ws://10.0.0.5:8770/ws", allow_cleartext=True)
+    assert F.parse_box("0,0,10,10") == (0, 0, 10, 10)
+    with pytest.raises(W.PointerError):
+        F.parse_box("1,2,3")
 
 
 # ------------------------------------------------------------------ Dexter session against a fake server
@@ -136,7 +140,18 @@ class FakeImages:
 
 class FakeFrames:
     def newest(self):
-        return P.Frame(b"jpeg", 1, 100, 80)
+        return F.Frame(b"jpeg", 1, 100, 80)
+
+
+class ResizingFrames:
+    """The display changes size after the first frame."""
+
+    def __init__(self):
+        self.n = 0
+
+    def newest(self):
+        self.n += 1
+        return F.Frame(b"jpeg", self.n, 100, 80) if self.n == 1 else F.Frame(b"jpeg2", self.n, 200, 160)
 
 
 class FakeDexter:
@@ -149,24 +164,24 @@ class FakeDexter:
         self.closed = False
 
     def send(self, data):
-        msg = P.unpackb(data)
+        msg = W.unpackb(data)
         self.sent.append(msg["type"])
         t = msg["type"]
         if t == "config":
             self.q.put(_server_config())
         elif t == "view":
-            self.q.put(P.pack("view_set", capture={"x": 0, "y": 0, "w": 100, "h": 80}))
+            self.q.put(W.pack("view_set", capture={"x": 0, "y": 0, "w": 100, "h": 80}))
         elif t == "warmup":
-            self.q.put(P.pack("warmup_done"))
+            self.q.put(W.pack("warmup_done"))
         elif t == "session_begin":
             self.sid = msg["session_id"]
-            self.q.put(P.pack("session_ready", session_id=self.sid))
+            self.q.put(W.pack("session_ready", session_id=self.sid))
         elif t == "obs" and msg["request"]:
             rows, status = self.script.pop(0) if self.script else ([[0.5, 0.5, 0, 0, 0]], "none")
-            self.q.put(P.pack("actions", session_id=self.sid, rows=rows, first_frame_id=msg["frame_id"] + 1,
+            self.q.put(W.pack("actions", session_id=self.sid, rows=rows, first_frame_id=msg["frame_id"] + 1,
                               read_frame_id=msg["frame_id"], inference_ms=5.0, step_status=status))
         elif t == "session_end":
-            self.q.put(P.pack("session_ended", session_id=msg["session_id"]))
+            self.q.put(W.pack("session_ended", session_id=msg["session_id"]))
 
     def recv(self, timeout=None):
         try:
@@ -179,7 +194,7 @@ class FakeDexter:
 
 
 def _pointer(server, **kw):
-    return P.DexterPointer("ws://127.0.0.1:8770/ws", connect=lambda url: server, images=FakeImages(), **kw)
+    return D.DexterPointer("ws://127.0.0.1:8770/ws", connect=lambda url: server, images=FakeImages(), **kw)
 
 
 def test_dexter_click_then_done():
@@ -215,8 +230,18 @@ def test_dexter_dry_run_stops_after_first_press_and_guard_refuses():
 
     def guard(jpeg):
         raise RuntimeError("lit outside")
-    res = _pointer(FakeDexter([]), guard=guard).point("Click", frames=FakeFrames(), dispatch=lambda line: True)
+    server = FakeDexter([])
+    res = _pointer(server, guard=guard).point("Click", frames=FakeFrames(), dispatch=lambda line: True)
     assert res.status == "error" and "frame guard" in res.detail
+    assert server.sent == []                       # a refused frame never reaches the server
+
+
+def test_dexter_stops_when_the_display_changes_size():
+    click = ([[0.5, 0.5, 1, 0, 0], [0.5, 0.5, 0, 0, 0]], "none")
+    ran = []
+    res = _pointer(FakeDexter([click] * 5)).point("Click", frames=ResizingFrames(),
+                                                   dispatch=lambda line: ran.append(line) or True)
+    assert res.status == "error" and "size" in res.detail and ran == []
 
 
 # ------------------------------------------------------------------ model grounder
@@ -280,40 +305,11 @@ def test_from_settings_and_tool_guard():
     assert isinstance(g, P.ModelGrounder)
     d = P.from_settings({"pointer": {"grounder": "dexter", "url": "ws://127.0.0.1:8770/ws"}},
                         key_fn=lambda v: None, images=FakeImages())
-    assert isinstance(d, P.DexterPointer)
-    with pytest.raises(P.PointerError):
+    assert isinstance(d, D.DexterPointer)
+    with pytest.raises(W.PointerError):
         P.from_settings({"pointer": {"grounder": "dexter", "url": "ws://10.1.1.1:8770/ws"}}, key_fn=lambda v: None)
 
     class Brain:
-        turn_from_user = False
-    assert P.run_point_tool(Brain(), {"instruction": "Click"}).startswith("Refused")
+        turn = Turn(Origin.AGENT)
+    assert BrainToolsMixin._run_tool(Brain(), "point", {"instruction": "Click"}).startswith("Refused")
 
-
-def test_quartz_images_roundtrip():
-    pytest.importorskip("Quartz")
-    import Quartz
-    from Foundation import NSMutableData
-    w, h = 40, 30
-    ctx = Quartz.CGBitmapContextCreate(None, w, h, 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(),
-                                       Quartz.kCGImageAlphaNoneSkipLast)
-    Quartz.CGContextSetRGBFillColor(ctx, 0, 0, 0, 1)
-    Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(0, 0, w, h))
-    Quartz.CGContextSetRGBFillColor(ctx, 1, 1, 1, 1)
-    Quartz.CGContextFillRect(ctx, Quartz.CGRectMake(10, h - 15, 8, 10))   # top-left (10, 5), 8x10
-    data = NSMutableData.data()
-    dest = Quartz.CGImageDestinationCreateWithData(data, "public.jpeg", 1, None)
-    Quartz.CGImageDestinationAddImage(dest, Quartz.CGBitmapContextCreateImage(ctx),
-                                      {Quartz.kCGImageDestinationLossyCompressionQuality: 0.95})
-    Quartz.CGImageDestinationFinalize(dest)
-    qi = P.QuartzImages()
-    img = qi.decode(bytes(data))
-    assert qi.size(img) == (40, 30)
-    x0, y0, x1, y1 = qi.lit_bbox(img)
-    assert abs(x0 - 10) <= 1 and abs(y0 - 5) <= 1 and abs(x1 - 18) <= 1 and abs(y1 - 15) <= 1
-    assert qi.lit_outside(img, (9, 4, 18, 15)) < 0.02
-    assert qi.lit_outside(img, (0, 0, 5, 5)) > 0.02
-    out = qi.encode(img, P.Rect(5, 0, 30, 30), (20, 10))
-    assert qi.size(qi.decode(out)) == (30, 30)
-    guard = P.make_guard((0, 0, 5, 5), qi)
-    with pytest.raises(RuntimeError):
-        guard(bytes(data))

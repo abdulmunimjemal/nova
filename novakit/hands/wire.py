@@ -9,7 +9,7 @@ Reads key state only; never posts input.
 from __future__ import annotations
 
 import threading
-from novakit.hands import actgrammar
+from novakit.hands import actgrammar_space as AGS
 from novakit.hands import appnames
 from novakit.hands import takeover
 
@@ -53,6 +53,12 @@ def _stop(brain):
         ev.set()
 
 
+def _said_stop(brain) -> bool:
+    """A stop was said (or the stop shortcut used) and no new request has begun since: the interrupt is set."""
+    ev = getattr(getattr(brain, "nova", None), "interrupt", None)
+    return bool(ev is not None and ev.is_set())
+
+
 def _silence(brain):
     nova = getattr(brain, "nova", None)
     audio = getattr(nova, "audio", None)
@@ -73,6 +79,8 @@ def wire(brain) -> None:
     fast.screen = getattr(brain, "computer", None) or fast.screen
     fast.model_name = _model_name(brain)
     fast.task_key = getattr(brain, "user_turns", None)
+    fast.voice_stopped = lambda: _said_stop(brain)
+    fast.chooser = getattr(getattr(brain, "nova", None), "decider", None)    # the local model, for react's choices
     with _lock:
         if getattr(brain, "_hands_wired", False):
             return
@@ -122,9 +130,9 @@ def run_tool(brain, name: str, inp: dict):
         except (KeyError, TypeError, ValueError):
             return "inspect needs x, y, w, h in pixels of the last look image."
         fast = brain.fast
-        if actgrammar.coordinate_space(fast.coord_space, fast.model_name) == actgrammar.NORM1000:
+        if AGS.coordinate_space(fast.coord_space, fast.model_name) == AGS.NORM1000:
             w, h = brain.computer.size
-            s = actgrammar.step_to_pixels(s, w, h)
+            s = AGS.step_to_pixels(s, w, h)
         if s["w"] <= 0 or s["h"] <= 0:
             return "inspect needs a positive width and height."
         text, img = fast.inspect(s["x"], s["y"], s["w"], s["h"])

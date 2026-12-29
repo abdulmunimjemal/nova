@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Home</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<main id="main" style="max-width:980px;margin:0 auto"></main>
+<script>
+O.topbar('index');
+const unread = office.mail.messages.filter(m => m.folder === 'inbox' && !m.read).length;
+const chatUnread = office.chat.convs.reduce((n, c) => n + (c.unread || 0), 0);
+const today = office.cal.events.filter(e => e.date === O.TODAY).sort((a, b) => a.start.localeCompare(b.start));
+const due = office.tasks.items.filter(t => !t.done && t.due && t.due <= O.TODAY);
+const blurb = {mail: unread + ' unread', calendar: today.length + ' events today', chat: chatUnread + ' unread', tasks: due.length + ' due today or overdue',
+  notes: office.notes.items.length + ' notes', docs: office.docs.items.length + ' documents', files: office.files.items.filter(f => f.folder !== 'Trash').length + ' files',
+  shop: office.shop.cart.length + ' in cart', travel: office.travel.trips.filter(t => t.status === 'Booked').length + ' upcoming trips', bank: office.bank.bills.filter(b => !b.paid).length + ' bills to pay'};
+O.$('#main').innerHTML = `<h1>Hello, ${O.esc(office.me.name)}</h1><p>Today is ${O.longDate(O.TODAY)}</p>
+  <ul class="grid" aria-label="Apps">${O.APPS.filter(a => a[0] !== 'index').map(([f, n]) => `<li><a href="${f}.html" style="font-size:17px">${n}</a><span class="muted">${blurb[f]}</span></li>`).join('')}</ul>
+  <h2 style="margin-top:20px">Today</h2><ul class="list">${today.map(e => `<li>${e.start} - ${e.end} &nbsp; ${O.esc(e.title)}</li>`).join('') || '<li class="muted">Nothing scheduled</li>'}</ul>`;
+</script>
+</body></html>

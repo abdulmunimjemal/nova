@@ -13,10 +13,8 @@ usage ledger, and the "## Skills" prompt block.
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
-import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -24,7 +22,7 @@ from pathlib import Path
 import yaml
 
 from novakit.brain.memory.memory import scan_text
-from novakit.core import paths
+from novakit.core import atomic, paths
 from novakit.core.filelock import locked
 
 
@@ -76,15 +74,7 @@ class Skills:
             return {}
 
     def _save_usage(self, usage: dict) -> None:
-        self._atomic_write(self.dir / ".usage.json", json.dumps(usage, indent=1, ensure_ascii=False))
-
-    @staticmethod
-    def _atomic_write(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp_")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
+        atomic.write_text(self.dir / ".usage.json", json.dumps(usage, indent=1, ensure_ascii=False))
 
     def _names(self) -> list[str]:
         return sorted(p.parent.name for p in self.dir.glob("*/SKILL.md") if not p.parent.name.startswith("."))
@@ -109,7 +99,7 @@ class Skills:
         path = self._skill_file(name)
         if path.exists():
             shutil.copy2(path, path.with_name("SKILL.prev.md"))
-        self._atomic_write(path, text)
+        atomic.write_text(path, text)
 
     # ---- public API ------------------------------------------------------------------------------
     def index(self) -> list[dict]:

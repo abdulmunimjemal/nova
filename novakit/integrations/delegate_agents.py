@@ -36,12 +36,9 @@ import threading
 from pathlib import Path
 from novakit.safety import redact
 from novakit.setup import doctor
-from novakit.integrations import mcp_find
+from novakit.integrations import agents_files, mcp_find
+from novakit.integrations import service_accounts
 from novakit.integrations.service_accounts import HOME_ENV
-try:
-    from novakit.integrations import agents_bridge             # Hermes and OpenClaw: found and asked through it
-except Exception:                                              # Nova runs without it
-    agents_bridge = None
 
 LABELS = {"claude": "Claude Code", "codex": "Codex", "hermes": "Hermes", "openclaw": "OpenClaw"}
 CODERS = ("claude", "codex")                    # run here, read-only by default; auto picks among these
@@ -71,40 +68,23 @@ def child_env(agent_id: str, exe: str, env: dict, home: Path) -> dict:
 
 
 def norm_agent(name: str) -> str:
-    s = " ".join(str(name or "").strip().lower().replace("-", " ").split())
-    return {"claude code": "claude", "claude": "claude", "claudecode": "claude", "codex": "codex",
-            "openai codex": "codex", "chatgpt": "codex", "hermes": "hermes", "openclaw": "openclaw",
-            "open claw": "openclaw", "claw": "openclaw", "auto": "", "any": "", "": ""}.get(s, s)
+    """An agent id from a tool call or the settings (claude, codex, hermes, openclaw), or "" for auto."""
+    s = str(name or "").strip().lower()
+    return "" if s == "auto" else s
 
 
-def _help_flags(text: str) -> set[str]:
-    return set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]+)", text or ""))
-
-
-def _flags(agent: dict) -> set[str]:
-    return agent.get("flags") or set()
-
-
-def _action_command(agent: dict, servers: tuple[str, ...], others: tuple[str, ...], allow: tuple[str, ...] | None,
-                    deny: tuple[str, ...]) -> list[str]:
-    """Claude Code with the tools of these MCP servers (with allow: only the tools in it) and every other one denied."""
-    allowed = list(READ_TOOLS) + (list(allow) if allow is not None
-                                  else [mcp_find.tool_prefix(s) + "*" for s in servers])
-    denied = list(DENY_READ_ONLY) + list(deny)
-    for o in others:
-        if o not in servers:
-            denied += [mcp_find.tool_prefix(o)[:-2], mcp_find.tool_prefix(o) + "*"]
-    cmd = [agent["exe"], "-p", "--output-format", "json", "--allowedTools", ",".join(allowed),
-           "--disallowedTools", ",".join(denied)]
-    if "--permission-prompts" in _flags(agent):
-        cmd += ["--permission-prompts", "none"]       # any other tool that would ask is refused
-    return cmd
-
-
-def _claude_command(agent: dict, kind: str) -> list[str]:
-    flags = _flags(agent)
+def _claude_command(agent: dict, kind: str, servers: tuple[str, ...] = (), others: tuple[str, ...] = (),
+                    allow: tuple[str, ...] | None = None, deny: tuple[str, ...] = ()) -> list[str]:
+    """Claude Code for a kind of run, or with servers for an action: the tools of those MCP servers (with allow: only the
+    tools in it) besides reading, the other listed servers and deny denied, and the user's MCP config loaded."""
+    flags = agent.get("flags") or set()
     cmd = [agent["exe"], "-p", "--output-format", "json"]
-    if kind == "build":
+    if servers:
+        allowed = list(READ_TOOLS) + (list(allow) if allow is not None else [mcp_find.tool_prefix(s) + "*" for s in servers])
+        denied = list(DENY_READ_ONLY) + list(deny) + [x for o in others if o not in servers
+                                                       for x in (mcp_find.tool_prefix(o)[:-2], mcp_find.tool_prefix(o) + "*")]
+        cmd += ["--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(denied)]
+    elif kind == "build":
         cmd += ["--permission-mode", "acceptEdits", "--allowedTools", ",".join(BUILD_TOOLS)]
     elif kind == "edit":
         cmd += ["--permission-mode", "acceptEdits", "--allowedTools", ",".join(READ_TOOLS + EDIT_TOOLS),
@@ -115,13 +95,13 @@ def _claude_command(agent: dict, kind: str) -> list[str]:
         cmd += ["--allowedTools", ",".join(READ_TOOLS), "--disallowedTools", ",".join(DENY_READ_ONLY)]
     if "--permission-prompts" in flags:
         cmd += ["--permission-prompts", "none"]       # anything that would ask is refused
-    if "--strict-mcp-config" in flags:
+    if "--strict-mcp-config" in flags and not servers:
         cmd += ["--strict-mcp-config"]                # none of the user's MCP servers (they can send)
     return cmd
 
 
 def _codex_command(agent: dict, kind: str, folder: str, out_file: str, model: str) -> list[str]:
-    flags = _flags(agent)
+    flags = agent.get("flags") or set()
     write = kind in ("edit", "build")
     cmd = [agent["exe"], "exec", "--sandbox", "workspace-write" if write else "read-only"]
     if kind == "build" and "--search" in flags:
@@ -147,7 +127,13 @@ def read_answer(agent_id: str, out: str, err: str, code, out_file: str) -> tuple
     """(answer, error words: "it ..." so they read after "Codex could not finish:")."""
     text = ""
     if agent_id == "claude":
-        data = _last_json(out)
+        whole, data = (out or "").strip(), None
+        for chunk in (whole, (whole.splitlines() or [""])[-1]):     # all of it, or only its last line
+            try:
+                data = json.loads(chunk)
+                break
+            except ValueError:
+                continue
         if isinstance(data, dict):
             text = str(data.get("result") or "").strip()
             if data.get("is_error") or data.get("subtype", "success") != "success":
@@ -164,29 +150,12 @@ def read_answer(agent_id: str, out: str, err: str, code, out_file: str) -> tuple
     return text, _why_it_failed(code, err)
 
 
-def _last_json(out: str):
-    """What the agent printed as JSON: all of it, or only its last line; None when neither is JSON."""
-    whole = (out or "").strip()
-    for chunk in (whole, (whole.splitlines() or [""])[-1]):
-        try:
-            return json.loads(chunk)
-        except ValueError:
-            continue
-    return None
-
-
 def _why_it_failed(code, err: str) -> str:
-    hint = _hint(err)
-    if hint.startswith(": "):
-        return "it stopped: " + hint[2:]
-    return f"it stopped without an answer (exit code {code}){hint}"
-
-
-def _hint(err: str) -> str:
-    """A short reason from the agent's error output: its own error message when it printed one (Codex:
-    'ERROR: {"error": {"message": ...}}'), else a guess at the kind of problem."""
-    for line in reversed((err or "").splitlines()):
-        m = re.match(r"^\s*(?:ERROR|Error|error)\s*:\s*(.+)$", line)
+    """Words for a run without an answer: the agent's own error message when it printed one (Codex:
+    'ERROR: {"error": {"message": ...}}'), else its last line of error output."""
+    lines = [ln.strip() for ln in (err or "").splitlines() if ln.strip()]
+    for line in reversed(lines):
+        m = re.match(r"(?i)^error\s*:\s*(.+)$", line)
         if not m:
             continue
         msg = m.group(1).strip()
@@ -196,13 +165,9 @@ def _hint(err: str) -> str:
                       or msg)
         except (ValueError, AttributeError):
             pass
-        return ": " + redact.redact_provider_text(msg)[:220].rstrip(".")
-    e = (err or "").lower()
-    if re.search(r"not (logged|signed) in|login|unauthori[sz]ed|401", e):
-        return "; it looks signed out"
-    if re.search(r"rate limit|usage limit|429|quota", e):
-        return "; it hit its usage limit"
-    return ""
+        return "it stopped: " + redact.redact_provider_text(msg)[:220].rstrip(".")
+    last = f": {redact.redact_provider_text(lines[-1])[:220].rstrip('.')}" if lines else ""
+    return f"it stopped without an answer (exit code {code}){last}"
 
 
 class AgentsMixin:
@@ -210,8 +175,9 @@ class AgentsMixin:
 
     def detect(self, force: bool = False) -> dict[str, dict]:
         """{id: {"id", "label", "exe", "state" (ready | signed_out | unknown; found for Hermes and OpenClaw),
-        "flags"}} for claude and codex found here, plus hermes and openclaw when the agents bridge sees them. Cached
-        for an hour."""
+        "flags", "account"}} for claude and codex found here, plus hermes and openclaw when the agents bridge sees them.
+        A program with several accounts (service_accounts.accounts: CLAUDE_CONFIG_DIR, CODEX_HOME) is ready when any of
+        them is signed in, and "account" is the first one that is: its jobs run there. Cached for an hour."""
         with self._lock:
             if self._found is not None and not force and self.clock() - self._found_at < DETECT_TTL:
                 return self._found
@@ -224,14 +190,27 @@ class AgentsMixin:
             if not exe:
                 return
             env = doctor.child_env(exe, self.env, self.home)
-            r = self.status_run([exe, *args], env, str(self.home), doctor.AGENT_TIMEOUT)
-            cat = doctor.TIMED_OUT if r is None else classify(*r)
-            state = {doctor.SIGNED_IN: "ready", doctor.API_KEY_ONLY: "ready",
-                     doctor.SIGNED_OUT: "signed_out"}.get(cat, "unknown")
+            accts = service_accounts.accounts(cid, self.home)
+            states: list[str] = ["unknown"] * len(accts)         # no answer in time is not signed out
+
+            def status(i):
+                r = self.status_run([exe, *args], service_accounts.env_for(accts[i], env), str(self.home), doctor.AGENT_TIMEOUT)
+                cat = doctor.TIMED_OUT if r is None else classify(*r)
+                states[i] = {doctor.SIGNED_IN: "ready", doctor.API_KEY_ONLY: "ready",
+                             doctor.SIGNED_OUT: "signed_out"}.get(cat, "unknown")
+            each = [threading.Thread(target=status, args=(i,), daemon=True) for i in range(len(accts))]
+            for t in each:
+                t.start()
+            for t in each:
+                t.join(doctor.AGENT_TIMEOUT + 2)
+            best = next((i for st in ("ready", "unknown") for i, s in enumerate(states) if s == st), None)
+            state = states[best] if best is not None else "signed_out"
             h = self.status_run([exe, *(("exec", "--help") if cid == "codex" else ("--help",))], env,
                                 str(self.home), doctor.AGENT_TIMEOUT)
             found[cid] = {"id": cid, "label": LABELS[cid], "exe": exe, "state": state,
-                          "flags": _help_flags(h[1]) if h else set()}
+                          "account": accts[best] if best is not None and accts[best]["dir"] else None,
+                          "accounts": {a["name"]: st for a, st in zip(accts, states)},
+                          "flags": set(re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]+)", h[1] or "")) if h else set()}
         threads = [threading.Thread(target=check, args=(c,), daemon=True) for c in rows]
         for t in threads:
             t.start()
@@ -241,23 +220,16 @@ class AgentsMixin:
         found = {k: found[k] for k in (*CODERS, *BRIDGED) if k in found}
         with self._lock:
             self._found, self._found_at = found, self.clock()
-        self.log("  (agents to ask: " + (", ".join(f"{v['label']} {v['state']}" for v in found.values()) or "none")
+        self.log("  (agents to ask: " + (", ".join(f"{v['label']} {v['state']}" + (f" ({', '.join(f'{n} {st}' for n, st in v['accounts'].items())})" if len(v.get("accounts") or {}) > 1 else "")
+                                         for v in found.values()) or "none")
                  + ")")
         return found
 
     def _bridged(self) -> dict[str, dict]:
-        out = {}
-        if agents_bridge is None:
-            return out
-        try:
-            for cid, find in (("hermes", agents_bridge.find_hermes), ("openclaw", agents_bridge.find_openclaw)):
-                a = find(self.home, self.env)
-                exe = a.cli() if a else None
-                if exe:
-                    out[cid] = {"id": cid, "label": LABELS[cid], "exe": exe, "state": "found", "flags": set()}
-        except Exception:
-            pass
-        return out
+        """Hermes and OpenClaw when they are here with their command line tool (their jobs go through the agents bridge)."""
+        agents = agents_files.find_all(self.home, self.env, (self.settings.get() or {}).get("agents") or {})
+        return {n: {"id": n, "label": LABELS[n], "exe": exe, "state": "found", "flags": set()}
+                for n, a in agents.items() if (exe := a.cli())}
 
     def choose(self, want: str = "") -> tuple[dict | None, str]:
         """(the agent to ask, "") or (None, why not, in words for the model)."""
@@ -314,7 +286,7 @@ class AgentsMixin:
         if servers:
             if agent["id"] != "claude":
                 raise ValueError("actions in MCP services run only through Claude Code")
-            cmd = _action_command(agent, servers, others, allow, deny)
+            cmd = _claude_command(agent, kind, servers, others, allow, deny)
         elif agent["id"] == "claude":
             cmd = _claude_command(agent, kind)
         elif agent["id"] == "codex":

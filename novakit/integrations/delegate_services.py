@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Callable
 from novakit.setup import doctor
-from novakit.integrations import delegate_prompts, mcp_find, service_accounts as accounts_mod, services as services_mod
+from novakit.integrations import delegate_prompts, delegate_run, mcp_find, service_accounts as accounts_mod, services as services_mod
 from novakit.integrations.delegate_run import Job
 from novakit.integrations.connectors._common import ON_SCREEN
 from novakit.safety import redact
@@ -69,7 +69,7 @@ class ServicesMixin:
         try:
             return p.communicate(input=prompt, timeout=timeout)[0]
         except subprocess.TimeoutExpired:
-            self._kill(p)
+            delegate_run.kill(p)
             return None
         finally:
             with self._lock:
@@ -170,7 +170,7 @@ class ServicesMixin:
         quick = patience > 0 and all(accounts_mod.direct(chain[0][0]) for chain in chains)
         end = Ending(on_done, quick)
         each = None if on_done is None and not quick else end.done if len(chains) == 1 else self._all_together(len(chains), end.done)
-        timeout, jobs, queued = self._time_limit(c), [], False
+        timeout, jobs, queued = c["timeout"], [], False
         for chain in chains:
             job = self._service_job(instruction, chain, changes)
             queued = self._start(job, agents, timeout, each, on_progress, should_stop, wait=wait) or queued

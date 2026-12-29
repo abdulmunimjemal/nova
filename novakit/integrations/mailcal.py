@@ -15,7 +15,8 @@ from typing import Callable, NamedTuple
 
 from novakit.core.log import log as nova_log
 from novakit.integrations import connectors, delegate, mail_services
-from novakit.integrations.connectors._common import ON_SCREEN, parse_iso, redact, short
+from novakit.integrations.connectors._common import ON_SCREEN, parse_iso, short
+from novakit.safety.redact import redact
 
 K_READ = "mail.read_at"                  # {source: until when its mail was read}: one that failed is read from there
 BACK = timedelta(days=3)                 # at most this far back after a source could not be read for a while
@@ -114,9 +115,9 @@ class MailCalendar:
                     or self.services is not None and any(self.services.holding(k) for k in kinds))
 
     def _named(self, kind: str, account: str) -> list[Source]:
-        """The sources that the account's name means, all of them without one."""
+        """The sources that the account's name means; all of them for none or "all", the value the tools document."""
         some, key = self.sources(kind), str(account or "").strip().lower()
-        if key in ("", "all", "both"):
+        if key in ("", "all"):
             return some
         return [s for s in some if s.name.lower() == key] or [s for s in some if key in s.name.lower()]
 

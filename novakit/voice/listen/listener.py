@@ -162,22 +162,10 @@ class Listener(threading.Thread):
         threading.Thread(target=work, daemon=True).start()
 
     def run(self):
-        preroll = deque(maxlen=10)
-        voiced, in_speech, quiet, soft_quiet, frames, barge, spec = 0, False, 0, 0, [], False, None
-        ptt, tail, last_partial = False, 0, 0
+        u = _Heard()
         last_level = 0.0
         while True:
-            away = getattr(self.audio, "closed", False)
-            if away or self._suspended.is_set():  # another app or live mode has the microphone
-                if away:
-                    self.audio.drain_mic()
-                else:
-                    self._idle.set()
-                in_speech, voiced, frames, spec, ptt, quiet, soft_quiet = False, 0, [], None, False, 0, 0
-                self.in_speech = self.ptt_active = False
-                preroll.clear()
-                self.last_frame = time.time()     # not a dead microphone: somebody else has it
-                time.sleep(0.05)
+            if self._mic_elsewhere(u):
                 continue
             self._idle.clear()
             try:
@@ -192,112 +180,172 @@ class Listener(threading.Thread):
                 last_level = time.time()
             speaking = self.audio.speaking
             th = self.hum.threshold(self.threshold)
-            if not in_speech and not speaking:
-                self.noise_window.append(lvl)
-                self.hum.follow(ldb)
-                self._frames_since_adapt = getattr(self, "_frames_since_adapt", 0) + 1
-                if self._frames_since_adapt >= 150:              # every ~5 s
-                    self._frames_since_adapt = 0
-                    self.threshold = self._threshold_from(self.noise_window)
-                    self.barge_threshold = self._barge_from(self.threshold)
-                    self.room = float(np.median(self.noise_window))
-            if not in_speech:
-                preroll.append(f)
-                if self._ptt_req and not ptt:
-                    start, ptt = True, True               # the talk keys went down: listen now
-                else:
-                    t, need = (max(self.barge_threshold, th), 5) if speaking else (th, 3)
-                    voiced = voiced + 1 if lvl > t else 0
-                    start = voiced >= need
-                if start:
-                    in_speech, frames, quiet, soft_quiet, tail = True, list(preroll), 0, 0, 0
-                    self.in_speech, self.ptt_active = True, ptt
-                    last_partial = len(frames)
-                    self.escape.reset(max(vad.db(float(np.sqrt(np.mean(p ** 2)))) for p in frames))
-                    barge = speaking or self.busy()
-                    if self.on_speech_start and not speaking and not self.learn:
-                        self.on_speech_start()
-                    if barge and self.on_barge_in:
-                        self.on_barge_in()
+            if not u.in_speech and not speaking:
+                self._follow_room(lvl, ldb)
+            if not u.in_speech:
+                self._wait_for_speech(u, f, lvl, th, speaking)
                 continue
-            frames.append(f)
-            if self._ptt_req and not ptt:                 # talk keys pressed mid-utterance: they end it now
-                ptt = self.ptt_active = True
-            loud = lvl > th
-            if loud:
-                quiet = 0
-            else:
-                quiet += 1
-            # Soft last word: after the pause has started an early transcript, any sound above the room
-            # (not only voice) means the user is still talking; the pause itself is timed on that same quiet.
-            if loud or vad.soft_sound(lvl, self.room):
-                soft_quiet, spec = 0, None
-            else:
-                soft_quiet += 1
-            escaped = (not ptt) and self.escape.feed(ldb, loud)
-            if escaped:
-                self.hum.raise_to(self.escape.hi)         # that steady sound is the room now
-                log(f"  (speech ended over a steady sound at {self.escape.hi:.0f} dBFS)")
-            # A short pause: transcribe what we have now, so the text is ready when the pause turns
-            # out to be the end. Trailing silence adds no words, so it stays valid if no speech follows.
-            if soft_quiet == self.early_frames and self.early and spec is None and not self.learn:
-                spec = {"done": threading.Event(), "text": None}
-                snap = np.concatenate(frames)
+            keep_spec = self._hear_on(u, f, lvl, ldb, th)
+            if keep_spec is not None:
+                self._end_utterance(u, keep_spec)
 
-                def work(sp=spec, a=snap):
-                    try:
-                        sp["text"] = self.early(a)
-                    except Exception:
-                        sp["text"] = None
-                    finally:
-                        sp["done"].set()
-                    if self.turn and sp["text"]:
-                        sp["end_ms"] = self.turn(sp["text"])
-                threading.Thread(target=work, daemon=True).start()
-            every = self.partial_awake_s if self.awake() else self.partial_every_s
-            if quiet == 0 and len(frames) - last_partial >= every * MIC_RATE / FRAME:
-                last_partial = len(frames)
-                self._start_partial(frames)
-            too_long = len(frames) * FRAME > 120 * MIC_RATE
-            if ptt:
-                if self._ptt_req and not too_long:
-                    continue
-                tail += 1
-                if tail < self.PTT_TAIL and not too_long:
-                    continue
-                end, keep_spec = True, spec is not None and not too_long
-            else:
-                end_ms = (spec or {}).get("end_ms")       # a model judged whether they are done (decide/turn.py)
-                need = math.ceil(end_ms / 1000 * MIC_RATE / FRAME) if end_ms else self.silence_frames
-                end = quiet >= need or escaped or too_long
-                keep_spec = quiet >= need
-            if not end:
-                continue
-            audio = np.concatenate(frames)
-            out_spec = spec if keep_spec else None
-            if out_spec is None:                          # no early transcript: the reader transcribes the audio
-                out_spec = {"done": threading.Event(), "text": None}
-                out_spec["done"].set()
-            out_spec["utt"] = self._utt
-            now = time.time()                             # when it was said: the call transcript puts lines in order
-            out_spec["said"] = (now - len(audio) / MIC_RATE, now - quiet * FRAME / MIC_RATE)
-            self._utt += 1
-            spec = None
-            in_speech, voiced = False, 0
-            self.in_speech = self.ptt_active = False
-            preroll.clear()
-            if ptt:
-                ptt = False
-                if self._ptt_drop:
-                    self._ptt_drop = False
-                    log("  (push to talk cancelled: another key was pressed with the talk key)")
-                    continue
-                if not utterance.heard_speech(audio, MIC_RATE):
-                    log("  (push to talk: nothing heard)")
-                    continue
-                out_spec["ptt"] = True
-            if self.learn:
-                self.learn(audio)
-                continue
-            q = self.side if (self.side is not None and self.busy()) else self.events
-            q.put(("speech", audio, barge, out_spec))
+    def _mic_elsewhere(self, u: "_Heard") -> bool:
+        """Another app or live mode has the microphone: forget the utterance in progress and wait."""
+        away = getattr(self.audio, "closed", False)
+        if not (away or self._suspended.is_set()):
+            return False
+        if away:
+            self.audio.drain_mic()
+        else:
+            self._idle.set()
+        u.forget()
+        self.in_speech = self.ptt_active = False
+        self.last_frame = time.time()     # not a dead microphone: somebody else has it
+        time.sleep(0.05)
+        return True
+
+    def _follow_room(self, lvl: float, ldb: float) -> None:
+        """Between utterances the thresholds follow the room: every ~5 s from the last ~10 s of quiet."""
+        self.noise_window.append(lvl)
+        self.hum.follow(ldb)
+        self._frames_since_adapt = getattr(self, "_frames_since_adapt", 0) + 1
+        if self._frames_since_adapt >= 150:
+            self._frames_since_adapt = 0
+            self.threshold = self._threshold_from(self.noise_window)
+            self.barge_threshold = self._barge_from(self.threshold)
+            self.room = float(np.median(self.noise_window))
+
+    def _wait_for_speech(self, u: "_Heard", f, lvl: float, th: float, speaking: bool) -> None:
+        """Not in an utterance: keep the pre-roll, and start one on the talk keys or on enough loud frames."""
+        u.preroll.append(f)
+        if self._ptt_req and not u.ptt:
+            start, u.ptt = True, True               # the talk keys went down: listen now
+        else:
+            t, need = (max(self.barge_threshold, th), 5) if speaking else (th, 3)
+            u.voiced = u.voiced + 1 if lvl > t else 0
+            start = u.voiced >= need
+        if not start:
+            return
+        u.in_speech, u.frames, u.quiet, u.soft_quiet, u.tail = True, list(u.preroll), 0, 0, 0
+        self.in_speech, self.ptt_active = True, u.ptt
+        u.last_partial = len(u.frames)
+        self.escape.reset(max(vad.db(float(np.sqrt(np.mean(p ** 2)))) for p in u.frames))
+        u.barge = speaking or self.busy()
+        if self.on_speech_start and not speaking and not self.learn:
+            self.on_speech_start()
+        if u.barge and self.on_barge_in:
+            self.on_barge_in()
+
+    def _early_transcript(self, frames: list) -> dict:
+        """Transcribe what we have now, in the background; the result is kept if the pause is the end."""
+        spec = {"done": threading.Event(), "text": None}
+        snap = np.concatenate(frames)
+
+        def work(sp=spec, a=snap):
+            try:
+                sp["text"] = self.early(a)
+            except Exception:
+                sp["text"] = None
+            finally:
+                sp["done"].set()
+            if self.turn and sp["text"]:
+                sp["end_ms"] = self.turn(sp["text"])
+        threading.Thread(target=work, daemon=True).start()
+        return spec
+
+    def _hear_on(self, u: "_Heard", f, lvl: float, ldb: float, th: float) -> bool | None:
+        """One more frame of an utterance. None: it goes on. Otherwise it is over: whether the early transcript
+        may be used for it."""
+        u.frames.append(f)
+        if self._ptt_req and not u.ptt:                 # talk keys pressed mid-utterance: they end it now
+            u.ptt = self.ptt_active = True
+        loud = lvl > th
+        if loud:
+            u.quiet = 0
+        else:
+            u.quiet += 1
+        # Soft last word: after the pause has started an early transcript, any sound above the room
+        # (not only voice) means the user is still talking; the pause itself is timed on that same quiet.
+        if loud or vad.soft_sound(lvl, self.room):
+            u.soft_quiet, u.spec = 0, None
+        else:
+            u.soft_quiet += 1
+        escaped = (not u.ptt) and self.escape.feed(ldb, loud)
+        if escaped:
+            self.hum.raise_to(self.escape.hi)         # that steady sound is the room now
+            log(f"  (speech ended over a steady sound at {self.escape.hi:.0f} dBFS)")
+        # A short pause: transcribe what we have now, so the text is ready when the pause turns
+        # out to be the end. Trailing silence adds no words, so it stays valid if no speech follows.
+        if u.soft_quiet == self.early_frames and self.early and u.spec is None and not self.learn:
+            u.spec = self._early_transcript(u.frames)
+        every = self.partial_awake_s if self.awake() else self.partial_every_s
+        if u.quiet == 0 and len(u.frames) - u.last_partial >= every * MIC_RATE / FRAME:
+            u.last_partial = len(u.frames)
+            self._start_partial(u.frames)
+        too_long = len(u.frames) * FRAME > 120 * MIC_RATE
+        if u.ptt:
+            if self._ptt_req and not too_long:
+                return None
+            u.tail += 1
+            if u.tail < self.PTT_TAIL and not too_long:
+                return None
+            return u.spec is not None and not too_long
+        end_ms = (u.spec or {}).get("end_ms")       # a model judged whether they are done (decide/turn.py)
+        need = math.ceil(end_ms / 1000 * MIC_RATE / FRAME) if end_ms else self.silence_frames
+        if u.quiet >= need or escaped or too_long:
+            return u.quiet >= need
+        return None
+
+    def _end_utterance(self, u: "_Heard", keep_spec: bool) -> None:
+        """The utterance is over: hand the audio on (or drop it when push to talk was cancelled or silent)."""
+        audio = np.concatenate(u.frames)
+        out_spec = u.spec if keep_spec else None
+        if out_spec is None:                          # no early transcript: the reader transcribes the audio
+            out_spec = {"done": threading.Event(), "text": None}
+            out_spec["done"].set()
+        out_spec["utt"] = self._utt
+        now = time.time()                             # when it was said: the call transcript puts lines in order
+        out_spec["said"] = (now - len(audio) / MIC_RATE, now - u.quiet * FRAME / MIC_RATE)
+        self._utt += 1
+        u.spec = None
+        u.in_speech, u.voiced = False, 0
+        self.in_speech = self.ptt_active = False
+        u.preroll.clear()
+        if u.ptt:
+            u.ptt = False
+            if self._ptt_drop:
+                self._ptt_drop = False
+                log("  (push to talk cancelled: another key was pressed with the talk key)")
+                return
+            if not utterance.heard_speech(audio, MIC_RATE):
+                log("  (push to talk: nothing heard)")
+                return
+            out_spec["ptt"] = True
+        if self.learn:
+            self.learn(audio)
+            return
+        q = self.side if (self.side is not None and self.busy()) else self.events
+        q.put(("speech", audio, u.barge, out_spec))
+
+
+class _Heard:
+    """What the listener holds about the utterance it is hearing (or about to hear)."""
+
+    def __init__(self):
+        self.preroll: deque = deque(maxlen=10)
+        self.voiced = 0
+        self.in_speech = False
+        self.quiet = 0
+        self.soft_quiet = 0
+        self.frames: list = []
+        self.barge = False
+        self.spec: dict | None = None
+        self.ptt = False
+        self.tail = 0
+        self.last_partial = 0
+
+    def forget(self) -> None:
+        """Drop what was heard so far (the microphone went to someone else)."""
+        self.in_speech, self.voiced, self.frames, self.spec = False, 0, [], None
+        self.ptt, self.quiet, self.soft_quiet = False, 0, 0
+        self.preroll.clear()

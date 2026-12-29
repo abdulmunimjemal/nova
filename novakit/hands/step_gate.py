@@ -35,6 +35,8 @@ class StepGateMixin:
             # web_describe puts the text of the dialog a page element sits in into "description"
             el = {**el, "dialog": el["description"], "description": ""}
         ctx = self._gate_context(step)
+        if el and step.get("id"):
+            el = {**el, "view_id": str(step["id"])}   # the line of the view it was chosen from (safety_glue._look_ahead)
         if el:
             ctx["target"] = el = self._with_frame(step, el)
             if kind == "type":
@@ -74,15 +76,15 @@ class StepGateMixin:
         """The app that gets the step, what has the focus there, and what earlier steps still hold down."""
         try:
             fa = apps.front_app()
-            ctx = {"front_app": fa.get("name") or "", "window_title": fa.get("window_title") or "",
-                   "focused": axread.focused_element()}
+            ctx = {"front_app": fa.get("name") or "", "front_bundle": fa.get("bundle_id") or "",
+                   "window_title": fa.get("window_title") or "", "focused": axread.focused_element()}
         except Exception:
             ctx = {}
         if (self.web_only or _is_web(step)) and ctx.get("front_app") != webpage.CHROME:
             # Web ids act inside Chrome's page (through the page, even in the background), so the rules for the
             # app that gets the step are Chrome's, not those of whatever app is in front (a terminal there would
             # make a search box's Return look like running a command).
-            ctx = {"front_app": webpage.CHROME, "window_title": "", "focused": {}}
+            ctx = {"front_app": webpage.CHROME, "window_title": "", "focused": {}, "web": True}
         held = getattr(self._live_input, "held", None)
         if held is not None and not held.empty:
             # Keys and the mouse button held by earlier steps: typing or a key under them is a chord.

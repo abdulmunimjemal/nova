@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 
 from novakit.assistant.meeting.context import who
+from novakit.assistant.meeting.model import BOOL, TEXT, obj
 from novakit.safety import redact
 from novakit.voice.listen.own_voice import own_share
 
@@ -52,11 +53,8 @@ wrong: with is_false, the false words, copied exactly. Else empty.
 term: one abbreviation or technical name, copied exactly from the newest words, that {user} surely has to look up to follow the
   call. Empty when the speaker explains it, when it is what the call is about, when it is a common word in any language, and when
   in doubt. Almost always empty."""
-_TEXT = {"type": "string"}
-SCHEMA = {"type": "object", "properties": {
-    "talk": _TEXT, "to": _TEXT, "asked": {"type": "string", "enum": ["user", "other", "all", "none", "unfinished"]},
-    "about": _TEXT, "check": _TEXT, "is_false": {"type": "boolean"}, "wrong": _TEXT, "term": _TEXT},
-    "required": ["talk", "to", "asked", "about", "check", "is_false", "wrong", "term"], "additionalProperties": False}
+SCHEMA = obj(talk=TEXT, to=TEXT, asked={**TEXT, "enum": ["user", "other", "all", "none", "unfinished"]}, about=TEXT, check=TEXT,
+             is_false=BOOL, wrong=TEXT, term=TEXT)
 
 
 class Draft:

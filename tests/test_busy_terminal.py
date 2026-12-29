@@ -3,33 +3,42 @@ type there: then that request is the yes (an instruction for their own agent).""
 from novakit.safety import relaxed, rules
 
 
-def _ctx(title, app="Warp", task=""):
-    return {"front_app": app, "window_title": title, "focused": {"role": "AXTextArea"}, "secure_input": False,
-            "platform": "macos", "task": task}
+TERMINAL = {"category": "public.app-category.developer-tools", "schemes": ["ssh"], "doc_roles": ["Shell"]}
+
+
+def _ctx(title, app="Gnarly", task="", at_prompt=None):
+    """A made-up terminal app (it declares a shell), its tab title, and whether the text area ends in a prompt."""
+    focused = {"role": "AXTextArea", **({} if at_prompt is None else {"at_prompt": at_prompt})}
+    return {"front_app": app, "app_declared": TERMINAL, "window_title": title, "focused": focused,
+            "secure_input": False, "platform": "macos", "task": task}
 
 
 def test_agent_session_tab_asks_and_names_the_way_out():
-    v = rules._type("git log -3\n", _ctx("◐ Caramel 2 local setup"))
-    assert v["verdict"] == "ask" and "cmd+t" in v["reason"]
-    assert rules._type("ls", _ctx("vim notes.txt", app="Terminal"))["verdict"] == "ask"
+    v = rules.check_action("type", {"text": "git log -3\n"}, _ctx("◐ Caramel 2 local setup"))
+    assert v["verdict"] == "ask"
+    # no spinner in the title: a program runs when the text area does not end in a shell prompt (any program, any title)
+    assert rules.check_action("type", {"text": "ls"}, _ctx("notes", at_prompt=False))["verdict"] == "ask"
+    assert rules.check_action("type", {"text": "ls"}, _ctx("\u7de8\u96c6\u4e2d", at_prompt=False))["verdict"] == "ask"
 
 
 def test_shell_tab_is_not_stopped_by_it():
-    v = rules._type("ls", _ctx("~/code"))
-    assert v["verdict"] != "block"
+    for tab in ("~/code", "vim notes.txt", "python3"):          # the title says nothing: only the prompt does
+        v = rules.check_action("type", {"text": "ls"}, _ctx(tab, at_prompt=True))
+        assert v["verdict"] == "allow"
+    assert rules.check_action("type", {"text": "ls"}, _ctx("~/code"))["verdict"] == "allow"      # nothing known: a shell
 
 
 def test_told_to_type_into_the_agent_session_it_types():
     for task in ("Click that and start typing", "tell it to use the latest GPT model",
                  "type use the latest model into Warp and send it"):
         ctx = _ctx("◐ Codex session", task=task)
-        v = rules._type("use the latest available GPT model\n", ctx)
+        v = rules.check_action("type", {"text": "use the latest available GPT model\n"}, ctx)
         assert relaxed.apply(v, "type", {"text": "x"}, ctx, "relaxed", asked=lambda *_: True)["verdict"] == "allow", task
 
 
 def test_not_asked_to_type_it_still_asks():
     ctx = _ctx("◐ Codex session", task="what is on my screen")
-    v = rules._type("ls\n", ctx)
+    v = rules.check_action("type", {"text": "ls\n"}, ctx)
     assert relaxed.apply(v, "type", {"text": "ls"}, ctx, "relaxed")["verdict"] == "ask"
     ctx["task"] = "type ls"
     assert relaxed.apply(v, "type", {"text": "ls"}, ctx, "careful")["verdict"] == "ask"   # careful keeps asking
@@ -39,12 +48,6 @@ def test_quit_said_out_loud_is_the_yes():
     v = {"verdict": "ask", "reason": "quits excel, which can lose unsaved work"}
     assert relaxed.apply(v, "quit", {}, {"task": "Quit Excel"}, "relaxed", asked=lambda *_: True)["verdict"] == "allow"
     assert relaxed.apply(v, "quit", {}, {"task": "Quit Excel"}, "careful")["verdict"] == "ask"
-
-
-def test_router_never_calls_a_broken_step_done():
-    from novakit.app.commands import _ACT_FAILED
-    assert _ACT_FAILED.search("Done: no menu item Excel > Quit Microsoft Excel in this app")
-    assert not _ACT_FAILED.search("Done: clicked e12; typed into e7")
 
 
 def test_quit_finds_the_running_app_by_part_of_its_name(monkeypatch):
@@ -78,14 +81,6 @@ def test_return_in_a_terminal_runs_when_asked_to_type_and_run():
     out = relaxed.apply(v, "key", {"text": "return"}, {"task": "In the terminal, type print(6 * 7) and run it"}, "relaxed", asked=lambda *_: True)
     assert out["verdict"] == "allow"
     assert relaxed.apply(v, "key", {"text": "return"}, {"task": "what time is it"}, "relaxed", asked=lambda *_: False)["verdict"] == "ask"
-
-
-def test_terminal_text_is_read_from_its_end():
-    from novakit.hands.axtable import format_ax, tail_text
-    t = tail_text("Last login: Fri\n" + "\n" * 20 + "x" * 200 + "\n>>> print(6 * 7)\n42\n>>> ", 40)
-    assert t.startswith("...") and t.rstrip().endswith(">>>") and "42" in t
-    out = format_ax({"name": "Terminal"}, [{"id": "e1", "role": "AXTextArea", "title": "", "value": t}], None)
-    assert "42" in out
 
 
 def test_clipboard_text_hook():

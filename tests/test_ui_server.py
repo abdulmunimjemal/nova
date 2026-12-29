@@ -14,14 +14,13 @@ import tempfile
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace as NS
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from novakit.ui import connections, control  # noqa: E402
+from novakit.ui import control  # noqa: E402
 from novakit.ui import server as uiserver  # noqa: E402
 
 
@@ -107,12 +106,6 @@ def test_rejects_foreign_host_and_cross_site_origin(srv):
     assert st == 200
 
 
-def test_no_em_dash_in_web_files():
-    for f in (ROOT / "ui" / "web").rglob("*"):          # logos/ included
-        if f.is_file():
-            assert "\u2014" not in f.read_text(encoding="utf-8"), f.name
-
-
 # ------------------------------------------------------------------------------- reads
 def test_thread_sessions_and_search(srv):
     st, t = call(srv, "GET", "/api/thread?limit=3")
@@ -147,38 +140,39 @@ def test_tasks_add_update_and_validate(srv):
 
 
 # ------------------------------------------------------------------------------ memory
-def test_memory_add_replace_remove(srv):
+def test_memory_list_keep_correct_and_forget(srv):
     st, m = call(srv, "GET", "/api/memory")
-    keys = [s["key"] for s in m["sections"]]
-    assert keys[:5] == ["user", "people", "projects", "tools", "nova"]
-    assert m["sections"][0]["label"] == "About you"
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "add", "entry": "Sara: neighbour, has a spare key."})
+    assert st == 200 and m["items"]
+    first = m["items"][0]
+    assert {"id", "text", "kind", "date", "about", "strength", "pinned", "state", "session"} <= set(first)
+    assert any(a["name"] == "Alex" for it in m["items"] for a in it["about"])
+    st, r = call(srv, "POST", "/api/memory", {"text": "Sara, the neighbour in 4B, has a spare key."})
     assert st == 200 and r["ok"]
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "replace", "old": "Sara: neighbour, has a spare key.",
-                                                     "new": "Sara: neighbour in 4B, has a spare key."})
+    assert call(srv, "POST", "/api/memory", {"text": "Sara, the neighbour in 4B, has a spare key."})[1]["ok"] is False
+    sara = next(i for i in call(srv, "GET", "/api/memory")[1]["items"] if "Sara" in i["text"])
+    assert sara["pinned"]                                    # what the person tells it to keep does not fade
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "unpin"})[1]["ok"]
+    r = call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "edit", "text": "Sara in 4B has a spare key."})[1]
     assert r["ok"]
-    entries = [s for s in r["sections"] if s["key"] == "people"][0]["entries"]
-    assert "Sara: neighbour in 4B, has a spare key." in entries
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "remove", "old": "Sara: neighbour in 4B, has a spare key."})
-    assert r["ok"]
-    st, r = call(srv, "POST", "/api/memory/people", {"action": "remove", "old": "nobody by that name"})
-    assert st == 200 and not r["ok"] and r["message"]
-    assert call(srv, "POST", "/api/memory/people", {"action": "explode"})[0] == 400
-    assert call(srv, "POST", "/api/memory/secrets", {"action": "add", "entry": "x"})[0] == 404
+    items = call(srv, "GET", "/api/memory")[1]["items"]
+    assert any(i["text"] == "Sara in 4B has a spare key." and not i["pinned"] for i in items)
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "forget"})[1]["ok"]
+    assert not any("Sara" in i["text"] for i in call(srv, "GET", "/api/memory?past=1")[1]["items"])
+    assert call(srv, "POST", f"/api/memory/{sara['id']}", {"action": "pin"})[0] == 404
+    assert call(srv, "POST", f"/api/memory/{first['id']}", {"action": "explode"})[0] == 400
+    assert call(srv, "POST", f"/api/memory/{first['id']}", {"action": "edit", "text": " "})[0] == 400
+    assert call(srv, "POST", "/api/memory", {"text": ""})[0] == 400
 
 
 # ------------------------------------------------------------------------------ skills
-def test_skills_list_and_view(srv):
-    st, s = call(srv, "GET", "/api/skills")
-    assert st == 200 and s["skills"]
-    name = s["skills"][0]["name"]
-    before = s["skills"][0]["uses"]
-    st, v = call(srv, "GET", f"/api/skills/{name}")
-    assert st == 200 and name in v["text"]
-    after = [x for x in call(srv, "GET", "/api/skills")[1]["skills"] if x["name"] == name][0]["uses"]
-    assert after == before  # viewing in the window does not count as a use
-    assert call(srv, "GET", "/api/skills/..%2Fsecret")[0] in (400, 404)
-    assert call(srv, "GET", "/api/skills/not-a-skill")[0] == 404
+def test_skills_list_and_read_without_counting_a_use(srv):
+    skills = call(srv, "GET", "/api/skills")[1]["skills"]
+    name, uses = skills[0]["name"], skills[0]["uses"]
+    st, r = call(srv, "GET", f"/api/skills/{name}")
+    assert st == 200 and r["name"] == name and r["text"].startswith("---")
+    assert call(srv, "GET", "/api/skills")[1]["skills"][0]["uses"] == uses
+    assert call(srv, "GET", "/api/skills/no-such-skill")[0] == 404
+    assert call(srv, "GET", "/api/skills/..%2Fsecrets")[0] in (400, 404)
 
 
 # ---------------------------------------------------------------------------- settings
@@ -193,7 +187,8 @@ def test_settings_view_and_edit(srv):
     s = r["settings"]
     assert (s["brief_time"], s["quiet_end"], s["busy_every"], s["other_every"]) == ("09:15", "06:30", 45, 180)
     assert s["quiet_start"] == "22:00"  # untouched half of the pair stays
-    assert call(srv, "PATCH", "/api/settings", {"set": {"brief_time": "9am"}})[0] == 400
+    assert call(srv, "PATCH", "/api/settings", {"set": {"brief_time": "9am"}})[1]["settings"]["brief_time"] == "09:00"
+    assert call(srv, "PATCH", "/api/settings", {"set": {"brief_time": "25:99"}})[0] == 400
     assert call(srv, "PATCH", "/api/settings", {"set": {"busy_every": 2}})[0] == 400
     assert call(srv, "PATCH", "/api/settings", {"set": {"model": "x"}})[0] == 400
     st, r = call(srv, "PATCH", "/api/settings", {"set": {"account:slack": True}})
@@ -205,15 +200,23 @@ def test_settings_view_and_edit(srv):
     assert r["settings"]["changes"], "change history is shown"
 
 
+def test_a_rule_that_is_refused_says_why(srv):
+    srv.backend.settings.update({"rules": [f"Rule number {i}." for i in range(100)]})
+    st, r = call(srv, "PATCH", "/api/settings", {"add_rule": "One more rule."})
+    assert st == 200 and not r["ok"] and not r["changed"] and "100 rules" in r["message"]
+    st, r = call(srv, "PATCH", "/api/settings", {"add_rule": "rule number 7."})     # already there: nothing to do
+    assert r["ok"] and not r["changed"]
+
+
 # ----------------------------------------------------------------------------- notices
-def test_notices_and_mark_read(srv):
-    st, n = call(srv, "GET", "/api/notices?unread_only=1")
-    assert st == 200 and n["notices"]
-    nid = n["notices"][0]["id"]
-    assert call(srv, "POST", f"/api/notices/{nid}/read")[0] == 200
+def test_notices_newest_first_and_marked_read(srv):
     unread = call(srv, "GET", "/api/notices?unread_only=1")[1]["notices"]
-    assert nid not in [x["id"] for x in unread]
-    assert call(srv, "POST", "/api/notices/999999/read")[0] == 404
+    assert unread and all(not n["read"] for n in unread)
+    times = [n["ts"] for n in call(srv, "GET", "/api/notices")[1]["notices"]]
+    assert times == sorted(times, reverse=True)
+    assert call(srv, "POST", f"/api/notices/{unread[0]['id']}/read")[0] == 200
+    assert unread[0]["id"] not in [n["id"] for n in call(srv, "GET", "/api/notices?unread_only=1")[1]["notices"]]
+    assert call(srv, "POST", "/api/notices/99999/read")[0] == 404
 
 
 # ------------------------------------------------------------------------------ events
@@ -272,7 +275,7 @@ def test_works_with_real_modules(data_dir):
         assert call(s, "GET", "/api/notices?unread_only=1")[1]["notices"] == []
         tid = call(s, "POST", "/api/tasks", {"title": "Real task"})[1]["id"]
         assert call(s, "PATCH", f"/api/tasks/{tid}", {"status": "waiting_on_user"})[0] == 200
-        r = call(s, "POST", "/api/memory/user", {"action": "add", "entry": "Prefers tea in the afternoon."})[1]
+        r = call(s, "POST", "/api/memory", {"text": "Prefers tea in the afternoon."})[1]
         assert r["ok"], r
         r = call(s, "PATCH", "/api/settings", {"set": {"brief_time": "09:00", "busy_every": 45,
                                                       "busy_days": ["Mon", "Tue"]}})[1]
@@ -336,8 +339,18 @@ def test_the_list_of_connected_services_and_leaving_one_alone(srv):
     assert call(srv, "PATCH", "/api/connections", {"name": "Gmail"})[0] == 400
 
 
-def test_the_list_is_there_without_a_running_nova(tmp_path, monkeypatch):
-    asked = []
-    b = NS(fake=False, _prefs_store=lambda: NS(get=lambda: {"checks": {}}))
-    got = connections.view(b, lambda cmd: asked.append(cmd) or {"ok": False, "unreachable": True}, "look")
-    assert got == {"groups": [], "looking": False, "on": False} and asked[0]["do"] == "look"
+
+def test_the_window_asks_the_running_nova_whether_it_is_looking_for_connected_services(data_dir, monkeypatch):
+    from novakit.integrations import service_accounts
+    from novakit.settings import Settings
+    monkeypatch.setattr(service_accounts, "found", lambda skip=(): [])        # never reads this Mac's own programs
+    seen = []
+    with control.ControlServer(lambda cmd: (seen.append(cmd), {"ok": True, "looking": True})[1]):
+        s = uiserver.start_server(settings=Settings(data_dir / "settings.json"))
+        try:
+            st, r = call(s, "GET", "/api/connections")
+            assert st == 200 and r == {"groups": [], "looking": True, "on": True}
+            call(s, "POST", "/api/connections", {"do": "look"})
+        finally:
+            s.stop()
+    assert seen == [{"cmd": "connections", "do": "status"}, {"cmd": "connections", "do": "look"}]

@@ -132,13 +132,13 @@ def play(title: str, script: str, new_model, choose, show: bool) -> tuple[Result
         ms.call_started("zoom.us")
         m, zero, first = ms.m, clock(), {}
         m.know(title=title)
-        real = m.publish
+        real = m.p.publish
 
         def publish(kind, data):
             if kind == "meeting.card" and data["text"] and data["id"] not in first:
                 first[data["id"]] = clock()
             real(kind, data)
-        m.publish, seen = publish, 0
+        m.p.publish, seen = publish, 0
         m.wait_idle()
         for i, ln in enumerate(lines + [None]):
             stop = (ln.t0 if ln else lines[-1].t1 + 6) + zero

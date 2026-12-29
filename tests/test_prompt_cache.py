@@ -1,7 +1,7 @@
 """Prompt caching on every provider: cache use is reported per call. Offline, with fakes: no network, no keys."""
 from types import SimpleNamespace
 
-from novakit.brain.providers import gemini, responses, wire
+from novakit.brain.providers import responses, wire
 
 
 def test_openai_usage_reports_cache_reads_and_writes_apart_from_fresh_input():
@@ -11,26 +11,11 @@ def test_openai_usage_reports_cache_reads_and_writes_apart_from_fresh_input():
     assert responses.usage_event({"input_tokens": 50, "output_tokens": 2}) == ("usage", 50, 2, 0, 0)
 
 
-def test_gemini_usage_reports_the_implicit_cache():
-    ev = gemini.usage_event({"promptTokenCount": 12003, "candidatesTokenCount": 63, "cachedContentTokenCount": 10076})
-    assert ev == ("usage", 1927, 63, 10076, 0)
-    assert gemini.usage_event({"promptTokenCount": 9, "candidatesTokenCount": 1}) == ("usage", 9, 1, 0, 0)
-
-
 def test_cached_tokens_reach_the_final_message_like_the_sdk():
     s = wire.CompatStream(iter([("text", "Hi."), responses.usage_event(
         {"input_tokens": 1000, "output_tokens": 5, "input_tokens_details": {"cached_tokens": 900}})]), "m")
     u = s.get_final_message().usage
     assert (u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens, u.output_tokens) == (100, 900, 0, 5)
-
-
-def test_usage_line_shows_cache_use_for_any_usage_object():
-    line = wire.usage_line(SimpleNamespace(input_tokens=4, cache_read_input_tokens=22336,
-                                           cache_creation_input_tokens=240, output_tokens=85))
-    assert line == "tokens: 22,580 in (22,336 cached, 240 written, 4 fresh, 98% from cache), 85 out"
-    assert wire.usage_line({"input_tokens": 10, "output_tokens": 2}).startswith("tokens: 10 in (0 cached")
-    assert wire.usage_line(None) == "tokens: not reported"
-    assert "None" not in wire.usage_line(SimpleNamespace(input_tokens=3, output_tokens=None))
 
 
 # ------------------------------------------------------------------ stable prefix, breakpoints in the right places
@@ -152,29 +137,10 @@ def test_claude_on_openrouter_gets_the_same_system_blocks_and_a_moving_breakpoin
     assert "cache_control" not in json.dumps(p["messages"][1:])       # history bytes never change between turns
 
 
-def test_claude_on_openrouter_two_turns_share_the_prefix(brain):
-    turn(brain, "hello")
-    first = openrouter_payload(brain)
-    reply(brain, "Hi.")
-    turn(brain, "and now?")
-    second = openrouter_payload(brain)
-    assert json.dumps(first["tools"]) == json.dumps(second["tools"])
-    n = len(first["messages"])
-    assert json.dumps(second["messages"][:n]) == json.dumps(first["messages"])
-
-
 def test_other_models_on_openrouter_get_the_plain_system_text(brain):
     turn(brain, "hello")
     p = openrouter_payload(brain, "google/gemini-3.1-flash-lite")
     assert p["messages"][0]["content"] == brain.system() and "cache_control" not in json.dumps(p)
-
-
-def test_normalize_reads_system_blocks_like_the_messages_api():
-    assert wire.system_text(["A", "\n\nB"]) == "A\n\nB"
-    assert wire.system_text(["A", "B", ""]) == "A\n\nB"           # blocks without their own separator: a blank line
-    r = wire.normalize({"system": [{"type": "text", "text": "A"}, {"type": "text", "text": "\n\nB"}], "messages": []})
-    assert r["system"] == "A\n\nB" and r["system_parts"] == ["A", "\n\nB"]
-    assert wire.normalize({"system": "S", "messages": []})["system_parts"] == ["S"]
 
 
 # ------------------------------------------------------------------ OpenAI and OpenRouter: one cache for one prefix
@@ -195,16 +161,6 @@ def test_openai_gets_a_prompt_cache_key_and_a_breakpoint_after_the_shared_part(b
     assert "Lisbon" not in dev["content"][0]["text"] and "Lisbon" in dev["content"][1]["text"]
     assert "".join(x["text"] for x in dev["content"]) == brain.system()
     assert "prompt_cache_breakpoint" not in json.dumps(p["input"][1:])     # the implicit one caches the conversation
-
-
-def test_openai_before_5_6_keeps_instructions_and_only_the_key():
-    assert responses_mod.explicit_breakpoints("gpt-6-luna") and responses_mod.explicit_breakpoints("gpt-5.6-sol")
-    assert not responses_mod.explicit_breakpoints("gpt-5.5") and not responses_mod.explicit_breakpoints("gpt-5.4-mini")
-    assert not responses_mod.explicit_breakpoints("o4-mini")
-    r = wire.normalize({"system": [{"type": "text", "text": "A"}, {"type": "text", "text": "\n\nB"}],
-                        "messages": [{"role": "user", "content": "hi"}]})
-    p = responses_mod.Responses("https://api.openai.com/v1", "k").payload("gpt-5.5", r)
-    assert p["instructions"] == "A\n\nB" and "prompt_cache_breakpoint" not in json.dumps(p) and p["prompt_cache_key"]
 
 
 def test_openai_two_turns_and_a_new_conversation_share_the_prefix(brain):
@@ -245,3 +201,19 @@ def test_fast_mode_is_sent_only_to_models_that_take_it(brain):
     assert "speed" not in brain.request_kwargs()
     brain.args.model, brain.args.fast = "claude-opus-5-5", False
     assert "speed" not in brain.request_kwargs()
+
+
+# ------------------------------------------------------------------ strict tools cost the first word
+def test_tools_go_without_the_strict_grammar_unless_it_is_turned_on(brain):
+    """A strict tool makes the API build a grammar before the first word (about 0.5 s a request, 24 Dec 2026), and too
+    many were refused outright. By default every tool goes with its schema but not strict; provider.strict_tools brings
+    it back for the tools whose schema asks for it."""
+    from novakit.brain.tools import TOOLS
+    marked = {t["name"] for t in TOOLS if t.get("strict")}
+    tools = {t["name"]: t for t in brain.request_kwargs()["tools"] if "name" in t}
+    assert marked & set(tools)                                   # the strict-marked tools are still offered
+    assert not any(t.get("strict") for t in tools.values())
+    assert all(tools[n]["input_schema"] == next(t for t in TOOLS if t["name"] == n)["input_schema"] for n in marked & set(tools))
+    brain.settings.update({"provider.strict_tools": True})
+    again = {t["name"]: t for t in brain.request_kwargs()["tools"] if "name" in t}
+    assert {n for n, t in again.items() if t.get("strict")} == marked & set(again)

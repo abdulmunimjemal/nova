@@ -1,5 +1,5 @@
-"""The companion's geometry: its flight, where labels go, which display a point is on, and the hand-drawn loop and
-arrow of its own marks. Pure math on global screen points (top-left origin), no AppKit."""
+"""The companion's geometry: its flight, where labels go, which display a point is on, the hand-drawn loop and arrow of
+its own marks, and the bow every drawn curve shares. Pure math on global screen points (top-left origin), no AppKit."""
 from __future__ import annotations
 
 import math
@@ -13,18 +13,23 @@ def flight_duration(d):
     return FLIGHT_MIN + (FLIGHT_MAX - FLIGHT_MIN) * min(1.0, max(0.0, d) / 900.0)
 
 
-def plan_flight(sx, sy, ex, ey, t0):
-    """A quadratic arc that bows up the screen (top-left origin, y down)."""
+def bow(sx, sy, ex, ey, k, cap):
+    """The control point of a curve from s to e that bows up the screen (y down) by k of its length, at most cap."""
     dx, dy = ex - sx, ey - sy
     d = math.hypot(dx, dy)
-    if d < 1.0:
-        return {"s": (ex, ey), "c": (ex, ey), "e": (ex, ey), "t0": t0, "dur": 0.0}
     nx, ny = -dy / d, dx / d
     if ny > 0 or (ny == 0 and nx > 0):
         nx, ny = -nx, -ny
-    lift = min(d * 0.14, 56.0)
-    c = ((sx + ex) / 2 + nx * lift, (sy + ey) / 2 + ny * lift)
-    return {"s": (sx, sy), "c": c, "e": (ex, ey), "t0": t0, "dur": flight_duration(d)}
+    lift = min(d * k, cap)
+    return ((sx + ex) / 2 + nx * lift, (sy + ey) / 2 + ny * lift)
+
+
+def plan_flight(sx, sy, ex, ey, t0):
+    """A quadratic arc that bows up the screen (top-left origin, y down)."""
+    d = math.hypot(ex - sx, ey - sy)
+    if d < 1.0:
+        return {"s": (ex, ey), "c": (ex, ey), "e": (ex, ey), "t0": t0, "dur": 0.0}
+    return {"s": (sx, sy), "c": bow(sx, sy, ex, ey, 0.14, 56.0), "e": (ex, ey), "t0": t0, "dur": flight_duration(d)}
 
 
 def ease_out(u):
@@ -37,10 +42,14 @@ def flight_progress(f, t):
     return min(1.0, max(0.0, (t - f["t0"]) / f["dur"]))
 
 
+def quad_point(s, c, e, t):
+    """The point at t (0..1) of the quadratic curve from s to e with control point c."""
+    a, b, k = (1 - t) ** 2, 2 * (1 - t) * t, t * t
+    return (a * s[0] + b * c[0] + k * e[0], a * s[1] + b * c[1] + k * e[1])
+
+
 def bezier(f, e):
-    (sx, sy), (cx, cy), (ex, ey) = f["s"], f["c"], f["e"]
-    a, b, c = (1 - e) ** 2, 2 * (1 - e) * e, e * e
-    return (a * sx + b * cx + c * ex, a * sy + b * cy + c * ey)
+    return quad_point(f["s"], f["c"], f["e"], e)
 
 
 def flight_pose(f, t):

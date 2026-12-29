@@ -1,0 +1,54 @@
+{
+ "history": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "Write eggs in my shopping note."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "text": "On it."
+    },
+    {
+     "tool": "act",
+     "input": {
+      "app": "Notes",
+      "steps": [
+       {
+        "do": "click",
+        "id": "n1"
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "result": "Done: 1 steps.\n\nNow:\nNotes window 'Shopping'\n  n1 text field 'Body' value ''\n  n2 button 'New Note'"
+    }
+   ]
+  }
+ ],
+ "acts": [
+  [
+   {
+    "do": "click",
+    "id": "n1",
+    "count": 1,
+    "button": "left"
+   }
+  ]
+ ],
+ "spoken": [
+  "On it."
+ ],
+ "quick_checks": 0
+}

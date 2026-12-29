@@ -27,8 +27,8 @@ def light_context(blocks: list) -> list:
 
 _URL = re.compile(r"\(?\b(?:https?://|www\.)[^\s)]*[^\s).,;:!?'\"]\)?", re.I)   # keeps the sentence's own full stop
 _CITE = re.compile(r"\s*(?:\[\^?\d+(?:[,\-]\s*\d+)*\]|【[^】]*】|\[(?:source|cite)[^\]]*\])", re.I)
-_MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://|www\.)[^)]*\)", re.I)
 _LINK = r"\[[^\]]+\]\((?:https?://|www\.)[^)]*\)"
+_MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://|www\.)[^)]*\)", re.I)       # _LINK with its words kept
 # A citation: links alone in brackets ("([apnews.com](https://...))", as OpenAI's search writes them), or a link
 # whose words are only a site name ("[weather.com](https://...)").
 _CITE_LINKS = re.compile(r"\s*\(\s*" + _LINK + r"(?:\s*[,;]?\s*" + _LINK + r")*\s*\)", re.I)

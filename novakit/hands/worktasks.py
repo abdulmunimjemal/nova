@@ -71,8 +71,7 @@ def _line(text, cap: int) -> str:
 
 class TaskStore:
     def __init__(self, path: str | Path = PATH, session=""):
-        in_memory = str(path) == ":memory:"
-        if not in_memory:
+        if str(path) != ":memory:":
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.lock = threading.RLock()
@@ -127,8 +126,8 @@ class TaskStore:
         """Close every open item (the user said stop the list, or a new list replaces it)."""
         with self.lock:
             ids = [r[0] for r in self.db.execute("SELECT id FROM tasks WHERE status!='done'").fetchall()]
+            self._q("UPDATE tasks SET status='done', updated=? WHERE status!='done'", (time.time(),))
             for i in ids:
-                self._q("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), i))
                 self.log("task_done", note, i)
         return len(ids)
 
@@ -147,7 +146,7 @@ class TaskStore:
             if t is None or t.status == "done":
                 return None
             now = time.time()
-            if self._q("SELECT updated FROM tasks WHERE id=?", (task_id,)).fetchone()[0] == 0:      # back to an old list: all of it
+            if self.db.execute("SELECT updated FROM tasks WHERE id=?", (task_id,)).fetchone()[0] == 0:   # back to an old list: all of it
                 self._q("UPDATE tasks SET updated=? WHERE updated=0 AND status!='done'", (now,))
             self._q("UPDATE tasks SET status='queued', updated=? WHERE status='active'", (now,))
             self._q("UPDATE tasks SET status='active', updated=? WHERE id=?", (now, task_id))
@@ -163,7 +162,7 @@ class TaskStore:
                 return None
             self._q("UPDATE tasks SET status='done', updated=? WHERE id=?", (time.time(), task_id))
             if note:
-                self.note_for(task_id, note)
+                self.note(note, task_id)
             self.log("task_done", _line(note, MAX_NOTE), task_id)
             # The next queued task becomes active, oldest first.
             if self.active() is None:
@@ -190,15 +189,13 @@ class TaskStore:
         return [Task(*r) for r in rows]
 
     def note(self, text: str, task_id: int | None = None) -> bool:
-        if task_id is None:
-            a = self.active()
-            task_id = a.id if a else None
-        return self.note_for(task_id, text)
-
-    def note_for(self, task_id: int | None, text: str) -> bool:
+        """A working note on `task_id`, or on the active task. False when the text is empty."""
         text = _line(text, MAX_NOTE)
         if not text:
             return False
+        if task_id is None:
+            a = self.active()
+            task_id = a.id if a else None
         self._q("INSERT INTO notes (task_id, text, created) VALUES (?,?,?)", (task_id, text, time.time()))
         return True
 
@@ -286,6 +283,6 @@ class TaskStore:
             a = self.get(tid) if tid else self.active()
             if a is None:
                 return "No active working task to note on. Add one first."
-            self.note_for(a.id, text)
+            self.note(text, a.id)
             return f"Noted on #{a.id}."
         return self.summary()

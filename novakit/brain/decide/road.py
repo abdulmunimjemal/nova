@@ -20,9 +20,12 @@ import threading
 import time
 from typing import Protocol
 
+from novakit.brain.decide import intent
+from novakit.settings import registry
+from novakit.settings.router import DEFAULTS as _ROUTER, MODES
+
 ROADS = ("quick", "normal", "hard")
 LETTERS = ("A", "B", "C")
-MODES = ("live", "compare", "off")
 MAX_TEXT = 600
 STUCK_AFTER = 2                  # failed ways before the smart model takes over a running task
 
@@ -62,7 +65,7 @@ class RoadDecider(Protocol):
 DECIDERS = {"local": lambda nova: getattr(nova, "decider", None)}
 
 
-DEFAULTS = {"enabled": True, "mode": "compare", "by": "local"}
+DEFAULTS = _ROUTER["router"]
 
 
 def config(settings) -> dict:
@@ -75,21 +78,16 @@ def config(settings) -> dict:
             "by": str(c.get("by") or DEFAULTS["by"])}
 
 
-def validate(key: str, value) -> tuple[object, str | None]:
+def _by(key: str, value, current: dict | None = None) -> tuple[object, str | None]:
+    """router.by: one of the deciders this module knows."""
     low = " ".join(str(value if value is not None else "").lower().split())
-    if key == "router.enabled":
-        on = {"true": True, "on": True, "yes": True, "1": True, "false": False, "off": False, "no": False, "0": False}
-        return (on[low], None) if low in on else (None, "router.enabled must be on or off.")
-    if key == "router.mode":
-        m = {"on": "live", "use it": "live", "shadow": "compare", "log": "compare", "only log": "compare",
-             "none": "off", "disabled": "off"}.get(low, low)
-        return (m, None) if m in MODES else (None, "router.mode must be live, compare or off.")
-    if key == "router.by":
-        return (low, None) if low in DECIDERS else (None, f"router.by must be one of: {', '.join(sorted(DECIDERS))}.")
-    return None, f"{key} cannot be changed this way."
+    return (low, None) if low in DECIDERS else (None, f"router.by must be one of: {', '.join(sorted(DECIDERS))}.")
+
+
+registry.register(registry.SettingSpec("router.by", _by, owner=__name__))
 
 
 def prompt(text: str, app: str, tail: str) -> str:
     """What follows the cached system text: the app, the words, the template's closing part and "Answer:"."""
     t = " ".join(str(text or "").split())[:MAX_TEXT]
-    return f"In front: {app or 'nothing'}\nRequest: {t}{tail.split("<think>", 1)[0]}Answer:"
+    return f"In front: {app or 'nothing'}\nRequest: {t}{intent.closing(tail)}Answer:"

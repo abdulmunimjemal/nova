@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 import time
 from datetime import datetime
+from novakit.brain.memory.writer import Provenance
 from novakit.setup import doctor
 from novakit.integrations import delegate_prompts, service_accounts
 from novakit.integrations.delegate_agents import LABELS
@@ -18,10 +19,6 @@ MODEL_RE = re.compile(r"^[A-Za-z0-9][\w.:/\[\]-]{0,79}$")
 CLAUDE_MODELS = ("haiku", "sonnet", "opus")     # names Claude Code keeps current itself
 LAST_RUN = "{label}, last run:"                 # the line about an agent in memory, section tools
 WORKS_RE = re.compile(r"last run: works with(?: model (?P<model>[^\s,;]+))?(?:,? ?account (?P<account>[^;]+?))?;")
-
-
-def _day() -> str:
-    return f"{datetime.now():%d %b %Y}".lstrip("0")
 
 
 class LastRunMixin:
@@ -57,7 +54,8 @@ class LastRunMixin:
             return
         start = LAST_RUN.format(label=LABELS[agent_id])
         try:
-            self.memory.keep_line("tools", start, f"{start} {words}" if words else "", source="delegate")
+            with self.memory.by(Provenance("delegate", source="delegate")):     # how a coding agent ran, by Nova
+                self.memory.keep_line("tools", start, f"{start} {words}" if words else "", source="delegate")
         except Exception as e:
             self.log(f"  (could not remember how {LABELS[agent_id]} ran: {type(e).__name__})")
 
@@ -106,7 +104,7 @@ class LastRunMixin:
             self._attempt(job, agent, max(1, left), on_progress, should_stop)
             if job.status != "failed":
                 break
-            failed = f"{self._how(job) or 'its own choice of model and account'} failed on {_day()}: {job.error}"
+            failed = f"{self._how(job) or 'its own choice of model and account'} failed on {datetime.now():%-d %b %Y}: {job.error}"
             why = why or failed
             if go or not self._another_way(job, agent):
                 break

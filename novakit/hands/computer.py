@@ -1,4 +1,4 @@
-"""Nova's own hands: Claude's computer use toolset (computer_toolset_20260801) on the real Mac.
+"""Nova's own hands: the model's computer use toolset (computer_toolset_20260801) on the real Mac.
 
 Screens are captured in-process (about 100 ms) and mouse and keyboard events are posted with
 Quartz from Nova's own process, so there is no second agent and no extra model in the loop.
@@ -9,67 +9,26 @@ Needs Accessibility (to post events) and Screen Recording for the Nova app.
 """
 from __future__ import annotations
 
-import base64
-import ctypes
 import time
 
 import Quartz
 from Foundation import NSMutableData
 
+from novakit.hands import appnames
 from novakit.hands import apps
+from novakit.hands import ax
 from novakit.hands import kblayout
 from novakit.hands import keynames
 from novakit.hands import mousefields
+from novakit.hands.displays import displays as _displays
+from novakit.hands.displays import image_block
 from novakit.core import user as user_profile
 
-TOOLSET = {"type": "computer_toolset_20260801"}
 EVENT_TAG = 0x4E4F5641       # "NOVA" in kCGEventSourceUserData of every event Nova posts (inputs.EVENT_TAG)
 MAX_WAIT_S = 10.0            # Freefall commands.py MAX_WAIT_MS
 MAX_EDGE = 1456              # screenshot long edge: sharp enough to click, small enough to be fast
-
-# macOS virtual key codes
-KEYCODES = {
-    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12,
-    "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23,
-    "=": 24, "9": 25, "7": 26, "-": 27, "8": 28, "0": 29, "]": 30, "o": 31, "u": 32, "[": 33, "i": 34,
-    "p": 35, "l": 37, "j": 38, "'": 39, "k": 40, ";": 41, "\\": 42, ",": 43, "/": 44, "n": 45, "m": 46,
-    ".": 47, "`": 50,
-    "return": 36, "enter": 36, "kp_enter": 76, "tab": 48, "space": 49, "backspace": 51, "escape": 53, "esc": 53,
-    "delete": 117, "forwarddelete": 117, "home": 115, "end": 119, "page_up": 116, "pageup": 116,
-    "prior": 116, "page_down": 121, "pagedown": 121, "next": 121,
-    "left": 123, "right": 124, "down": 125, "up": 126,
-    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100, "f9": 101,
-    "f10": 109, "f11": 103, "f12": 111,
-}
-ALIASES = {"backspace": "backspace", "back_space": "backspace", "minus": "-", "equal": "=", "plus": "=",
-           "comma": ",", "period": ".", "slash": "/", "semicolon": ";", "apostrophe": "'", "grave": "`",
-           "bracketleft": "[", "bracketright": "]", "arrowleft": "left", "arrowright": "right",
-           "arrowup": "up", "arrowdown": "down", "esc": "escape", "del": "delete", "ret": "return"}
-MODS = {
-    "shift": Quartz.kCGEventFlagMaskShift,
-    "ctrl": Quartz.kCGEventFlagMaskControl, "control": Quartz.kCGEventFlagMaskControl,
-    "alt": Quartz.kCGEventFlagMaskAlternate, "option": Quartz.kCGEventFlagMaskAlternate,
-    "opt": Quartz.kCGEventFlagMaskAlternate,
-    "cmd": Quartz.kCGEventFlagMaskCommand, "command": Quartz.kCGEventFlagMaskCommand,
-    "super": Quartz.kCGEventFlagMaskCommand, "meta": Quartz.kCGEventFlagMaskCommand,
-    "win": Quartz.kCGEventFlagMaskCommand, "fn": Quartz.kCGEventFlagMaskSecondaryFn,
-}
-MOD_KEYCODES = {Quartz.kCGEventFlagMaskShift: 56, Quartz.kCGEventFlagMaskControl: 59,
-                Quartz.kCGEventFlagMaskAlternate: 58, Quartz.kCGEventFlagMaskCommand: 55}
-
-try:
-    _carbon = ctypes.CDLL("/System/Library/Frameworks/Carbon.framework/Carbon")
-    _carbon.IsSecureEventInputEnabled.restype = ctypes.c_bool
-except Exception:
-    _carbon = None
-
-
-def secure_input_on() -> bool:
-    """True while macOS protects keyboard input (a password field is focused)."""
-    try:
-        return bool(_carbon and _carbon.IsSecureEventInputEnabled())
-    except Exception:
-        return False
+# The key code of each modifier flag, for pressing the modifiers of a chord as keys.
+MOD_KEYCODES = {keynames.SHIFT: 56, keynames.CONTROL: 59, keynames.OPTION: 58, keynames.CMD: 55}
 
 
 def can_post_events() -> bool:
@@ -82,16 +41,6 @@ def request_post_events():
         Quartz.CGRequestPostEventAccess()
     except Exception:
         pass
-
-
-def _displays():
-    err, ids, n = Quartz.CGGetActiveDisplayList(16, None, None)
-    out = []
-    for i, did in enumerate(ids[:n]):
-        b = Quartz.CGDisplayBounds(did)
-        out.append({"id": int(did), "index": i + 1, "x": b.origin.x, "y": b.origin.y,
-                    "w": b.size.width, "h": b.size.height, "main": bool(Quartz.CGDisplayIsMain(did))})
-    return out
 
 
 def _jpeg(cgimage, w, h, quality=0.7) -> bytes:
@@ -107,17 +56,11 @@ def _jpeg(cgimage, w, h, quality=0.7) -> bytes:
     return bytes(data)
 
 
-def _image_block(jpeg: bytes):
-    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                        "data": base64.b64encode(jpeg).decode()}}
-
-
 def front_window() -> dict:
     """The frontmost app and its frontmost normal window: app, pid, title, display_id, bounds (points)."""
     try:
         app = apps.front_running()
-        pid, name = int(app.processIdentifier()), str(app.localizedName() or "").translate(
-            dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"))).strip()
+        pid, name = int(app.processIdentifier()), appnames.plain(app.localizedName())
     except Exception:
         return {}
     info = {"app": name, "pid": pid, "title": "", "display_id": None}
@@ -138,18 +81,6 @@ def front_window() -> dict:
         break
     return info
 
-
-def wait_front(app_name: str, timeout=3.0) -> dict:
-    """Wait until app_name is frontmost with a window; returns front_window()."""
-    t0 = time.time()
-    want = app_name.lower().removesuffix(".app")
-    fw = {}
-    while time.time() - t0 < timeout:
-        fw = front_window()
-        if fw.get("app", "").lower() == want and fw.get("display_id"):
-            return fw
-        time.sleep(0.08)
-    return fw
 
 
 try:
@@ -261,12 +192,10 @@ class Computer:
 
     @staticmethod
     def _flags(text) -> int:
+        """The modifier flags of "cmd+shift" (any names keynames knows)."""
         flags = 0
-        for part in str(text or "").lower().replace(" ", "").split("+"):
+        for part in str(text or "").replace(" ", "").split("+"):
             if part:
-                if part in MODS:
-                    flags |= MODS[part]
-                    continue
                 k = keynames.normalize_key(part)
                 if k not in keynames.MODIFIERS:
                     raise ActionError(f"Unknown modifier {part!r}.")
@@ -375,7 +304,7 @@ class Computer:
     def type_text(self, text: str, check=None):
         """Unicode keystrokes (any layout). check: called between chunks; it raises to stop mid-typing
         (the user took over, Esc twice), so a long text never keeps typing over the user."""
-        if secure_input_on():
+        if ax.secure_input_on():
             raise ActionError(user_profile.fill("Refused: a password field is focused. {User} types passwords "
                                                 "themselves."))
         for line_i, line in enumerate(str(text).split("\n")):
@@ -449,9 +378,9 @@ class Computer:
             if verdict and verdict.get("verdict") == "ask":
                 raise NeedsApproval(verdict.get("reason") or "this step has consequences")
         if name == "screenshot":
-            return [_image_block(self.screenshot())]
+            return [image_block(self.screenshot())]
         if name == "zoom":
-            return [_image_block(self.zoom(inp["region"]))]
+            return [image_block(self.zoom(inp["region"]))]
         if name in ("left_click", "right_click", "middle_click", "double_click", "triple_click"):
             btn = {"right_click": "right", "middle_click": "middle"}.get(name, "left")
             clicks = {"double_click": 2, "triple_click": 3}.get(name, 1)

@@ -41,7 +41,6 @@ from novakit.core import store
 from novakit.safety import redact
 from novakit.integrations import delegate_agents, delegate_folders, delegate_prompts, service_accounts
 
-MODES = ("answer", "build")
 PROGRESS_FIRST, PROGRESS_EVERY = 60.0, 120.0    # "still working" after a minute, then a quiet note every 2 min
 MAX_WAITING = 50                                # jobs that may wait for a free slot
 MIN_STEP = 30                                   # seconds a review or fix step needs to be worth starting
@@ -62,7 +61,7 @@ class Job:
         self.direct = False              # the way it takes now is Nova's own calls, with no agent
         self.changes = self.changed = False        # it may change something; it did
         self.who = ""                              # whose account of the services it is in
-        self.mode = "action" if servers else (mode if mode in MODES else "answer")
+        self.mode = "action" if servers else mode
         self.num = num                   # a small number the user can say ("stop job 2")
         self.scratch = scratch           # its folder is its own scratch folder
         self.started, self.t0 = store.now_iso(), time.monotonic()
@@ -74,7 +73,6 @@ class Job:
         self.reviews: list[tuple[str, str]] = []   # (step, text) of every review and fix run
         self.fixes = 0
         self.files: list[str] = []
-        self.cmd: list[str] = []         # the main run's command line
         self.cmds: list[list[str]] = []  # every run's command line, in order
         self.tried: list[tuple[str, str]] = []     # (label, why) of agents that failed before this one
         self.err_tail = ""
@@ -98,13 +96,6 @@ class Job:
         if self.mode == "build":
             return "build"
         return "edit" if self.can_edit else "answer"
-
-    def as_dict(self) -> dict:
-        return {"id": self.id, "num": self.num, "agent": self.agent, "label": self.label, "mode": self.mode,
-                "status": self.status, "phase": self.phase,
-                "seconds": round(self.seconds or (time.monotonic() - self.t0), 1), "folder": self.folder,
-                "can_edit": self.can_edit, "servers": list(self.servers), "spoken": self.spoken, "path": self.path,
-                "review": self.review, "files": list(self.files), "error": self.error}
 
 
 class Started(str):
@@ -169,26 +160,20 @@ class RunMixin:
     """Delegator: the queue, the runs of each job, the review, the saved answer and the stop."""
 
     # ---- the queue ------------------------------------------------------------------------------------------
-    def running(self) -> Job | None:
-        """The newest job still running or waiting, or None."""
-        r = self.running_jobs()
-        return r[-1] if r else None
-
     def running_jobs(self) -> list[Job]:
         """Every job still running or waiting, oldest first."""
         with self._lock:
             return [j for j in self.jobs.values() if j.running]
 
     def find(self, which) -> Job | None:
-        """A job by its number ("2", "job 2") or its id (or the end of it)."""
-        s = re.sub(r"^\s*(job|number|no\.?|#)\s*", "", str(which or "").strip().lower())
-        if not s:
-            return None
+        """A job by its number (a number with anything before it: "2", "#2") or its id (or the end of it)."""
+        s = str(which or "").strip().lower()
         with self._lock:
             jobs = list(self.jobs.values())
-        if s.isdigit():
-            return next((j for j in jobs if j.num == int(s)), None)
-        return next((j for j in jobs if j.id == s or j.id.endswith(s)), None)
+        num = re.fullmatch(r"\D*(\d+)", s)
+        if num:
+            return next((j for j in jobs if j.num == int(num[1])), None)
+        return next((j for j in jobs if s and j.id.endswith(s)), None)
 
     def _next_id(self, agent_id: str, suffix: str = "") -> tuple[str, int]:
         with self._lock:
@@ -232,7 +217,6 @@ class RunMixin:
         with self._cond:
             self.jobs[job.id] = job
             self._trim()
-            self.job = job
             self._waiting.append(job)
             queued = self._next_ready() is not job
         t = threading.Thread(target=self._run, args=(job, agents, timeout, on_done, on_progress, should_stop),
@@ -315,7 +299,7 @@ class RunMixin:
                 self.log(f"  [ask {job.label}] failed ({job.error}); asking {agent['label']} instead")
                 job.agent, job.label = agent["id"], agent["label"]
                 job.status, job.answer, job.error = "running", "", ""
-                job.model, job.account = "", None
+                job.model, job.account = "", agent.get("account")
             used = agent
             self._run_agent(job, agent, on_progress, should_stop)
             if job.status != "failed":
@@ -326,13 +310,13 @@ class RunMixin:
     def _attempt(self, job: Job, agent: dict, timeout: int, on_progress, should_stop,
                  others: tuple[str, ...] = ()) -> None:
         state, answer, error = self._exec(job, agent, job.kind, delegate_prompts.main_prompt(job), timeout, on_progress,
-                                          should_stop, others, main=True)
+                                          should_stop, others)
         job.status, job.answer, job.error = state, answer, error
 
     def _review_and_fix(self, job: Job, agent: dict, on_progress, should_stop) -> None:
         """Review the folder read-only; on problems, one fix run with build rights; up to agents.review_rounds
         rounds, all within the job's time limit."""
-        rounds = self._rounds()
+        rounds = self.cfg()["rounds"]
         if rounds <= 0:
             job.review = "off"
             return
@@ -375,7 +359,7 @@ class RunMixin:
             job.review, job.answer, report = "fixed", text, text
 
     def _exec(self, job: Job, agent: dict, kind: str, prompt: str, timeout: int, on_progress, should_stop,
-              others: tuple[str, ...] = (), main: bool = False) -> tuple[str, str, str]:
+              others: tuple[str, ...] = ()) -> tuple[str, str, str]:
         """One run of the agent: (done | failed | timeout | cancelled, its answer, the problem in words)."""
         out_file = ""
         try:
@@ -384,8 +368,6 @@ class RunMixin:
                 os.close(fd)
             cmd = self.command(agent, job.folder, job.can_edit, out_file, job.servers, others, kind=kind,
                                model=job.model, allow=job.allow, deny=job.deny)
-            if main:
-                job.cmd = cmd
             job.cmds.append(cmd)
             self.log(f"  [ask {job.label} {kind}] {_short_command(cmd)} (in {job.folder})")
             out, err, code, stopped = self._communicate(job, cmd, agent["id"], prompt, timeout, on_progress,
@@ -464,8 +446,6 @@ class RunMixin:
             except Exception as e:
                 self.log(f"  (ask {job.label}: delivering the answer failed: {type(e).__name__})")
 
-    _kill = staticmethod(kill)
-
     def _save(self, job: Job) -> str:
         d = self.dir
         d.mkdir(parents=True, exist_ok=True)
@@ -512,9 +492,9 @@ class RunMixin:
         with self._lock:
             short = list(self._short)
         for p in short:
-            self._kill(p)
+            kill(p)
         for j in self.running_jobs():
             j.cancel.set()
             if j.proc is not None:
-                self._kill(j.proc)
+                kill(j.proc)
         self.services.links.close()

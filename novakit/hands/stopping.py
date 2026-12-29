@@ -8,6 +8,7 @@ import time
 
 from novakit.core import user as user_profile
 from novakit.core.log import log
+from novakit.hands import act_result
 from novakit.hands import apps
 from novakit.hands import inputs
 try:
@@ -15,7 +16,7 @@ try:
 except Exception:
     takeover = None
 
-KEY_STEPS = {"type", "insert", "key", "keys", "press", "hotkey", "paste", "paste_text"}
+KEY_STEPS = {"type", "insert", "key", "paste_text"}     # what goes to the focus (steps are canonical by now)
 USER_MOVED = "{User} started using the mouse or keyboard, so I stopped"
 
 
@@ -83,11 +84,12 @@ class StoppingMixin:
     # ---------------------------------------------------- why to stop
     def _wrong_front(self, steps, named) -> str | None:
         """Keys and typing go to the front app. When that is not the app the model last looked at (and no app is
-        named), the model's picture is wrong: Nova once typed a command meant for Terminal into another
-        terminal app that had stayed in front. Refuse before any key is sent."""
-        if self.web_only or named or self.mode != "drive" or not self.last_pid or self.last_mode != "ax":
+        named or opened by the batch), the model's picture is wrong: Nova once typed a command meant for one
+        terminal into another that had stayed in front. Refuse before any key is sent."""
+        if self.web_only or named or self.mode != "drive" or not self.last_pid:
             return None
-        if not any(isinstance(s, dict) and str(s.get("do") or "") in KEY_STEPS for s in steps or []):
+        dos = {str(s.get("do") or "") for s in steps or [] if isinstance(s, dict)}
+        if not dos & KEY_STEPS or "open" in dos:
             return None
         try:
             fa = apps.front_app()
@@ -95,8 +97,6 @@ class StoppingMixin:
             return None
         if not fa.get("pid") or fa.get("pid") == self.last_pid:
             return None
-        if not apps.TERMINALS.search(str(fa.get("name") or "")):
-            return None                       # a terminal is where wrong keys do harm (they run as commands)
         was = getattr(self, "last_app", "") or "the app you last looked at"
         return (f"Not run: {fa.get('name') or 'another app'} is in front, not {was}, so keys and typing would go "
                 f"to {fa.get('name') or 'it'}. Bring {was} forward with open_app (or look at what is in front) first.")
@@ -106,6 +106,8 @@ class StoppingMixin:
         stop Drive and Dry run (Freefall's takeover rule per mode); the front app changing stops Drive."""
         if self.killed_at > self._run_started:
             return "Esc was pressed twice, so I stopped everything"
+        if self.voice_stopped is not None and self.voice_stopped():
+            return user_profile.fill("{User} said stop, so I stopped")
         if t_mark is not None and takeover is not None and inputs.takeover_on(self.mode) and self._user_moved(t_mark):
             return user_profile.fill(USER_MOVED)
         if deep and expect_pid and self.mode == "drive" and not self.web_only:
@@ -122,10 +124,7 @@ class StoppingMixin:
         """The user used the mouse or keyboard after t_mark. False when it cannot be told."""
         try:
             tol = inputs.effective_tolerance(self.tolerance, self.mode)
-            try:
-                active = takeover.user_active_since(t_mark, tol)
-            except TypeError:
-                active = takeover.user_active_since(t_mark)
+            active = takeover.user_active_since(t_mark, tol)
             if active:
                 self._log_takeover(t_mark, tol)
             return bool(active)
@@ -163,7 +162,7 @@ class StoppingMixin:
             time.sleep(min(0.05, left))
 
     # ---------------------------------------------------- after a stop
-    def _stopped(self, lines) -> str:
+    def _stopped(self, lines) -> act_result.ActResult:
         """What act returns when a run was stopped: what ran, and the screen as it is now."""
         msg = "Stopped: " + "; ".join(lines) + "."
         if self.resume_after_takeover and self.killed_at <= self._run_started and takeover is not None:
@@ -176,13 +175,15 @@ class StoppingMixin:
                 except Exception:
                     break
                 time.sleep(0.1)
-            return (msg + user_profile.fill(" {User} interrupted; they have been idle for 1.5 s now.") + " Re-check the screen below before "
-                    "acting again; do not repeat steps that already ran.\n\nNow:\n" + self._view_or_nothing())
+            return act_result.ActResult(
+                "stopped", msg + user_profile.fill(" {User} interrupted; they have been idle for 1.5 s now.") +
+                " Re-check the screen below before acting again; do not repeat steps that already ran.",
+                view=self._view_or_nothing())
         if self.web_only:
-            return msg + " Do not continue; tell the user in a few words and wait."
+            return act_result.ActResult("stopped", msg + " Do not continue; tell the user in a few words and wait.")
         view = self._view_or_nothing()
-        return (msg + " Do not continue; tell the user in a few words and wait. Any pixel step needs a new look "
-                "first." + ("\n\nNow:\n" + view if view else ""))
+        return act_result.ActResult("stopped", msg + " Do not continue; tell the user in a few words and wait. Any pixel "
+                                    "step needs a new look first.", view=view or None)
 
     def _view_or_nothing(self) -> str:
         try:

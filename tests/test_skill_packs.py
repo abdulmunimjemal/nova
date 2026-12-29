@@ -3,6 +3,8 @@ site; packs are scanned. Temp folders only; nothing is downloaded."""
 from pathlib import Path
 
 from novakit.brain.memory import packs
+from novakit.brain.tools import BrainToolsMixin
+from novakit.core.types import Origin, Turn
 from novakit.hands import app_tips
 
 
@@ -41,6 +43,6 @@ def test_only_https_or_folders(monkeypatch, tmp_path):
 
 def test_install_needs_the_user(monkeypatch, tmp_path):
     monkeypatch.setenv("NOVA_DATA_DIR", str(tmp_path))
-    brain = type("B", (), {"turn_from_user": False})()
-    assert packs.run_tool(brain, {"action": "install", "source": "/x"}).startswith("Refused")
-    assert packs.run_tool(brain, {"action": "list"}) == "No skill packs installed."
+    brain = type("B", (), {"turn": Turn(Origin.AGENT)})()
+    assert BrainToolsMixin._run_tool(brain, "skill_packs", {"action": "install", "source": "/x"}).startswith("Refused")
+    assert BrainToolsMixin._run_tool(brain, "skill_packs", {"action": "list"}) == "No skill packs installed."

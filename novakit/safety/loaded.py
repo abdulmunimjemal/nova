@@ -7,8 +7,8 @@ off for one module left the others on. When the gate cannot load (never expected
 action then asks, and nothing is opened."""
 
 try:
-    from novakit.safety import approvals, drawing, frames, gate, opening, remembered, rules
+    from novakit.safety import approvals, drawing, frames, gate, opening, remembered, rules, rules_elements, shellcheck
     ok = True
 except Exception:
-    approvals = drawing = frames = gate = opening = remembered = rules = None
+    approvals = drawing = frames = gate = opening = remembered = rules = rules_elements = shellcheck = None
     ok = False

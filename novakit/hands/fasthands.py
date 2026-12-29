@@ -16,12 +16,13 @@ import time
 
 import Quartz as Q
 
+from novakit.hands import act_result
 from novakit.hands import act_run
 from novakit.hands import actgrammar
+from novakit.hands import actgrammar_space as AGS
 from novakit.hands import apps
 from novakit.hands import ax
 from novakit.hands import axact
-from novakit.hands import axmatch
 from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.hands import computer
@@ -62,6 +63,7 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         self.last_pid = None             # the app the last view was read from
         self.last_app = ""               # and its name
         self.web_only = web_only         # test bench: a headless page, no real input
+        self.downloads = None            # the folder downloads arrive in (the app sets it): act says what came
         self.mode = "drive"              # input mode: drive, background, dry_run, guide (settings hands.input_mode)
         self.tolerance = "standard"      # how much pointer drift counts as the user taking over
         self.coord_space = "auto"        # pixels, norm1000, or auto (by model name)
@@ -72,6 +74,7 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         self.screen = None               # the Computer whose look image pixel steps are measured on
         self.pointer_lane = None         # hook: callable(description) -> (gx, gy) from a grounding model, or None
         self.on_kill: list = []          # callables run when Esc is pressed twice
+        self.voice_stopped = None        # () -> bool: they said stop (the conversation's interrupt); no step runs then
         self.on_escape: list = []        # callables run on any Esc (silence speech)
         self.extra_images: list = []     # inspect results for the act tool to return
         self.task_key = None             # one clipboard notice per task
@@ -84,6 +87,8 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         self._last_hid = 0.0             # when real keystrokes or clicks were last queued
         self.changed_since = None        # hook: callable(t, seconds) -> did the screen change after t (None: cannot tell)
         self.clicked_at = None           # when the last click went out, while no other step followed it
+        self.acted_at = None             # when the last step that can change the screen went out (act_state.until_still)
+        self.stepped = None              # hook: callable() when a step that can change the screen went out
         self.click_step = None           # the last click step
         self.missed_click = None         # the click step that missed, once keys after it were held back
         self.clicks = [0, 0]             # click steps that ran, and those that failed (clickstats.py)
@@ -132,34 +137,6 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
             return ""
         real_click(f["x"] + f["w"] / 2, f["y"] + f["h"] / 2)
         return "clicked its centre"
-
-    def click_name(self, query: str) -> str | None:
-        """Instant "click <name>": the front app's best matching element, only when the match is clear.
-        Returns what was clicked, or None so the model handles it."""
-        front = apps.front_app()
-        pid = front.get("pid")
-        if not pid:
-            return None
-        ax.enable_web_ax(pid)
-        uniq = axtable.find(query, pid, limit=4)
-        if not uniq or uniq[0]["score"] < 0.75:
-            return None
-        if len(uniq) > 1 and uniq[1]["score"] >= uniq[0]["score"] - 0.05 and \
-                (uniq[1].get("title") or "").lower() != (uniq[0].get("title") or "").lower():
-            return None                       # two different things match equally: let the model decide
-        best = uniq[0]
-        named = set()
-        for w in axmatch.words(query):
-            named |= axmatch.ROLE_WORDS.get(w, set())
-        if named and best.get("role") not in named:
-            return None                       # "the Search button" but the best match is a field: the model looks
-        got = axtable.lookup(best["id"])
-        try:
-            self._check("click", {}, axread.describe(got[0]) if got else best)
-        except computer.ActionError:
-            return None                       # anything risky goes through the model and a spoken yes
-        how = self.click_id(best["id"], best.get("title"))
-        return f"{best.get('title') or query} ({how})" if how else None
 
     def focus_field(self, i: str) -> bool:
         """Give a field the keyboard focus and check it really has it (keystrokes go wherever focus is)."""
@@ -226,8 +203,11 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
             return False
 
     @staticmethod
-    def settle(url0=None):
-        """After acting: if the page starts loading a new address, wait for it (up to about 2 s)."""
+    def settle(url0=None, since=None):
+        """After acting: if the page starts loading a new address, wait for it (up to about 2 s). since: when the
+        steps began (time.monotonic()). The page notes its last navigation (webpage.DEEP_JS): when none started after
+        since and the address is the same, nothing is loading and there is nothing to wait for. A page that cannot
+        say watches the address for 0.4 s, as before."""
         if url0 is None:
             time.sleep(0.2)
             return
@@ -235,7 +215,7 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         changed = False
         while time.time() - t < 2.0:
             try:
-                href, state = json.loads(webpage.chrome_js("JSON.stringify([location.href, document.readyState])"))
+                href, state, age_ms = json.loads(webpage.chrome_js(webpage.NAV_AGE_JS))
             except Exception:
                 time.sleep(0.1)
                 continue
@@ -244,12 +224,13 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
             if changed and state == "complete":
                 time.sleep(0.25)
                 return
-            if not changed and time.time() - t > 0.4:
-                return
+            quiet = since is not None and age_ms is not None and age_ms > (time.monotonic() - since) * 1000 + 50
+            if not changed and (quiet or time.time() - t > 0.4):
+                return                           # no navigation since the steps began, or none came in 0.4 s
             time.sleep(0.08)
 
     # ---------------------------------------------------- acting
-    def act(self, steps, app: str = "") -> str:
+    def act(self, steps, app: str = "") -> act_result.ActResult:
         """Run steps in order, in the input mode (Drive: live on screen, the app comes to the front,
         real keystrokes; Background: inside the app without the pointer; Dry run: plan only; Guide:
         never). Stops at once on Esc twice, and in Drive when the user takes the mouse or keyboard.
@@ -257,16 +238,16 @@ class FastHands(SeeingMixin, StepGateMixin, StoppingMixin):
         (page script), 'e' are app elements (Accessibility)."""
         steps, problems = actgrammar.normalize(steps)
         if problems:
-            return ("Nothing ran: " + "; ".join(problems) + ". Fix those steps and send the batch again.")
+            return act_result.note("not_run", "Nothing ran: " + "; ".join(problems) + ". Fix those steps and send the batch again.")
         if not steps:
-            return "Nothing ran: no steps."
+            return act_result.note("not_run", "Nothing ran: no steps.")
         self._run_started = time.monotonic()
         if self.mode == "guide" and any(s.get("do") not in ("wait", "noop", "inspect") for s in steps):
-            return "Refused: " + inputs.GUIDE_REFUSAL + "."
-        if actgrammar.coordinate_space(self.coord_space, self.model_name) == actgrammar.NORM1000 and not self.web_only:
+            return act_result.note("refused", "Refused: " + inputs.GUIDE_REFUSAL + ".")
+        if AGS.coordinate_space(self.coord_space, self.model_name) == AGS.NORM1000 and not self.web_only:
             try:
                 W, H = self._look_computer().size
-                steps = [actgrammar.step_to_pixels(s, W, H) if ("x" in s and s.get("do") != "window") else s
+                steps = [AGS.step_to_pixels(s, W, H) if ("x" in s and s.get("do") != "window") else s
                          for s in steps]
             except Exception:
                 pass

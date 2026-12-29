@@ -18,7 +18,7 @@ SAMPLE = [{"id": "codex", "via": "Codex", "who": "sam@example.org", "services": 
 
 
 def _skip(backend) -> list[str]:
-    return list(((backend._prefs_store().get() or {}).get("checks") or {}).get("services_skip") or [])
+    return backend._prefs_store().get()["checks"]["services_skip"]
 
 
 def view(backend, nova: Callable[[dict], dict], do: str = "status") -> dict:

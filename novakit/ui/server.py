@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.ui import control, routes  # noqa: E402
 from novakit.ui.api_errors import ApiError, BadRequest  # noqa: E402
 from novakit.ui.backend import Backend  # noqa: E402
@@ -187,6 +188,11 @@ class Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, target.read_bytes(), ctype, {"Content-Security-Policy": csp})
 
 
+def page_url(port: int, token: str, path: str = "", section: str | None = None) -> str:
+    """A page of the window. The token travels in the fragment, which is never sent to the server."""
+    return f"http://127.0.0.1:{port}/{path}#token={token}" + (f"&section={section}" if section else "")
+
+
 class UIServer:
     """The window's HTTP server. start() runs it on a background thread."""
 
@@ -202,14 +208,6 @@ class UIServer:
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.port}/"
-
-    def window_url(self, native: bool = False, section: str | None = None) -> str:
-        """URL for the window. The token travels in the fragment, which is never sent to the server."""
-        qs = "?native=1" if native else ""
-        frag = f"#token={self.token}"
-        if section:
-            frag += f"&section={section}"
-        return self.url + qs + frag
 
     def start(self) -> "UIServer":
         if self.write_files:
@@ -227,10 +225,7 @@ class UIServer:
         return self.backend.publish(kind, data)
 
     def stop(self):
-        self.backend.stop_watching()
-        with self.backend.cond:
-            self.backend.version += 1
-            self.backend.cond.notify_all()
+        self.backend.stop()
         self.httpd.shutdown()
         self.httpd.server_close()
         if self._thread:
@@ -292,12 +287,11 @@ def main(argv=None):
                     help="with --fake: change sample data every N seconds")
     ap.add_argument("--no-files", action="store_true", help="do not write ui.port and ui.token")
     args = ap.parse_args(argv)
-    backend = Backend.fake_backend() if args.fake else Backend.auto()
-    srv = UIServer(backend, port=args.port, write_files=not args.no_files).start()
-    print(f"Nova window server on {srv.url} (sample data: {backend.fake})", flush=True)
-    print(f"Open: {srv.window_url()}", flush=True)
-    if args.fake_live and backend.fake:
-        threading.Thread(target=_fake_live, args=(backend, args.fake_live), daemon=True).start()
+    srv = start_server(fake=args.fake, port=args.port, write_files=not args.no_files)
+    print(f"Nova window server on {srv.url} (sample data: {srv.backend.fake})", flush=True)
+    print(f"Open: {page_url(srv.port, srv.token)}", flush=True)
+    if args.fake_live and srv.backend.fake:
+        threading.Thread(target=_fake_live, args=(srv.backend, args.fake_live), daemon=True).start()
     try:
         while True:
             time.sleep(3600)

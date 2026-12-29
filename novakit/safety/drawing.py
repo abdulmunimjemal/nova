@@ -1,5 +1,6 @@
-"""Drawing limits and the signature rule: limit_strokes (strokes per act call, points per stroke) and
-signature_step (drawing on a signature or initials box needs the user's yes). The signature names
+"""Drawing rules: what a drawing may say and wear (no credential requests, links or system marks; readable
+colours), stroke limits (limit_strokes: strokes per act call, points per stroke) and the signature rule
+(signature_step: drawing on a signature or initials box needs the user's yes). The signature names
 themselves (rules.SIGNATURE, rules.names_signature) are rules, used by the drop rule too.
 
 Ported from Freefall (MIT license: the notice is in novakit/safety/rules.py).
@@ -8,7 +9,41 @@ Ported from Freefall (MIT license: the notice is in novakit/safety/rules.py).
 from __future__ import annotations
 
 
+import re
+
 from novakit.safety import rules
+from novakit.safety import rules_elements as Relements
+
+# ---- What a drawing may say and wear: no credential requests, no live links, no system marks, readable colours.
+# Shared by the draw line grammar (hands) and the overlay's own check of what reaches the screen.
+MIN_ALPHA = 0x40
+
+COLORS = {
+    "red": 0xFF3B30, "orange": 0xFF9500, "yellow": 0xFFCC00, "green": 0x34C759, "mint": 0x00C7BE,
+    "teal": 0x30B0C7, "cyan": 0x32ADE6, "blue": 0x007AFF, "indigo": 0x5856D6, "purple": 0xAF52DE,
+    "pink": 0xFF2D55, "brown": 0xA2845E, "gray": 0x8E8E93, "white": 0xFFFFFF, "black": 0x000000,
+}
+# Text that asks the user for a credential: a drawing that did could pass for a system prompt.
+ASKS_SECRET = re.compile(
+    r"\b(?:enter|type|give|send|share|tell|provide|paste|input|write|re-?enter|confirm|submit|say|read out|"
+    r"what(?:'s| is))\b[^.\n]{0,30}?\b(?:password|passcode|passphrase|pin|"
+    r"(?:verification|security|one[- ]time|2fa|login|sms|authentication) code)s?\b",
+    re.IGNORECASE,
+)
+HEX_COLOR = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\(([^)\n]*)\)")
+_AUTOLINK = re.compile(r"<([a-zA-Z][a-zA-Z0-9+.-]*:[^>\s]*)>")
+REFUSED_ICONS = ("apple.logo", "applelogo")
+
+
+def asks_for_secret(text):
+    return bool(ASKS_SECRET.search(str(text or "")))
+
+
+def strip_links(text):
+    """[text](url) becomes text and <scheme:...> its plain address: nothing on the overlay is a live link."""
+    return _AUTOLINK.sub(r"\1", _MD_LINK.sub(r"\1", str(text or "")))
+
 
 # ---- Drawing: no signatures, stroke limits (Freefall commands.py, loop.py, brain/prompt.py) ----
 
@@ -31,7 +66,7 @@ def signature_step(step: dict, el: dict | None) -> str | None:
         return None
     words = " ".join(str(step.get(k) or "") for k in ("label", "to_text"))
     if rules.names_signature(el) or (words and rules.SIGNATURE.search(words)):
-        return f"drawing on {rules.describe(el) or 'a signature box'} signs for the user"
+        return f"drawing on {Relements.describe(el) or 'a signature box'} signs for the user"
     return None
 
 

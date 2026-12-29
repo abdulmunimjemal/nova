@@ -5,6 +5,7 @@ from pathlib import Path
 from novakit.core import paths
 from novakit.core.log import log
 from novakit.brain import providers
+from novakit.settings import chat as chat_settings
 
 
 # ---------------------------------------------------------------- Nova
@@ -24,12 +25,14 @@ def model_label(keys, args) -> str:
 
 # (name in the marker file, setting, the old default, the new one)
 MOVED_DEFAULTS = (
-    ("capture.display.front", "capture.display", "pointer", "front"),     # the display they are working on
     ("speech.act_early.work", "speech.act_early", "instant", "work"),     # begin tasks while they talk
     ("screen_tasks.max_rounds.none", "screen_tasks.max_rounds", 40, 0),       # no step limit
     ("screen_tasks.max_seconds.none", "screen_tasks.max_seconds", 120, 0),    # no time limit
     ("screen_tasks.settle_s.08", "screen_tasks.settle_s", 1.5, 0.8),          # the screen is watched closely now
     ("speech.early_pause_ms.190", "speech.early_pause_ms", 250, 190),     # in time for the turn check
+    ("speech.early_pause_ms.120", "speech.early_pause_ms", 190, 120),     # a sure end comes sooner (sure_silence_ms)
+    ("capture.display.pointer", "capture.display", "front", "pointer"),  # with several monitors, where the mouse is
+    ("chat.style.personality", "chat.style", chat_settings.OLD_STYLE, chat_settings.DEFAULT_STYLE),  # her own personality
 )
 
 

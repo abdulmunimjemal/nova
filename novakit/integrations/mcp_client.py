@@ -10,6 +10,7 @@ A server that wants a sign-in in the browser raises SignIn: Nova never touches t
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import queue
@@ -54,6 +55,7 @@ def _fill(text: str, env: dict) -> str:
 
 class _Server:
     """What both kinds share: the first hello, the list of the tools, and a call."""
+    _ids = itertools.count(1)                    # request ids; next() on it is atomic
 
     def ask(self, method: str, params: dict, timeout: float) -> dict:
         raise NotImplementedError
@@ -99,8 +101,10 @@ class Stdio(_Server):
             self.p = popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=base,
                            cwd=self._own_dir.name if self._own_dir else os.path.expanduser(cwd), start_new_session=True)
         except (OSError, ValueError, IndexError) as e:
+            if self._own_dir is not None:
+                self._own_dir.cleanup()
             raise McpError(f"its program could not be started ({type(e).__name__})") from None
-        self._lock, self._next, self._waiting = threading.Lock(), 0, {}
+        self._lock, self._waiting = threading.Lock(), {}           # the lock keeps two writes apart
         threading.Thread(target=self._listen, name="nova-mcp", daemon=True).start()
 
     def _send(self, msg: dict) -> None:
@@ -137,11 +141,13 @@ class Stdio(_Server):
 
     def ask(self, method: str, params: dict, timeout: float) -> dict:
         q: queue.Queue = queue.Queue()
-        with self._lock:
-            self._next += 1
-            n = self._next
-            self._waiting[n] = q
-        self._send({"id": n, "method": method, "params": params})
+        n = next(self._ids)
+        self._waiting[n] = q
+        try:
+            self._send({"id": n, "method": method, "params": params})
+        except McpError:
+            self._waiting.pop(n, None)
+            raise
         if not self.alive:
             q.put(None)
         try:
@@ -190,7 +196,7 @@ class Http(_Server):
         self._url = _fill(url, source)
         self._headers = {str(k): _fill(v, source) for k, v in headers.items()}
         self._opener = urllib.request.build_opener(_SameHost())
-        self._next, self._lock, self._session, self._version = 0, threading.Lock(), "", ""
+        self._session, self._version = "", ""
 
     def _post(self, msg: dict, timeout: float):
         head = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "Nova", **self._headers}
@@ -212,9 +218,7 @@ class Http(_Server):
         return r
 
     def ask(self, method: str, params: dict, timeout: float) -> dict:
-        with self._lock:
-            self._next += 1
-            n = self._next
+        n = next(self._ids)
         with self._post({"id": n, "method": method, "params": params}, timeout) as r:
             try:
                 msg = self._from_events(r, n) if "event-stream" in (r.headers.get("Content-Type") or "") else json.loads(r.read(MAX_ANSWER))

@@ -19,6 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from novakit.integrations import mcp_find, service_accounts as sa, service_links
+from novakit.integrations.connectors import google
 from novakit.integrations.mcp_client import SignIn
 
 SCAN_TIMEOUT = 120.0
@@ -72,7 +73,9 @@ def read_stream(text: str) -> tuple[dict, dict]:
 def signature(place: dict, home: Path | None = None) -> str:
     """Changes when a service or plugin is added to or taken from this place's own configuration."""
     h = Path(home or mcp_find.HOME or Path.home())
-    if place["agent"] == "mcp":
+    if place["agent"] == "google":
+        parts = sorted(t["name"] for t in google.TOOLS)
+    elif place["agent"] == "mcp":
         entries = next((es for p, es in sa.programs(h) if p["id"] == place["id"]), [])
         parts = sorted((e.name, e.same) for e in entries)
     elif place["agent"] == "codex":
@@ -96,12 +99,13 @@ class ScanMixin:
         out = sa.accounts("claude", self.home) if self.run and self.claude_here() else []
         if self.links:
             out += [a for a in sa.accounts("codex", self.home) if self.links.codex(a)]
-            out += [p for p, _ in sa.programs(self.home)]
+            out += [p for p, _ in sa.programs(self.home)] + self.links.google()
         return out
 
-    def due_scans(self) -> list[dict]:
+    def due_scans(self, places: list[dict] | None = None) -> list[dict]:
+        """The places whose scan is old, unsorted, of an older form, or whose configuration changed since."""
         kept, out = sa.load(), []
-        for a in self.places():
+        for a in self.places() if places is None else places:
             r = kept.get(a["id"])
             try:
                 old = r is None or self.now() - datetime.fromisoformat(r["at"]) > timedelta(days=SCAN_DAYS)
@@ -123,8 +127,9 @@ class ScanMixin:
         with self._scan_lock:
             if force:
                 mcp_find.find(self.home, force=True)
-            some = self.places() if force else self.due_scans()
-            there = {p["id"] for p in self.places() + sa.accounts("claude", self.home) + sa.accounts("codex", self.home)}
+            here = self.places()
+            some = here if force else self.due_scans(here)
+            there = {p["id"] for p in here + sa.accounts("claude", self.home) + sa.accounts("codex", self.home)}
             for pid in set(sa.load()) - there:           # the account is gone, or the program's settings list no server any more
                 if self.links and mcp_find.saw_all(self.home) or not pid.startswith("mcp:"):
                     sa.keep({"id": pid}, None)
@@ -165,6 +170,8 @@ class ScanMixin:
                        **{k: old.get(k) or d for k, d in (("holds", []), ("watch", False), ("look_for", ""))}}
             if s["state"] != "ok":
                 rows[n] = {**old, **rows[n], "tools": names or old.get("tools") or []}
+            elif s.get("fixed"):                       # the link says itself what people call it
+                rows[n].update(s["fixed"])
             elif old.get("tools") == names and old.get("sorted"):
                 rows[n]["read"] = [t for t in old.get("read") or [] if t in names]
             else:
@@ -199,9 +206,9 @@ class ScanMixin:
         out = self.run(a, ["--output-format", "stream-json", "--verbose", "--disallowedTools", ",".join(OFF)],
                        "Reply with the one word: ok", SCAN_TIMEOUT)
         init, _ = read_stream(out or "")
-        servers = {s["name"]: s.get("status") for s in init.get("mcp_servers") or [] if isinstance(s, dict) and s.get("name")}
         if not init:
             raise ValueError("no answer")
+        servers = {s["name"]: s.get("status") for s in init.get("mcp_servers") or [] if isinstance(s, dict) and s.get("name")}
         before = (sa.load().get(a["id"]) or {}).get("services", {})
         tools = {n: sorted(t.split("__", 2)[2] for t in init.get("tools") or [] if t.startswith(mcp_find.tool_prefix(n)))
                  for n in servers}

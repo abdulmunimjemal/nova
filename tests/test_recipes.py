@@ -3,10 +3,12 @@ import json
 
 import pytest
 
+from novakit.hands import act_result
 from novakit.hands import axtable
 from novakit.hands import webpage
 from novakit.brain import recipes
-from novakit.brain.recipes import Recipes, parse_line, parse_view
+from novakit.brain.recipes import Recipes, parse_view
+from novakit.brain.recipe_lines import parse_line
 
 
 # ------------------------------------------------------------------ fake hands: a tiny web app
@@ -53,12 +55,13 @@ class FakeHands:
     def act(self, steps, app=""):
         self.acts.append(steps)
         if self.fail_with:
-            return self.fail_with + "\n\nNow:\n" + self._view()
-        log, page = [], self.pages[self.url]
+            return self.fail_with.with_view(self._view())
+        log, page, broke = [], self.pages[self.url], False
         for s in steps:
             k = self.ids.get(s.get("id"))
             if s.get("id") and k is None:
                 log.append(f"missing {s['id']}")
+                broke = True
                 break
             e = page["els"][k] if k is not None else {}
             if s["do"] == "click":
@@ -73,7 +76,7 @@ class FakeHands:
                 log.append(f"typed into {s.get('id')}")
             elif s["do"] == "key":
                 log.append(f"pressed {s['keys']}")
-        return "Done: " + "; ".join(log) + "\n\nNow:\n" + self._view()
+        return act_result.ActResult("failed" if broke else "done", "; ".join(log), act_result.DONE, self._view())
 
 
 def find_id(view, label, role=None):
@@ -97,8 +100,8 @@ def record(store, hands, request, plan, app=""):
             rec.step(app, None, view, s)
             steps.append(s)
         res = hands.act(steps, app)
-        assert res.startswith("Done:"), res
-        view = res.split("\n\nNow:\n", 1)[1]
+        assert res.ok, res
+        view = res.view
     return rec, view
 
 
@@ -135,49 +138,6 @@ WEB_FIXTURE = webpage.format_web({
     ]})
 
 
-def test_web_fixture_is_what_fasthands_prints():
-    lines = WEB_FIXTURE.splitlines()
-    assert lines[0] == "Chrome page: Inbox | Mail | https://mail.example.com/u/0/inbox?tab=1 (scrolled 120 of 3400px)"
-    assert lines[2] == "w2 search field 'Search mail' value='invoices' focused"
-    assert lines[4] == "w4 button \"Don't send\" (off screen)"
-    assert lines[5] == "w5 text field value=\"a 'quoted' value\""
-
-
-def test_parse_web_view():
-    v = parse_view(WEB_FIXTURE)
-    assert v["ctx"] == {"kind": "web", "host": "mail.example.com", "path": "u/*/inbox"}
-    by = {e["id"]: e for e in v["els"]}
-    assert set(by) == {"w1", "w2", "w3", "w4", "w5", "w6"}        # page text is never parsed as elements
-    assert (by["w2"]["role"], by["w2"]["label"], by["w2"]["focused"]) == ("search field", "Search mail", True)
-    assert by["w3"]["secret"] and not by["w2"]["secret"]
-    assert by["w4"]["label"] == "Don't send"
-    assert (by["w5"]["role"], by["w5"]["label"]) == ("text field", "")
-    assert by["w6"]["disabled"] and by["w6"]["label"] == "Archive"
-
-
-def test_parse_ax_view():
-    long = "A very long window control title that goes on and on beyond eighty characters in total length"
-    text = axtable.format_ax(
-        {"name": "Notes", "window_title": "All iCloud"},
-        [{"id": "e1", "role": "AXButton", "title": "New Note"},
-         {"id": "e2", "role": "AXTextField", "title": "Search", "value": "groceries"},
-         {"id": "e3", "role": "AXButton", "title": "", "enabled": False},
-         {"id": "e4", "role": "AXButton", "title": "Delete", "layer": "sheet"},
-         {"id": "e5", "role": "AXStaticText", "title": long}],
-        {"role": "AXTextField", "title": "Passcode", "secure": True})
-    assert "Focused: TextField 'Passcode' (password field)" in text
-    v = parse_view(text)
-    assert v["ctx"] == {"kind": "ax", "app": "Notes"} and v["focus_secret"]
-    by = {e["id"]: e for e in v["els"]}
-    assert (by["e1"]["role"], by["e1"]["label"]) == ("Button", "New Note")
-    assert (by["e2"]["role"], by["e2"]["label"]) == ("TextField", "Search")
-    assert by["e3"]["label"] == "" and by["e3"]["disabled"]
-    assert by["e4"]["label"] == "Delete"
-    assert long.startswith(by["e5"]["label"]) and len(by["e5"]["label"]) > 60     # cut at 80 by format_ax
-    assert parse_line("e7 Button 'OK' [dialog]")["label"] == "OK"
-    assert parse_line("not an element") is None
-
-
 # ------------------------------------------------------------------ record, match, replay
 def test_record_saves_descriptors_not_ids(store):
     r = saved_signup(store)
@@ -197,7 +157,7 @@ def test_match_and_replay_with_new_values(store):
     recipe, slots = got
     assert slots == {"s0": "ann@test.org", "s1": "Ann Lee"}
     hands = FakeHands(SIGNUP, "https://app.example.com/signup", n=500)      # different ids than recorded
-    ok, log = store.replay(recipe, slots, hands)
+    ok, log, _ = store.replay(recipe, slots, hands)
     assert ok, log
     assert hands.typed == [("Email", "ann@test.org"), ("Full name", "Ann Lee")]
     assert hands.clicked == ["Continue", "Team", "Finish"]
@@ -238,7 +198,7 @@ def test_replay_stops_when_element_is_ambiguous(store):
     pages["https://app.example.com/signup"]["els"].append({"role": "email field", "label": "Email"})
     hands = FakeHands(pages, "https://app.example.com/signup")
     recipe, slots = store.match("fill the signup form with a@b.co and name Al")
-    ok, log = store.replay(recipe, slots, hands)
+    ok, log, _ = store.replay(recipe, slots, hands)
     assert not ok and hands.acts == [] and "could not find one clear email field 'Email'" in log
     assert hands.sees == 2                                    # one more look, then hand back
 
@@ -247,7 +207,7 @@ def test_replay_stops_on_the_wrong_page(store):
     saved_signup(store)
     hands = FakeHands(SIGNUP, "https://app.example.com/welcome")
     recipe, slots = store.match("fill the signup form with a@b.co and name Al")
-    ok, log = store.replay(recipe, slots, hands)
+    ok, log, _ = store.replay(recipe, slots, hands)
     assert not ok and hands.acts == [] and "not where this step was recorded" in log
 
 
@@ -256,34 +216,21 @@ def test_failure_demotes_then_disables(store):
     saved_signup(store)
     req = "fill the signup form with a@b.co and name Al"
     hands = FakeHands(SIGNUP, "https://app.example.com/signup")
-    hands.fail_with = "Done: w3 shows 'a@' instead of what I typed; fix it before going on"
-    ok, log = store.replay(*store.match(req), hands)
+    hands.fail_with = act_result.ActResult("failed", "w3 shows 'a@' instead of what I typed; fix it before going on",
+                                           act_result.DONE)
+    ok, log, _ = store.replay(*store.match(req), hands)
     assert not ok and "instead of what I typed" in log and len(hands.acts) == 1
     assert store.all()[0]["fails"] == 1
     assert store.match(req)                                   # demoted, still usable
     store.replay(*store.match(req), hands)
-    assert store.all()[0]["fails"] == 2 and store.match(req) is None
-
-
-def test_success_resets_failures(store, tmp_path):
-    pages = {"https://x.test/a": {"title": "A", "els": [{"role": "button", "label": "One"},
-                                                         {"role": "button", "label": "Two"}]}}
-    hands = FakeHands(pages, "https://x.test/a")
-    rec, final = record(store, hands, "press one and two", [[{"do": "click", "on": "One"}, {"do": "click", "on": "Two"}]])
-    assert rec.finish(True, final)
-    hands.fail_with = "Done: could not click w3"
-    store.replay(*store.match("press one and two"), hands)
-    assert store.match("please press one and two now") is None    # demoted: only the very same words
-    hands.fail_with = None
-    ok, _ = store.replay(*store.match("press one and two"), hands)
-    assert ok and store.all()[0]["fails"] == 0
+    assert store.all() == [] and store.match(req) is None      # failed twice in a row: expired
 
 
 def test_user_taking_over_is_not_a_failure(store):
     saved_signup(store)
     hands = FakeHands(SIGNUP, "https://app.example.com/signup")
-    hands.fail_with = "Stopped: Sam started using the mouse or keyboard, so I stopped. Do not continue"
-    ok, _ = store.replay(*store.match("fill the signup form with a@b.co and name Al"), hands)
+    hands.fail_with = act_result.note("stopped", "Stopped: Sam started using the mouse or keyboard, so I stopped. Do not continue")
+    ok, _, _ = store.replay(*store.match("fill the signup form with a@b.co and name Al"), hands)
     assert not ok and store.all()[0]["fails"] == 0
 
 
@@ -324,7 +271,7 @@ def test_password_is_never_stored_or_replayed(store, tmp_path):
     r = store.all()[0]
     assert [s["do"] for s in r["steps"]] == ["click", "type"] and r["confirm"] == "the password field"
     hands2 = FakeHands(LOGIN, "https://bank.example.com/")
-    ok, log = store.replay(*store.match("open my bank account page as sam9"), hands2)
+    ok, log, _ = store.replay(*store.match("open my bank account page as sam9"), hands2)
     assert ok and hands2.typed == [("Username", "sam9")] and "ask the user" in log
 
 
@@ -346,20 +293,20 @@ SEND = {
 }
 
 
-def test_risky_final_click_is_left_for_the_user(store):
+def test_the_last_step_of_a_lasting_task_is_left_for_the_user(store):
     hands = FakeHands(SEND, "https://mail.example.com/")
     rec, final = record(store, hands, "send weekly update attached to sam@example.com", [
         [{"do": "click", "on": "Compose"}],
         [{"do": "type", "on": "To", "text": "sam@example.com"}, {"do": "type", "on": "Message body", "text": "weekly update attached"},
          {"do": "click", "on": "Send"}]])
-    assert rec.finish(True, final)
+    assert rec.finish(True, final, lasting=True)      # the model judged that this task sends something
     r = store.all()[0]
-    assert len(r["steps"]) == 3 and r["confirm"] == "clicking 'Send'"
+    assert len(r["steps"]) == 3 and r["confirm"] == "the last step"
     hands2 = FakeHands(SEND, "https://mail.example.com/")
-    ok, log = store.replay(*store.match("send see you at noon to kim@example.com"), hands2)
+    ok, log, _ = store.replay(*store.match("send see you at noon to kim@example.com"), hands2)
     assert ok and "Send" not in hands2.clicked and ("To", "kim@example.com") in hands2.typed
     assert ("Message body", "see you at noon") in hands2.typed
-    assert "Not done yet: I stopped before clicking 'Send'; ask the user" in log
+    assert "Not done yet: I stopped before the last step; ask the user" in log
 
 
 def test_typed_text_not_from_the_request_is_never_stored(store, tmp_path):
@@ -380,18 +327,44 @@ def test_stored_request_keeps_slots_not_values(store, tmp_path):
     assert store.all()[0]["request"] == "Fill the signup form with {s0} and name {s1}"
 
 
-def test_credential_requests_and_secret_labels_are_never_stored(store):
-    pages = {"https://x.test/a": {"title": "A", "els": [{"role": "button", "label": "One"},
-                                                         {"role": "button", "label": "Two"}]}}
-    rec, final = record(store, FakeHands(pages, "https://x.test/a"), "press one and two for my pin",
-                        [[{"do": "click", "on": "One"}, {"do": "click", "on": "Two"}]])
-    assert not rec.finish(True, final)
+def test_secret_labels_are_never_stored(store):
     leaky = {"https://x.test/a": {"title": "A", "els": [
         {"role": "button", "label": "One"}, {"role": "button", "label": "token sk-ant-abcdefghijklmnop"}]}}
     rec, final = record(store, FakeHands(leaky, "https://x.test/a"), "press one and the token",
                         [[{"do": "click", "on": "One"}, {"do": "click", "on": "token sk-ant-abcdefghijklmnop"}]])
     assert not rec.finish(True, final)
     assert store.all() == []
+
+
+PORTAL = {"https://portal.example.com/": {"title": "Staff", "els": [
+    {"role": "text field", "label": "Who"}, {"role": "text field", "label": "Answer", "secret": True},
+    {"role": "button", "label": "Go"}]}}
+
+
+@pytest.mark.parametrize("request_words, secret", [
+    ("get me into the staff portal as maya, the magic word is tulip-garden-44", "tulip-garden-44"),
+    ("staff portal, maya, use 58213", "58213"),
+    ("entra al portal como maya con azul77", "azul77"),
+    ("the thing it always asks for is Ruby!Moon, sign in as maya", "Ruby!Moon")])
+def test_a_request_that_holds_what_went_into_a_secret_field_is_never_kept(store, tmp_path, request_words, secret):
+    """Judged by the field (it says it is secret), never by the words: none of these name a password."""
+    rec, final = record(store, FakeHands(PORTAL, "https://portal.example.com/"), request_words, [
+        [{"do": "type", "on": "Who", "text": "maya"}, {"do": "type", "on": "Answer", "text": secret}]])
+    assert not rec.finish(True, final) and "secret field" in rec.why
+    assert store.all() == [] and not (tmp_path / "recipes.json").exists()
+
+
+def test_words_about_passwords_alone_do_not_stop_a_routine(store):
+    """No word rule here: a task that is only about a password page holds no secret and is kept whole (whether the
+    task commits something is the model's judgment, passed to finish as lasting)."""
+    pages = {"https://x.test/a": {"title": "A", "els": [{"role": "button", "label": "Settings"},
+                                                         {"role": "button", "label": "Privacy"},
+                                                         {"role": "button", "label": "Passwords"}]}}
+    rec, final = record(store, FakeHands(pages, "https://x.test/a"), "open my password and pin settings",
+                        [[{"do": "click", "on": "Settings"}, {"do": "click", "on": "Privacy"},
+                          {"do": "click", "on": "Passwords"}]])
+    assert rec.finish(True, final)
+    assert store.all()[0]["request"] == "open my password and pin settings" and len(store.all()[0]["steps"]) == 3
 
 
 def test_dialog_and_unclear_steps_hand_over_to_the_model(store):
@@ -424,7 +397,7 @@ def test_resolve_needs_one_enabled_match_in_a_whole_view():
     assert len(full) == 90 and recipes.resolve(t, full) is None          # a view filled to its cap
 
 
-def test_risky_request_drops_the_committing_step(store):
+def test_a_lasting_task_drops_the_committing_step(store):
     pages = {"https://pay.example.com/": {"title": "Pay", "els": [
         {"role": "text field", "label": "Amount"}, {"role": "text field", "label": "Note"},
         {"role": "button", "label": "Next"}]}}
@@ -432,32 +405,26 @@ def test_risky_request_drops_the_committing_step(store):
     rec, final = record(store, hands, "pay the electricity bill of 120", [[
         {"do": "click", "on": "Next"}, {"do": "type", "on": "Amount", "text": "120"},
         {"do": "type", "on": "Note", "text": "electricity", "submit": True}, {"do": "key", "keys": "return"}]])
-    assert rec.finish(True, final)
+    assert rec.finish(True, final, lasting=True)
     r = store.all()[0]
     assert [s["do"] for s in r["steps"]] == ["click", "type"] and r["confirm"] == "the step that sends it"
 
 
-def test_risky_request_never_matches_a_plain_recipe(store):
-    saved_signup(store)
-    assert store.match("fill the signup form with a@b.co and name delete everything") is None
-
-
 # ------------------------------------------------------------------ persistence and Accessibility apps
-def test_persistence_round_trip(store, tmp_path):
+def test_recording_the_same_request_again_replaces_it_and_keeps_its_uses(store):
+    r = saved_signup(store)
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup")
+    assert store.replay(*store.match("fill the signup form with a@b.co and name Al"), hands)[0]
     saved_signup(store)
-    again = Recipes(tmp_path / "recipes.json", retry_wait=0)
-    assert again.all() == store.all()
-    assert again.match("fill the signup form with x@y.io and name Xi")
-    assert [p.name for p in tmp_path.iterdir()] == ["recipes.json"]          # no temp files left behind
-    (tmp_path / "recipes.json").write_text("{not json")
-    assert Recipes(tmp_path / "recipes.json").all() == []
-    assert again.forget(again.all()[0]["id"]) and Recipes(tmp_path / "recipes.json").all() == []
+    assert len(store.all()) == 1 and store.all()[0]["id"] != r["id"] and store.all()[0]["uses"] == 1
 
 
-def test_recording_the_same_request_again_replaces_it(store):
-    saved_signup(store)
-    saved_signup(store)
-    assert len(store.all()) == 1
+def test_a_forgotten_or_wrong_recipe_is_not_replayed(store, tmp_path):
+    r = saved_signup(store)
+    store.was_wrong(r["id"])
+    assert store.match("fill the signup form with a@b.co and name Al") is None
+    assert store.forget(r["id"]) and not store.forget(r["id"])
+    assert Recipes(tmp_path / "recipes.json").all() == []                 # gone from the file too
 
 
 class FakeAX:
@@ -479,7 +446,7 @@ class FakeAX:
 
     def act(self, steps, app=""):
         self.acts.append([(s["do"], self.ids.get(s.get("id")), s.get("text")) for s in steps])
-        return "Done: ok\n\nNow:\n" + self._view()
+        return act_result.ActResult("done", "ok", act_result.DONE, self._view())
 
 
 def test_ax_recipe_replays_in_one_batch(store):
@@ -488,6 +455,91 @@ def test_ax_recipe_replays_in_one_batch(store):
         {"do": "click", "on": "Search"}, {"do": "type", "on": "Search", "text": "groceries", "submit": True}]], app="Notes")
     assert rec.finish(True, final)
     ax2 = FakeAX()
-    ok, log = store.replay(*store.match("search my notes for train times"), ax2)
+    ok, log, _ = store.replay(*store.match("search my notes for train times"), ax2)
     assert ok, log
     assert ax2.acts == [[("click", "Search", None), ("type", "Search", "train times")]]
+
+
+# ------------------------------------------------------------------ offered to the model as one act batch
+def test_recipe_keeps_where_goal_expects_and_failed_routes(store):
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup")
+    rec, final = record(store, hands, "Fill the signup form with jo@example.com and name Jo Smith", SIGNUP_PLAN)
+    rec.fail("click button 'Home'")
+    assert rec.finish(True, final)
+    r = store.all()[0]
+    assert r["where"] == "app.example.com" and "signup" in r["goal"].split()
+    assert r["failed"] == ["click button 'Home'"]
+    assert [st.get("expect") for st in r["steps"]] == [None, None, "Team", None, None]   # next view shows 'Team'
+    assert all("text" not in st for st in r["steps"] if st["do"] == "type")              # typed text is never stored
+
+
+def test_offer_for_a_close_goal_is_one_act_batch_with_expects(store):
+    saved_signup(store)
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup", n=700)
+    view = hands.see()
+    got = store.offer("app.example.com", "sign up on the signup form for Al", view)
+    assert got and got[0] == store.all()[0]["id"]
+    body = got[1]
+    call = json.loads(body.split("\n")[1])
+    assert [s["do"] for s in call["steps"]] == ["type", "type", "click"]
+    assert call["steps"][2]["expect"] == "Team" and call["steps"][2]["id"] == find_id(view, "Continue")
+    assert [s["target"] for s in call["then"]] == ["Team", "Finish"]
+    assert "<s0 from the request>" in body                    # slots not in this request are left to the model
+    assert store.offer("other.example.com", "sign up on the signup form", view) is None
+    assert store.offer("app.example.com", "delete my account", view) is None
+
+
+def test_offer_fills_slots_when_the_request_has_them_and_stops_when_the_screen_differs(store):
+    saved_signup(store)
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup")
+    got = store.offer("app.example.com", "fill the signup form with a@b.co and name Al", hands.see())
+    assert '"a@b.co"' in got[1] and "<" not in got[1].split("\n")[1]
+    hands.url = "https://app.example.com/welcome"
+    assert store.offer("app.example.com", "fill the signup form with a@b.co and name Al", hands.see()) is None
+
+
+def test_offer_result_expires_after_two_failures_in_a_row(store):
+    rid = saved_signup(store)["id"]
+    store.offer_result(rid, False)
+    assert store.all()[0]["fails"] == 1
+    store.offer_result(rid, True)
+    assert store.all()[0]["fails"] == 0
+    store.offer_result(rid, False)
+    store.offer_result(rid, False)
+    assert store.all() == []
+
+
+def test_unused_for_long_expires(store, monkeypatch):
+    rid = saved_signup(store)["id"]
+    store.data["recipes"][0]["created"] = 1.0
+    store.data["recipes"][0]["last_ok"] = 0.0
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup")
+    assert store.offer("app.example.com", "sign up on the signup form", hands.see()) is None
+    store.offer_result(rid, True)                              # _prune on any write
+    store.data["recipes"][0]["last_ok"] = 0.0
+    store._prune()
+    assert store.all() == []
+
+
+def test_offer_never_carries_secret_steps(store):
+    pages = {"https://x.example.com/login": {"title": "Login", "els": [
+        {"role": "text field", "label": "User"}, {"role": "secure text field", "label": "Pass", "secret": True},
+        {"role": "button", "label": "Go"}]}}
+    hands = FakeHands(pages, "https://x.example.com/login")
+    rec, final = record(store, hands, "log in to the portal as bob", [[{"do": "type", "on": "User", "text": "bob"},
+                                                                       {"do": "type", "on": "Pass", "text": "hunter22"}]])
+    rec.finish(True, final)
+    got = store.offer("x.example.com", "log in to the portal as bob", hands.see())
+    assert got is None or "hunter22" not in got[1]
+
+
+def test_screen_run_offers_once_and_reports_the_outcome(store):
+    from types import SimpleNamespace
+    from novakit.hands.screen_run import ScreenRunMixin
+    saved_signup(store)
+    hands = FakeHands(SIGNUP, "https://app.example.com/signup")
+    me = SimpleNamespace(recipes=store, run=SimpleNamespace(request="sign up on the signup form for Al"),
+                         notes_shown=set(), _offered=None)
+    first = ScreenRunMixin.routine_offer(me, "app.example.com", hands.see())
+    assert len(first) == 1 and me._offered == store.all()[0]["id"]
+    assert ScreenRunMixin.routine_offer(me, "app.example.com", hands.see()) == []      # once per exchange

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The small mascot of the window's sidebar: the drawing in novakit/ui/web/index.html, with its few motions.
-/// The floating one is novakit/ui/overlay/nova.html itself (Panel/MascotPage.swift).
+/// The floating one is drawn with layers in Panel/MascotPage.swift.
 struct Mascot: View {
     var mood: Mood = .listening
     /// Grey: not running, or listening is paused.

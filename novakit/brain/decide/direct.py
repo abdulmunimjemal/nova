@@ -21,7 +21,11 @@ TALK_P = 0.55                 # from here it is only talk: no request was above 
 # Small questions read in the same pass: they catch a request with more to it, talk meant for somebody else, and what is for later.
 BESIDE = {"count": ("How many separate things does the person ask for?", ("One thing", "Two or more things", "Nothing")),
           "who": ("Who is the person talking to?", ("The computer", "Somebody else, or themselves")),
-          "when": ("When is it to be done?", ("Now", "Later, again and again, or once something has happened"))}
+          "when": ("When is it to be done?", ("Now", "Later, again and again, or once something has happened")),
+          "how": ("Does the person want Nova to do it for them, or to be shown where it is or how to do it themselves?",
+                  ("Do it for them", "Show them where or how"))}
+SHOW_P = 0.5                  # from here they want to be shown, not have it done (d1-2B, 24 requests 28 Dec 2026: 23 right)
+SHOW_SHARE = 0.4              # the control shown must hold this share of the steps the model leans to
 LATER_P = 0.4                 # from here it is not for now, so no step is done (wrong steps 6 to 2 of 172, test 12 to 7 of 349)
 # How much each sign counts towards doing the step here: a step at all, this step among the steps, one thing, said to Nova.
 # Fitted on the tuning half of bench/direct_bench.py for d1-2B, 19 Dec 2026; another model needs its own.
@@ -71,8 +75,9 @@ def apps(handlers=True) -> dict[str, str]:
     return names
 
 
-def _same_keys(keys: str) -> frozenset:
-    return frozenset(str(keys).replace("alt", "option").split("+"))
+def same_keys(keys) -> frozenset:
+    """A key combination as a set, so "Alt+Cmd+S" and "cmd+option+s" are the same keys."""
+    return frozenset(str(keys or "").lower().replace("alt", "option").replace(" ", "").split("+"))
 
 
 def options(text: str, app: str, controls: list[dict], installed: dict[str, str], prune, line, commands=(),
@@ -87,13 +92,13 @@ def options(text: str, app: str, controls: list[dict], installed: dict[str, str]
     usable = [c for c in commands if c["enabled"] and not any(">" in p for p in c["path"])]
     own = prune(text, [{"id": i, "title": f"'{' '.join(c['path'])}'", "role": "", "c": c} for i, c in enumerate(usable)], COMMANDS)
     out.update({"Menu: " + " > ".join(c["c"]["path"]): ("menu", c["c"]["path"]) for c in own})
-    taken = {_same_keys(c["c"]["keys"]) for c in own if c["c"]["keys"]}      # the app's own name for a step replaces ours
+    taken = {same_keys(c["c"]["keys"]) for c in own if c["c"]["keys"]}      # the app's own name for a step replaces ours
     for c in prune(text, [c for c in controls if c.get("enabled") is not False and str(c.get("title") or "").strip("' ")], CONTROLS):
         out.setdefault("On the screen: " + line(c), ("click", c["id"]))
     for c in prune(text, [{"id": name, "title": f"'{shown}'", "role": "", "shown": shown} for shown, name in installed.items() if name != app], APPS):
         out["Open the app " + c["shown"]] = ("step", ("open_app", c["id"], f"opened {c['id']}"))
     out.update({k: ("step", (*v, k[0].lower() + k[1:])) for k, v in EVERYWHERE.items()
-                if not (v[0] == "key" and _same_keys(v[1]) in taken)})
+                if not (v[0] == "key" and same_keys(v[1]) in taken)})
     return out | {ANSWER: ("no", "answer"), NOTHING: ("no", "nothing"), MORE: ("no", "model")}
 
 
@@ -127,5 +132,10 @@ def pick(answers: dict[str, dict[str, float]], opts: dict[str, tuple], limit: fl
     sure = START + sum(WEIGHTS[k] * v for k, v in signs.items())
     over = sure + (lean(best) if lean else 0.0) - limit
     now = list(answers["when"].values())[1] < LATER_P
-    return {"do": opts[best] if over > 0 and now else None, "best": opts[best], "what": best, "sure": round(sure, 2), "over": round(over, 2),
-            "talk": round(do.get(ANSWER, 0.0) + do.get(NOTHING, 0.0), 2)}
+    show = list(answers["how"].values())[1] if "how" in answers else 0.0
+    if show >= SHOW_P:                       # shown, never done: a control on the screen is pointed at, the rest is the model's
+        do_it = ("show", opts[best][1]) if opts[best][0] == "click" and mine >= SHOW_SHARE and now else None
+    else:
+        do_it = opts[best] if over > 0 and now else None
+    return {"do": do_it, "best": opts[best], "what": best, "sure": round(sure, 2), "over": round(over, 2),
+            "talk": round(do.get(ANSWER, 0.0) + do.get(NOTHING, 0.0), 2), "show": round(show, 2)}

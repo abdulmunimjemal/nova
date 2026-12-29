@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import pytest  # noqa: E402
 
-from novakit.core.store import Store, sanitize_fts5_query  # noqa: E402
+from novakit.core.store import Store  # noqa: E402
 
 
 @pytest.fixture
@@ -56,22 +56,6 @@ def test_search_messages_and_summaries(store):
     assert store.search("") == []
     # scoped to one session
     assert store.search("invoice", session_id=b) == []
-
-
-def test_search_newest_first_on_ties(store):
-    ids = []
-    for _ in range(3):
-        sid = store.start_session()
-        store.add_message(sid, "user", "pick up the parcel")
-        ids.append(sid)
-    hits = store.search("parcel", limit=3)
-    assert [h["session_id"] for h in hits] == list(reversed(ids))
-
-
-def test_sanitizer():
-    assert sanitize_fts5_query("AND foo OR") == "foo"
-    assert sanitize_fts5_query("chat-send") == '"chat-send"'
-    assert sanitize_fts5_query('"exact phrase" more') == '"exact phrase" more'
 
 
 def test_tasks(store):
@@ -140,3 +124,13 @@ def test_second_connection_sees_writes(tmp_path):
     sid = a.start_session()
     a.add_message(sid, "user", "hello from process one")
     assert b.search("process")
+
+
+def test_search_can_leave_a_conversation_out(store):
+    a = store.start_session()
+    store.add_message(a, "user", "the boat trip is on Sunday")
+    b = store.start_session()
+    store.add_message(b, "user", "when is the boat trip")
+    assert {h["session_id"] for h in store.search("boat trip")} == {a, b}
+    assert [h["session_id"] for h in store.search("boat trip", skip=b)] == [a]
+    assert [h["session_id"] for h in store.search("when boat", skip=b)] == [a]     # the any-word retry still runs

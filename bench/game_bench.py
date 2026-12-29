@@ -31,7 +31,8 @@ Quartz.CGEventPost = Quartz.CGEventPostToPid = blocked
 import novakit                                    # before web_bench, which puts its own checkout first on the path
 assert os.path.realpath(list(novakit.__path__)[0]).startswith(os.path.realpath(ROOT)), novakit.__path__
 import web_bench as W
-from novakit.hands import capture
+from novakit.hands import act_result, capture
+from novakit.core.types import Origin, Turn  # noqa: E402
 from novakit.app import runtime
 proc, prof = W.start_chrome()
 try:
@@ -75,7 +76,7 @@ try:
             elif do == "wait":
                 time.sleep(min(float(s.get("seconds") or float(s.get("ms") or 500) / 1000), 10)); done.append("waited")
             else: done.append(f"{do}: nothing to do there")
-        return "Done: " + "; ".join(done) + "\n\nNow:\n" + VIEW
+        return act_result.ActResult("done", "; ".join(done), act_result.DONE, VIEW)
     b.run_act = run_act
     real = b._run_tool
     def tool(name, inp):
@@ -104,7 +105,7 @@ try:
         return " ".join(out), n.interrupt.is_set()
     n.speak_stream = speak
     n._say = lambda text: said.append((round(time.perf_counter() - t0, 1), text))
-    b.nova, b.turn_from_user = n, True
+    b.nova, b.turn = n, Turn(Origin.VOICE)
     b.warm()
     rounds = []
     stream = b._stream

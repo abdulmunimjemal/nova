@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-SMART_MODEL = "claude-opus-5-5"
+from novakit.settings.models import SMART_MODEL  # noqa: F401  (smart_model.model)
 
 THINK_TOOL = {
     "name": "think_hard",
@@ -23,17 +23,13 @@ THINK_SYSTEM = ("You are the careful thinker behind a voice assistant. Think it 
                 "briefly: the answer first, then the key reasons. Plain sentences that read well aloud; no tables.")
 
 
-def validate(key: str, value) -> tuple[object, str | None]:
-    s = str(value or "").strip()
-    if not s or len(s) > 120 or any(c.isspace() for c in s):
-        return None, "smart_model.model must be one model name."
-    return s, None
+def _vendor(brain) -> str:
+    return str(getattr(getattr(brain, "keys", None), "vendor", "") or "anthropic")
 
 
 def model_for(brain, name: str) -> str:
     """A model name for the current provider: a Claude name becomes OpenRouter's name on OpenRouter."""
-    vendor = str(getattr(getattr(brain, "keys", None), "vendor", "") or "anthropic")
-    if vendor == "openrouter":
+    if _vendor(brain) == "openrouter":
         m = re.fullmatch(r"(claude-[a-z]+)-(\d+)-(\d+)", name.strip())
         if m:
             return f"anthropic/{m.group(1)}-{m.group(2)}.{m.group(3)}"
@@ -50,9 +46,8 @@ def smart_model(brain) -> str:
 
 def stronger_model(brain) -> str:
     """The smart model when a request can move to it: the provider has it and it is not the one already talking."""
-    vendor = str(getattr(getattr(brain, "keys", None), "vendor", "") or "anthropic")
     name = smart_model(brain)
-    if name.startswith("claude-") and vendor != "anthropic":      # the default name: this provider does not have it
+    if name.startswith("claude-") and _vendor(brain) != "anthropic":    # the default name: this provider does not have it
         return ""
     return "" if name == brain.model_in_use() else name
 

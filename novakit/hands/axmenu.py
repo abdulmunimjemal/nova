@@ -2,21 +2,16 @@
 from __future__ import annotations
 
 import re
-import unicodedata
 
 import ApplicationServices as A
 
+from novakit.hands import appnames
 from novakit.hands import ax
 from novakit.hands import keynames
 
 
-def plain_title(s: str) -> str:
-    """A title without the invisible direction marks some apps put in it."""
-    return "".join(c for c in s or "" if unicodedata.category(c) != "Cf").strip()
-
-
 def menu_title(s: str) -> str:
-    return re.sub(r"(?:\.\.\.|…)$", "", plain_title(s)).strip().lower()
+    return re.sub(r"(?:\.\.\.|…)$", "", appnames.plain(s)).strip().lower()
 
 
 def find_menu_item(pid: int, path: list[str]):
@@ -64,9 +59,9 @@ def menu_commands(pid: int) -> list[dict]:
     def walk(menu, path, depth):
         for it in ax.children(menu)[:MENU_ROWS]:
             err, v = A.AXUIElementCopyMultipleAttributeValues(it, MENU_ASK, 0, None)
-            if err or not v or not isinstance(v[0], str) or not plain_title(v[0]):
+            if err or not v or not isinstance(v[0], str) or not appnames.plain(v[0]):
                 continue                                     # a separator
-            here = path + [plain_title(v[0])]
+            here = path + [appnames.plain(v[0])]
             sub = ax.children(it) if v[5] is not None and not isinstance(v[5], (str, int)) else []
             if sub and depth < MENU_DEPTH:
                 walk(sub[0], here, depth + 1)

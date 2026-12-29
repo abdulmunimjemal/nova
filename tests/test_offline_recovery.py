@@ -12,12 +12,13 @@ import httpx2
 import pytest
 
 from novakit.app import problems as problems_mod
+from novakit.speech.gate import Say, SayKind
 from novakit.app import runtime as nova_runtime
 from novakit.brain import brain as nova_brain
 from novakit.brain.decide import decide
 from novakit.brain.providers import keydoctor as kd, runtime_errors as rt
 
-OFFLINE = "I'm offline. I'll answer when the connection is back"
+OFFLINE = "I'm offline. Ask me again when the internet is back"
 
 
 class Connect:
@@ -63,7 +64,7 @@ def said(n):
     out = []
     while not n.events.empty():
         out.append(n.events.get_nowait())
-    return [e for e in out if e[0] == "say"]
+    return [e for e in out if e[0] == "offer"]
 
 
 def offline_brain(n, vendor="anthropic"):
@@ -80,7 +81,7 @@ def test_offline_then_a_decision_answer_clears_the_brain_problem(nova):
     its first answer now clears the brain's offline problem."""
     offline_brain(nova)
     assert nova._problems == {"brain": OFFLINE}
-    assert said(nova) == [("say", OFFLINE + ".")]
+    assert said(nova) == [("offer", Say(OFFLINE + ".", SayKind.PROBLEM))]
 
     client = SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: SimpleNamespace(content=[
         SimpleNamespace(text=json.dumps({"answers": [{"name": "for_me", "probability": 0.1}]}))])))
@@ -182,3 +183,24 @@ def test_no_connection_check_while_all_is_well(nova):
     assert nova.probe_connect.calls == []
     assert not nova.__dict__.get("_probing") and len(probe_threads()) == before
     nova.problem("voice", None)
+
+
+def spoken(n):
+    out = []
+    while not n.events.empty():
+        ev = n.events.get()
+        if ev[0] == "offer":
+            out.append(ev[1].text)
+    return out
+
+
+def test_every_request_made_while_offline_hears_why(nova):
+    for _ in range(3):
+        nova.model_failed(OFFLINE, ("anthropic", kd.OFFLINE), asked=True)
+    assert spoken(nova) == [OFFLINE + "."] * 3
+
+
+def test_background_work_failing_offline_says_it_once(nova):
+    for _ in range(3):
+        nova.model_failed(OFFLINE, ("anthropic", kd.OFFLINE), asked=False)
+    assert len(spoken(nova)) <= 1

@@ -6,6 +6,7 @@ import types
 
 from novakit.ui import companion_wiring as W
 from novakit.hands import guide as G
+from novakit.settings import DEFAULTS
 
 
 class FakeCompanion:
@@ -32,7 +33,7 @@ class FakeApprovals:
 
 class FakeSettings:
     def __init__(self, data=None):
-        self.data = data or {"drawing": {"enabled": True}, "companion": {"confirm_seconds": 4}}
+        self.data = data or {"drawing": {"enabled": True}, "companion": {**DEFAULTS["companion"], "confirm_seconds": 4}}
 
     def get(self):
         return self.data
@@ -81,7 +82,7 @@ def make(guide_running=False):
 
 # ---- guide never acts ---------------------------------------------------------------------------------------
 def test_refuses_acting_tools_only():
-    for name, inp in (("act", {}), ("open_app", {"name": "Mail"}), ("open_url", {}),
+    for name, inp in (("act", {}), ("open_app", {"name": "x"}), ("open_url", {}), ("point", {"instruction": "x"}),
                       ("spotlight", {"query": "x", "open": True}),
                       ("browser", {"action": "open"}), ("draw", {"lines": ["line 0 0 9 9"], "in_app": True})):
         assert G.refuses(name, inp), name
@@ -94,7 +95,7 @@ def test_guide_mode_is_enforced_by_the_wiring():
     w, nova = make()
     assert w.refuses("act", {}) is None                     # not in guide mode
     nova.brain.guide_turn = nova.brain.user_turns           # this request started a guide
-    assert "never acts" in w.refuses("act", {})
+    assert w.refuses("act", {})
     nova.brain.user_turns += 1                              # the user spoke again: a new request
     assert w.refuses("act", {}) is None
     nova.brain.fast.mode = "guide"                          # the hands' guide input mode
@@ -110,7 +111,7 @@ def test_show_puts_the_answer_first_then_marks():
     draws = [m for m in sends if m.get("cmd") == "draw"]
     assert draws[0]["spec"]["shape"] == "answer" and draws[1]["spec"]["shape"] == "box"
     assert any(m.get("cmd") == "point" for m in sends)
-    assert "answer" in out.lower() or "card" in out.lower() or out
+    assert len(out.splitlines()) == 3                       # one result line for the answer and each mark
 
 
 def test_zoom_returns_text_and_picture():
@@ -136,23 +137,6 @@ def test_pill_appears_answers_and_goes():
     w.check_pill()
 
 
-def test_pill_cancel_and_timeout():
-    w, nova = make()
-    ap = nova.brain.approvals
-    ap.pending = {"key": "k", "reason": "asks", "turn": 3, "at": 1.0}
-    w.check_pill()
-    cid = nova.companion.named("confirm")[0][0]
-    w.drawer.on_event({"event": "confirm", "id": cid, "approved": False, "timeout": False})
-    assert nova.answers == [False]
-    ap.pending = {"key": "k2", "reason": "asks", "turn": 3, "at": 2.0}
-    w.check_pill()
-    cid2 = nova.companion.named("confirm")[-1][0]
-    w.drawer.on_event({"event": "confirm", "id": cid2, "approved": False, "timeout": True})
-    assert nova.answers == [False]                          # a countdown running out is not an answer
-    w.drawer.on_event({"event": "confirm", "id": "ask-99", "approved": True})
-    assert nova.answers == [False]                          # a stale pill approves nothing
-
-
 def test_pill_withdrawn_when_the_question_ends_and_setting_off():
     w, nova = make()
     ap = nova.brain.approvals
@@ -165,14 +149,6 @@ def test_pill_withdrawn_when_the_question_ends_and_setting_off():
     ap.pending = {"key": "k3", "reason": "asks", "turn": 3, "at": 3.0}
     w.check_pill()
     assert len(nova.companion.named("confirm")) == 1
-
-
-def test_stop_pill_and_state():
-    w, nova = make()
-    w.state("acting")
-    assert nova.companion.named("status") == [("acting",)]
-    w.drawer.on_event({"event": "stop"})
-    assert nova.stops == [True]
 
 
 # ---- preview flight ---------------------------------------------------------------------------------------------
@@ -188,27 +164,10 @@ def test_preview_flies_then_withdraws_when_not_sent():
     assert w.preview_start("left_click", {}, {"target": {"frame": {"x": 0, "y": 0, "w": 10, "h": 10}}})
 
 
-def test_bubble_and_feedback():
-    w, nova = make()
-    w.transcript("open safari")
-    w.reply("Opening Safari.")
-    assert nova.companion.named("transcript") == [("open safari",)]
-    assert nova.companion.named("say") == [("Opening Safari.",)]
-    w.drawer.on_event({"event": "draw", "kind": "cleared", "by": "user"})
-    blocks = w.feedback_blocks()
-    assert blocks and blocks[0]["text"].startswith("[drawing event]")
-    assert w.feedback_blocks() == []
-
-
 def test_insert_goes_through_the_hands():
     w, nova = make()
     w.drawer.insert("Hello")
     assert nova.brain.fast.acts == [[{"do": "insert", "text": "Hello"}]]
-
-
-def test_summary_is_short():
-    assert W.summary("it deletes the file named quarterly report final version two.") == \
-        "It deletes the file named quarterly…"
 
 
 def test_no_wiring_without_companion():

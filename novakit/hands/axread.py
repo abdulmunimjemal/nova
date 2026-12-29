@@ -8,15 +8,17 @@ import ApplicationServices as A
 
 from novakit.hands import apps
 from novakit.hands import ax
+from novakit.safety import appkind
 
 CONTAINERS = {"AXApplication", "AXWindow", "AXGroup", "AXScrollArea", "AXSplitGroup", "AXLayoutArea"}
 DIALOG_LIMIT = 200
+TAIL_MAX_CHARS = 200_000     # a text area bigger than this is not read for its last line
 
 
 def focused_element(pid: int | None = None) -> dict:
     """The focused element of `pid` (default: the frontmost app): role,
-    subrole, title (its name, else the nearest named ancestor's), secure.
-    Never its value."""
+    subrole, title (its name, else the nearest named ancestor's), secure. Never its value: for a text area only
+    whether its last line ends in a shell prompt (at_prompt), worked out here and the text dropped."""
     pid = pid or apps.front_app().get("pid")
     if not pid:
         return {}
@@ -36,7 +38,24 @@ def focused_element(pid: int | None = None) -> dict:
         if pr != "AXWindow" and own:
             title = own[:ax.NAME_LIMIT]
         p = ax.attr(p, "AXParent")
-    return {"role": role, "subrole": subrole, "title": title, "secure": ax.is_secure(role, subrole), "pid": pid}
+    out = {"role": role, "subrole": subrole, "title": title, "secure": ax.is_secure(role, subrole), "pid": pid}
+    if role == "AXTextArea" and not out["secure"]:
+        shell = _shell_prompt(f)
+        if shell is not None:
+            out["at_prompt"] = shell
+    return out
+
+
+def _shell_prompt(el) -> bool | None:
+    """Whether the text area's last line ends in a shell prompt; None when it cannot be told (no text, too big)."""
+    try:
+        n = ax.attr(el, "AXNumberOfCharacters")
+        if n is not None and int(n) > TAIL_MAX_CHARS:
+            return None
+        v = ax.as_text(ax.attr(el, "AXValue"))
+        return appkind.at_prompt(v[-400:]) if v.strip() else None
+    except Exception:
+        return None
 
 
 def dialog_text(el, title: str, max_nodes: int = 80) -> str:
@@ -58,6 +77,21 @@ def dialog_text(el, title: str, max_nodes: int = 80) -> str:
         if p and p not in out:
             out.append(p)
     return " ".join(out)[:DIALOG_LIMIT]
+
+
+def text_at(x: float, y: float) -> str:
+    """The text shown at a global point: the words of the text there, or all the text inside the element there. ""
+    when nothing readable (or a password field) is there."""
+    h = hit(x, y)
+    if h is None:
+        return ""
+    d = ax.attrs(h)
+    role = ax.as_text(d.get("AXRole"))
+    if ax.is_secure(role, ax.as_text(d.get("AXSubrole"))):
+        return ""
+    if role == "AXStaticText":
+        return " ".join(ax.as_text(ax.attr(h, "AXValue")).split())[:DIALOG_LIMIT]
+    return dialog_text(h, ax.as_text(d.get("AXTitle")))
 
 
 def contains(f: dict | None, x: float, y: float) -> bool:
@@ -146,10 +180,10 @@ def element_at(x: float, y: float) -> dict:
 
 def windows_of(app) -> list:
     """AXNode.allWindows: AXWindows plus main, focused and the focused element's window."""
-    out = []
+    out, focused = [], ax.attr(app, "AXFocusedUIElement")
     for w in list(ax.attr(app, "AXWindows") or []) + [
         ax.attr(app, "AXMainWindow"), ax.attr(app, "AXFocusedWindow"),
-        ax.attr(ax.attr(app, "AXFocusedUIElement"), "AXWindow") if ax.attr(app, "AXFocusedUIElement") is not None else None,
+        ax.attr(focused, "AXWindow") if focused is not None else None,
     ]:
         if w is not None and not any(A.CFEqual(w, o) for o in out):
             out.append(w)

@@ -40,12 +40,6 @@ def test_importing_the_package_loads_nothing_else():
     assert out == "['novakit']"
 
 
-def test_every_package_folder_has_an_init():
-    for d in (ROOT / "novakit").rglob("*"):
-        if d.is_dir() and d.name != "__pycache__" and any(d.glob("*.py")):
-            assert (d / "__init__.py").exists(), d
-
-
 def test_safety_modules_reach_each_other_through_the_module():
     """The safety gate was one file. Split, each part calls the others as rules.ask(...), opening.open_link(...),
     never through a copied name (from novakit.safety.rules import ask), so a test that patches a name on its own

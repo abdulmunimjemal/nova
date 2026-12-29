@@ -17,7 +17,9 @@ from novakit.ui.overlay.geometry import nearest_screen
 from novakit.ui.overlay.paint import scaled
 
 
-class CompanionPanel(NSPanel):
+class NonKeyPanel(NSPanel):
+    """A panel that never takes the keyboard or becomes the main window, so the user's app keeps both."""
+
     def canBecomeKeyWindow(self):
         return False
 
@@ -25,7 +27,7 @@ class CompanionPanel(NSPanel):
         return False
 
 
-class DrawPanel(CompanionPanel):
+class DrawPanel(NonKeyPanel):
     """The drawing layer of one display: takes the mouse only while the pointer is on a drawing or card (the
     controller toggles that every frame). on_event(event, panel) returns True when it used the event."""
     on_event = None
@@ -39,7 +41,8 @@ class DrawPanel(CompanionPanel):
         objc.super(DrawPanel, self).sendEvent_(event)
 
 
-def _make_panel(cls, frame, level, sharing):
+def make_panel(cls, frame, level, sharing):
+    """A clear, borderless, click-through panel on every Space, at this window level (the mascot uses it too)."""
     style = NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
     win = cls.alloc().initWithContentRect_styleMask_backing_defer_(frame, style, NSBackingStoreBuffered, False)
     win.setOpaque_(False)
@@ -95,10 +98,10 @@ class ScreenView:
         self.scale = float(screen.backingScaleFactor())
         self.name = str(screen.localizedName()) if screen.respondsToSelector_(b"localizedName") else ""
         w, h = f.size.width, f.size.height
-        self.win = _make_panel(CompanionPanel, f, NSScreenSaverWindowLevel, _sharing(False))
+        self.win = make_panel(NonKeyPanel, f, NSScreenSaverWindowLevel, _sharing(False))
         box, self.root, self.chrome = _hosting(w, h, self.scale)      # chrome: pills, bubble, notice
         self.win.setContentView_(box)
-        self.dwin = _make_panel(DrawPanel, f, NSScreenSaverWindowLevel - 1, _sharing(visible))
+        self.dwin = make_panel(DrawPanel, f, NSScreenSaverWindowLevel - 1, _sharing(visible))
         self.dwin.on_event = on_draw_event
         self.dwin.setTitle_("Nova drawings")     # novakit/hands/capture.py keeps this window when drawings are visible
         box, self.droot, self.cards = _hosting(w, h, self.scale)      # cards: the note and answer cards

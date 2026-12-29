@@ -10,22 +10,24 @@ the model takes over from the state so far.
 Limits (by design, precision first):
 - Typed text becomes a slot only when it appears word for word in the request; other text is replayed as is.
 - A request with slots matches only when its fixed words are the same and in the same order; a request
-  without slots matches when its content words (fillers like "please", "the", "my" dropped) are the same.
+  without slots matches when its words are the same (other words for it are the job of direct.py).
 - An element resolves only when the screen shows as many elements with its role and label as when it was
   recorded, so growing lists (search results, inboxes) stop the replay. Unlabelled elements must be unique.
 - Text fields whose label is their own value (Accessibility shows the value when there is no name) do not
   resolve once their value changes.
-- Password and secret fields are never stored: a recipe ends before them. Clicks on risky buttons (send,
-  pay, delete, sign in...) and, for risky requests, the step that commits are left out too; the replay
-  stops there and the model asks the user.
+- Password and secret fields are never stored: a recipe ends before them. For a task the model judged to have
+  lasting consequences (it sends, pays, deletes: acting.finish_recording asks, no word list does), the step that
+  commits is left out too; the replay stops there and the model asks the user.
 
 Routine privacy (ported from Freefall tasks/routines.py):
 - Typed text is never stored. A typed value is kept only as a slot that points at words of the request; a
   recording that typed anything else is not saved. The stored request keeps its slots as {s0}, {s1}, not the
   values, and slot values that look like keys or credentials are refused.
 - Labels are redacted: a step whose label (or page address) would change under redaction, is not one
-  printable line, or is too long makes the whole recording unsavable. A request that mentions a password,
-  PIN, code or card number is never saved.
+  printable line, or is too long makes the whole recording unsavable. A request that holds what was typed
+  into a secret field (the field says so itself) is never saved, whatever its words; whether a task keeps a
+  secret some other way (a code pressed on a keypad) is the fast model's judgment before anything is kept
+  (acting.finish_recording, decide.keeps_secret).
 - Dialog and cut-off steps: a step aimed at an element inside a dialog or sheet, or at an element that was not
   the one clear enabled match, is not replayed: the recipe ends there and the model takes over with a fresh
   look. A view filled to its cap may be cut off, so nothing resolves in it.
@@ -33,7 +35,6 @@ Routine privacy (ported from Freefall tasks/routines.py):
 """
 from __future__ import annotations
 
-import ast
 import copy
 import json
 import os
@@ -41,244 +42,41 @@ import re
 import tempfile
 import threading
 import time
-import uuid
+from typing import NamedTuple
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
-from novakit.safety import rules as safety
-from novakit.safety.redact import redact
+from novakit.hands import act_result
+from novakit.brain.memory import words
+from novakit.brain.recipe_lines import (
+    DIALOG_LAYERS,
+    build,
+    clean,
+    ctx_ok,
+    cut_off,
+    describe,
+    goal_words,
+    parse_view,
+    resolve,
+    similar,
+    tokens,
+    url_ctx,
+)
 
 PATH = Path.home() / "Library/Application Support/Nova/recipes.json"
 ACTIONS = {"click", "type", "key", "scroll", "focus", "select", "wait", "menu", "menu_pick"}
 KEEP = ("do", "text", "replace", "submit", "keys", "direction", "amount", "seconds", "select", "repeat", "path")
-COMMIT_KEYS = {"return", "enter", "cmd+return", "cmd+enter", "ctrl+return", "ctrl+enter"}
-MARKERS = ("could not", "check failed", "instead of what i typed", "is gone or changed", "refused",
-           "missing ", "error:", "unknown step", "not available", "no menu on", "no menu item", "greyed out")
+
+
+class Replayed(NamedTuple):
+    ok: bool            # every step ran and checked out
+    text: str           # what ran, and the screen at the end, for the model
+    whole: bool = False  # that was the whole request: nothing is left for a yes or a hand-over
+
+
 NOT_COUNTED = ("NeedsApproval",)      # waiting for the user: not the recipe's fault
 MAX_FAILS = 2
 MAX_RECIPES = 300
-# ------------------------------------------------------------------ reading fast hands' text views
-_WEB_HEAD = re.compile(r"^Chrome page: .* \| (?P<url>\S*) \(scrolled -?\d+ of -?\d+px\)$")
-_AX_HEAD = re.compile(r"^App: (?P<app>.*?) \| window: ")
-_LINE = re.compile(r"^(?P<id>[we]\d+) (?P<rest>.*)$")
-_STR = re.compile(r"""(?<![=\w])('(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?)""")   # a repr(), maybe cut at 80
-_VALUE = re.compile(r"""\bvalue=('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
-_TRAIL = re.compile(r"(?:\s+(?:focused|disabled|secret|\(off screen\)|\[[^\]]*\]))+$")
-_LAYER = re.compile(r"\[(menu|popover|sheet|dialog)\]\s*$")
-DIALOG_LAYERS = {"sheet", "dialog"}
-VIEW_CAPS = {60, 90}          # the element caps of Nova's views: a view filled to one may be cut off
-SENSITIVE_REQUEST = re.compile(
-    r"pass(?:word|wd|code|phrase)|\bpwd\b|\bpins?\b|\bcvv\b|\bcvc\b|security code|\botp\b|one[- ]time (?:code|password)|"
-    r"verification code|2fa code|card number|credit card|debit card|\biban\b|account number|routing number|\bssn\b|"
-    r"social security|api key|access token|secret key|private key|seed phrase|recovery phrase", re.I)
-
-
-def public_line(value, limit: int) -> bool:
-    """One printable line, at most `limit` characters, that redaction leaves unchanged (Freefall _public_line)."""
-    return (isinstance(value, str) and 0 < len(value) <= limit and bool(value.strip()) and value.isprintable()
-            and redact(value) == value)
-
-
-def cut_off(els: list) -> bool:
-    return len(els) in VIEW_CAPS
-
-
-def _unrepr(s: str) -> str:
-    try:
-        return str(ast.literal_eval(s))
-    except Exception:
-        return s[1:]                                    # format_ax cuts long titles at 80 characters
-
-
-def parse_line(line: str) -> dict | None:
-    """One element line of format_web (`w3 text field 'Email' value='x' focused`) or format_ax
-    (`e12 Button 'Submit' disabled [sheet]`): {id, role, label, secret, focused, disabled}."""
-    m = _LINE.match(line)
-    if not m:
-        return None
-    rest = m["rest"]
-    s = _STR.search(rest)
-    if s and "value=" in rest[:s.start()]:
-        s = None                                        # no label; the quote belongs to the value
-    if s:
-        role, label, tail = rest[:s.start()].strip(), _unrepr(s.group(1)), rest[s.end():]
-    else:
-        role, label, tail = _TRAIL.sub("", rest.split(" value=")[0]).strip(), "", rest
-    flags = set(re.findall(r"\b(?:focused|disabled|secret)\b", _VALUE.sub("", tail)))
-    low = role.lower()
-    lay = _LAYER.search(tail)
-    return {"id": m["id"], "role": role, "label": label, "focused": "focused" in flags,
-            "disabled": "disabled" in flags, "secret": "secret" in flags or "password" in low or "secure" in low,
-            "layer": lay.group(1) if lay else ""}
-
-
-def url_ctx(url: str) -> dict:
-    """Where a web view is: host without www, path with numeric or long id-like segments as '*'."""
-    p = urlsplit(url or "")
-    host = (p.hostname or "").removeprefix("www.")
-    segs = ["*" if re.search(r"\d", s) or len(s) > 24 else s for s in p.path.split("/") if s]
-    return {"kind": "web", "host": host, "path": "/".join(segs)}
-
-
-def parse_view(text: str) -> dict:
-    """A fast hands view: {ctx, els, focus_secret}. Page text after the element list is never read."""
-    ctx, els, focus_secret = None, [], False
-    for line in (text or "").splitlines():
-        if line.startswith("Page text (start):"):
-            break
-        if ctx is None and (m := _WEB_HEAD.match(line)):
-            ctx = url_ctx(m["url"])
-        elif ctx is None and (m := _AX_HEAD.match(line)):
-            ctx = {"kind": "ax", "app": m["app"]}
-        elif line.startswith("Focused: "):
-            focus_secret = focus_secret or "(password field)" in line
-        elif el := parse_line(line):
-            els.append(el)
-    focus_secret = focus_secret or any(e["focused"] and e["secret"] for e in els)
-    return {"ctx": ctx, "els": els, "focus_secret": focus_secret}
-
-
-def describe(el: dict, els: list) -> dict:
-    same = [e["id"] for e in els if e["role"] == el["role"] and e["label"] == el["label"]]
-    return {"role": el["role"], "label": el["label"], "nth": same.index(el["id"]), "count": len(same)}
-
-
-def resolve(target: dict, els: list) -> dict | None:
-    """The element a descriptor means in a fresh view, only when that is certain: exactly one enabled element
-    with its role and label, outside any dialog, in a view that is not cut off (Freefall Step.resolve)."""
-    if cut_off(els):
-        return None
-    same = [e for e in els if e["role"] == target["role"] and e["label"] == target["label"]]
-    if len(same) != 1 or target.get("count", 1) != 1:
-        return None
-    el = same[0]
-    if el.get("disabled") or el.get("layer") in DIALOG_LAYERS:
-        return None
-    return el
-
-
-def ctx_ok(want: dict | None, now: dict | None, path=True) -> bool:
-    if not want:
-        return True
-    if not now or want["kind"] != now["kind"]:
-        return False
-    if want["kind"] == "ax":
-        return want["app"] == now["app"]
-    if want["host"] != now["host"]:
-        return False
-    a, b = want["path"].split("/"), now["path"].split("/")
-    return not path or (len(a) == len(b) and all(x in ("*", y) for x, y in zip(a, b)))
-
-
-# ------------------------------------------------------------------ requests
-SEP = r"""[\s,;:"'“”‘’]+"""
-END = r"""[\s.,;:!?"'“”‘’]*"""
-
-
-def clean(text: str) -> str:
-    return " ".join(str(text or "").split()).strip(" .!?,")
-
-
-def tokens(text: str) -> list[str]:
-    """The same words count as the same request; other words for it are known again by the model on this Mac (direct.py)."""
-    return re.findall(r"\w+", clean(text).lower())
-
-
-def _template(req: str, values: list[str]) -> tuple[str, list[str]] | None:
-    """A regex for the request with each slot value as a capture group, and the values in group order.
-    A value that only occurs inside a longer one stays literal text."""
-    spans = []
-    for v in sorted(values, key=len, reverse=True):
-        for m in re.finditer(r"(?<!\w)" + re.escape(v) + r"(?!\w)", req, re.I):
-            if all(m.end() <= a or m.start() >= b for a, b, _ in spans):
-                spans.append((m.start(), m.end(), v))
-                break
-    parts, names, pos = [], [], 0
-    for a, b, v in sorted(spans):
-        words = re.findall(r"\w+", req[pos:a])
-        if not words:
-            return None                                 # starts with a slot, or two slots touch
-        parts += [r"\W+".join(map(re.escape, words)), "(.+?)"]
-        names.append(v)
-        pos = b
-    tail = re.findall(r"\w+", req[pos:])
-    rx = SEP.join(parts + ([r"\W+".join(map(re.escape, tail))] if tail else []))
-    return r"^\W*" + rx + END + "$", names
-
-
-def _seg_has(seg: str, values: list[str]) -> bool:
-    s = re.sub(r"[+\-_]", " ", unquote(seg)).lower()
-    return any(v.lower() in s for v in values)
-
-
-def build(request: str, steps: list, end_ctx: dict | None = None) -> dict | None:
-    """A recipe from recorded steps, or None when it should not be kept."""
-    req, steps = clean(request), copy.deepcopy(steps)
-    if not public_line(req, 512) or SENSITIVE_REQUEST.search(req):
-        return None                                     # a request about credentials is never kept
-    risky_req = safety.risky(request)
-    cut, why, handoff = None, "", ""
-    for k, st in enumerate(steps):
-        label = (st.get("target") or {}).get("label", "") or st.get("path", "").split(">")[-1].strip()
-        if st["do"] == "plan":
-            cut, handoff = k, st.get("why") or "a step that needs a fresh look"
-        elif st.get("secret"):
-            cut, why = k, "the password field"
-        elif st["do"] in ("click", "menu_pick") and label and safety.risky(label):
-            cut, why = k, f"clicking {label!r}"
-        elif risky_req and (st.get("submit") or (st["do"] == "key" and str(st.get("keys", "")).lower() in COMMIT_KEYS)):
-            cut, why = k, "the step that sends it"
-        else:
-            continue
-        break
-    if cut is None and risky_req:
-        cut, why = len(steps) - 1, "the last step"
-    steps = steps[:cut] if cut is not None else steps
-    if len(steps) < 2:
-        return None
-    for st in steps:                                    # labels and places must survive redaction unchanged
-        label = (st.get("target") or {}).get("label", "") or st.get("path", "")
-        if label and not public_line(label, 200):
-            return None
-        c = st.get("ctx") or {}
-        if any(v and not public_line(v, 512) for v in (c.get("host"), c.get("path"), c.get("app"))):
-            return None
-    values: list[str] = []
-    for st in steps:
-        t = str(st.get("text") or "").strip()
-        if st["do"] == "type" and len(t) >= 2 and t.lower() not in [v.lower() for v in values] and \
-                re.search(r"(?<!\w)" + re.escape(t) + r"(?!\w)", req, re.I):
-            values.append(t)
-    pattern, names = "", []
-    if values:
-        got = _template(req, values)
-        if got is None:
-            return None
-        pattern, names = got
-        names_low = [v.lower() for v in names]
-        for st in steps:
-            t = str(st.get("text") or "").strip().lower()
-            if st["do"] == "type" and t in names_low:
-                st["slot"] = f"s{names_low.index(t)}"
-                st.pop("text", None)
-        for st in steps:
-            c = st.get("ctx") or {}
-            if c.get("kind") == "web" and c["path"]:
-                c["path"] = "/".join("*" if _seg_has(s, names) else s for s in c["path"].split("/"))
-        if any(redact(v) != v or SENSITIVE_REQUEST.search(v) for v in names):
-            return None                                 # a slot value that looks like a key or a credential
-    if any(st["do"] == "type" and "text" in st for st in steps):
-        return None                                     # typed text that is not the user's own words: never stored
-    stored_req = req
-    for i, v in sorted(enumerate(names), key=lambda iv: -len(iv[1])):
-        stored_req = re.sub(r"(?<!\w)" + re.escape(v) + r"(?!\w)", "{s%d}" % i, stored_req, count=1, flags=re.I)
-    toks = tokens(stored_req if names else req)
-    if not toks:
-        return None
-    return {"id": uuid.uuid4().hex[:12], "request": stored_req, "tokens": toks, "pattern": pattern,
-            "slots": [f"s{i}" for i in range(len(names))], "steps": steps, "confirm": why if cut is not None else "",
-            "handoff": handoff, "end_ctx": None if cut is not None else end_ctx, "uses": 0, "fails": 0,
-            "last_ok": 0.0, "created": time.time()}
+MAX_IDLE_S = 60 * 86400       # a routine not used or learned for this long expires
 
 
 # ------------------------------------------------------------------ recording
@@ -289,6 +87,7 @@ class Recorder:
         self.store, self.request = store, request
         self.steps: list = []
         self.why = ""                                   # set when this run cannot become a recipe
+        self.failed: list[str] = []                     # routes that failed on the way (the attempt ledger's words)
         self._last_view = None
 
     def step(self, app: str, url: str | None, view_text: str, step: dict):
@@ -323,17 +122,26 @@ class Recorder:
                 self.steps.append({"do": "plan", "why": why, "app": app or "", "ctx": ctx,
                                    "new_view": out["new_view"]})
                 return
-        if do == "type" and (el["secret"] or safety.PASSWORD_FIELD.search(el["label"]) if el else v["focus_secret"]):
-            out.pop("text", None)                       # a password is never stored
+        if do == "type" and (el["secret"] if el else v["focus_secret"]):
+            typed = str(out.pop("text", None) or "").strip()     # a password is never stored
             out["secret"] = True
+            if typed and re.search(r"(?<!\w)" + re.escape(typed) + r"(?!\w)", self.request, re.I):
+                self.why = "the request holds what went into a secret field"     # their words keep the secret
+                return
         self.steps.append(out)
 
-    def finish(self, success: bool, final_view: str | None = None) -> bool:
-        """Saves the recipe when the task succeeded; True when one was saved."""
+    def fail(self, route: str):
+        """A route (the attempt ledger's descriptor, never typed text) that failed during this request."""
+        if route and route not in self.failed:
+            self.failed.append(route)
+
+    def finish(self, success: bool, final_view: str | None = None, lasting: bool = False) -> bool:
+        """Saves the recipe when the task succeeded; True when one was saved. lasting: the model judged that the
+        task has lasting consequences (it sends, pays or deletes), so the step that commits is not kept."""
         if not success or self.why:
             return False
         end = parse_view(final_view)["ctx"] if final_view else None
-        return self.store.add(build(self.request, self.steps, end))
+        return self.store.add(build(self.request, self.steps, end, lasting, self.failed))
 
 
 # ------------------------------------------------------------------ the store
@@ -347,6 +155,19 @@ class Recipes:
             assert isinstance(self.data.get("recipes"), list)
         except Exception:
             self.data = {"version": 1, "recipes": []}
+        words.live(self, self.path)
+
+    def scrub(self, req) -> int:
+        """Forgetting: routines whose words hold what went are dropped (words.WordsStore)."""
+        with self.lock:
+            self.data, n = words.scrub_value(self.data, req.matches)
+            if n:
+                self._save()
+            return n
+
+    def holds(self, matches) -> int:
+        with self.lock:
+            return words.scrub_value(self.data, matches)[1]
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -366,19 +187,29 @@ class Recipes:
     def recorder(self, request: str) -> Recorder:
         return Recorder(self, request)
 
+    def _prune(self):
+        """Routines that failed twice in a row, or were not used or learned for MAX_IDLE_S, expire."""
+        old = time.time() - MAX_IDLE_S
+        keep = [r for r in self.data["recipes"]
+                if r.get("fails", 0) < MAX_FAILS and max(r.get("last_ok") or 0, r.get("created") or 0) >= old]
+        if len(keep) != len(self.data["recipes"]):
+            self.data["recipes"] = keep
+            self._save()
+
     def add(self, recipe: dict | None) -> bool:
         if not recipe:
             return False
         key = recipe["pattern"] or recipe["tokens"]
         with self.lock:
-            rs = [r for r in self.data["recipes"] if (r["pattern"] or r["tokens"]) != key]
-            old = next((r for r in self.data["recipes"] if (r["pattern"] or r["tokens"]) == key), None)
-            if old:
-                recipe["uses"] = old.get("uses", 0)
+            same = [r for r in self.data["recipes"] if (r["pattern"] or r["tokens"]) == key]
+            rs = [r for r in self.data["recipes"] if r not in same]
+            if same:
+                recipe["uses"] = same[0].get("uses", 0)
             rs.append(recipe)
             rs.sort(key=lambda r: (r.get("fails", 0) < MAX_FAILS, r.get("last_ok") or r.get("created", 0)))
             self.data["recipes"] = rs[-MAX_RECIPES:]
             self._save()
+            self._prune()
         return True
 
     def was_wrong(self, recipe_id: str):
@@ -391,22 +222,23 @@ class Recipes:
 
     def forget(self, recipe_id: str) -> bool:
         with self.lock:
-            n = len(self.data["recipes"])
-            self.data["recipes"] = [r for r in self.data["recipes"] if r["id"] != recipe_id]
-            if len(self.data["recipes"]) != n:
-                self._save()
-            return len(self.data["recipes"]) != n
+            kept = [r for r in self.data["recipes"] if r["id"] != recipe_id]
+            if len(kept) == len(self.data["recipes"]):
+                return False
+            self.data["recipes"] = kept
+            self._save()
+            return True
 
     def match(self, request: str) -> tuple[dict, dict] | None:
         """(recipe, slot values) for a request that clearly asks for a saved task, else None."""
         req = clean(request)
         if not req:
             return None
-        toks, risky_req, best = tokens(req), safety.risky(request), None
+        toks, best = tokens(req), None
         with self.lock:
             for r in self.data["recipes"]:
                 fails = r.get("fails", 0)
-                if fails >= MAX_FAILS or (risky_req and not r.get("confirm")):
+                if fails >= MAX_FAILS:
                     continue
                 slots = {}
                 if r["pattern"]:
@@ -423,7 +255,7 @@ class Recipes:
                     best = (rank, copy.deepcopy(r), slots)
         return (best[1], best[2]) if best else None
 
-    def _result(self, recipe: dict, ok: bool, msg: str, view: str, count: bool = True) -> tuple[bool, str]:
+    def _result(self, recipe: dict, ok: bool, msg: str, view: str, count: bool = True, whole: bool = False) -> Replayed:
         with self.lock:
             r = next((x for x in self.data["recipes"] if x["id"] == recipe["id"]), None)
             if r is not None:
@@ -433,13 +265,58 @@ class Recipes:
                 elif count:
                     r["fails"] = r.get("fails", 0) + 1
                 self._save()
+            self._prune()
         head = "Replayed a saved recipe: " if ok else "A saved recipe stopped: "
-        return ok, head + msg + ("\n\nNow:\n" + view if view else "")
+        return Replayed(ok, head + msg + ("\n\nNow:\n" + view if view else ""), ok and whole)
+
+    # ------------------------------------------------------------------ offering to the model
+    def offer(self, where: str, request: str, view: str) -> tuple[str, str] | None:
+        """(recipe id, text for the model) when a saved routine for this app or site has a goal close to the request:
+        its steps as one act call, every step with an expect, so the call stops at the first step that no longer fits
+        and the model takes over from that view. The first screen's steps carry element ids from `view`; the rest
+        name their controls by words (act's `then`). None when nothing fits or the first step does not resolve."""
+        where, req = str(where or "").strip().lower(), clean(request)
+        words_ = goal_words(req)
+        if not where or not words_:
+            return None
+        now = time.time() - MAX_IDLE_S
+        with self.lock:
+            cands = [copy.deepcopy(r) for r in self.data["recipes"]
+                     if r.get("where") == where and r.get("fails", 0) < MAX_FAILS and similar(words_, r.get("goal", ""))
+                     and max(r.get("last_ok") or 0, r.get("created") or 0) >= now]
+        cands.sort(key=lambda r: (r.get("uses", 0), r.get("last_ok", 0.0)), reverse=True)
+        parsed = parse_view(view)
+        for r in cands:
+            slots = {}
+            if r.get("pattern"):
+                m = re.match(r["pattern"], req, re.I | re.S)
+                slots = {n: v.strip(" ,;:\"'") for n, v in zip(r["slots"], m.groups())} if m else {
+                    n: f"<{n} from the request>" for n in r["slots"]}
+            text = _offer_text(r, slots, parsed)
+            if text:
+                return r["id"], text
+        return None
+
+    def offer_result(self, recipe_id: str, ok: bool):
+        """The task an offered routine was shown for ended: checked and done counts as a use that worked, anything
+        else as a failure; two in a row and the routine expires."""
+        with self.lock:
+            r = next((x for x in self.data["recipes"] if x["id"] == recipe_id), None)
+            if r is None:
+                return
+            r["uses"] = r.get("uses", 0) + 1
+            if ok:
+                r["fails"], r["last_ok"] = 0, time.time()
+            else:
+                r["fails"] = r.get("fails", 0) + 1
+            self._save()
+            self._prune()
 
     # ------------------------------------------------------------------ replaying
-    def replay(self, recipe: dict, slots: dict, hands) -> tuple[bool, str]:
-        """Run a recipe with hands.see()/hands.act(). (True, log) when every step ran and checked out;
-        (False, log) means the model takes over from the view at the end of the log."""
+    def replay(self, recipe: dict, slots: dict, hands) -> Replayed:
+        """Run a recipe with hands.see()/hands.act(). ok when every step ran and checked out, and whole when that
+        was the whole request (no step left for a yes or a hand-over); else the model takes over from the view at the
+        end of the text."""
         steps, log, i, looked = recipe["steps"], [], 0, False
         app = steps[0].get("app", "")
         try:
@@ -474,12 +351,11 @@ class Recipes:
             except Exception as e:
                 return self._result(recipe, False, "; ".join(log + [str(e)]), view,
                                     count=type(e).__name__ not in NOT_COUNTED)
-            head, _, now = str(res).partition("\n\nNow:\n")
-            log.append(head.removeprefix("Done: "))
-            low = head.lower()
-            if head.startswith("Stopped:"):
+            now = res.view or ""
+            log.append(res.body if res.lead == act_result.DONE else res.head)
+            if res.status == "stopped":
                 return self._result(recipe, False, "; ".join(log), now, count=False)
-            if any(m in low for m in MARKERS):
+            if res.failed:                               # a step broke off or did not do what it should
                 return self._result(recipe, False, "; ".join(log), now)
             i = j
             view = now or (hands.see(app) if i < len(steps) else "")
@@ -490,7 +366,51 @@ class Recipes:
             msg += f". Not done yet: I stopped before {recipe['confirm']}; ask the user before doing it."
         elif recipe.get("handoff"):
             msg += f". Not done yet: the next step is {recipe['handoff']}; look at the screen and continue."
-        return self._result(recipe, True, msg, view)
+        return self._result(recipe, True, msg, view, whole=not (recipe.get("confirm") or recipe.get("handoff")))
+
+
+def _offer_text(r: dict, slots: dict, parsed: dict) -> str:
+    """The saved steps of `r` as the model's act call, or "" when its first step does not fit this view."""
+    steps, first, then, i = r["steps"], [], [], 0
+    app = steps[0].get("app", "")
+    while i < len(steps) and (i == 0 or not (steps[i].get("new_view") or steps[i].get("app", "") != app)):
+        st = steps[i]
+        if st["do"] == "plan" or not ctx_ok(st.get("ctx"), parsed["ctx"]):
+            break
+        s, _why = _concrete(st, parsed, slots)
+        if s is None:
+            break
+        s.pop("label", None)
+        if st.get("expect"):
+            s["expect"] = st["expect"]
+        first.append(s)
+        i += 1
+    if not first:
+        return ""
+    for st in steps[i:]:
+        if st["do"] == "plan" or st.get("secret"):
+            break
+        s = {k: st[k] for k in KEEP if k in st}
+        if st.get("slot"):
+            s["text"] = slots.get(st["slot"], f"<{st['slot']} from the request>")
+        if (st.get("target") or {}).get("label"):
+            s["target"] = st["target"]["label"]
+        if st.get("expect"):
+            s["expect"] = st["expect"]
+        then.append(s)
+    call = {"steps": first, **({"then": then} if then else {})}
+    lines = [f"A saved routine from an earlier checked task here ('{r['request']}') fits this one. If it does, send it as one "
+             "act call; every step has an expect, so the call stops at the first step that no longer fits and you go on "
+             "from the view it returns. Change anything that is not the same this time:", json.dumps(call, ensure_ascii=False)]
+    if any("<" in str(s.get("text", "")) for s in first + then):
+        lines.append("A <sN from the request> is a value to take from the request.")
+    if r.get("failed"):
+        lines.append("These did not work on the way, skip them: " + "; ".join(r["failed"]) + ".")
+    if r.get("confirm"):
+        lines.append(f"It stops before {r['confirm']}: ask the user before doing that.")
+    elif r.get("handoff"):
+        lines.append(f"Its last step is not saved: {r['handoff']}.")
+    return "\n".join(lines)[:3000]
 
 
 def _concrete(st: dict, parsed: dict, slots: dict) -> tuple[dict | None, str]:
@@ -507,7 +427,7 @@ def _concrete(st: dict, parsed: dict, slots: dict) -> tuple[dict | None, str]:
         el = resolve(t, parsed["els"])
         if el is None:
             return None, f"could not find one clear {t['role']} {t['label']!r}"
-        if st["do"] == "type" and (el["secret"] or safety.PASSWORD_FIELD.search(el["label"])):
+        if st["do"] == "type" and el["secret"]:
             return None, "that field takes a password"
         s.update(id=el["id"], label=el["label"])
     elif st["do"] == "type" and parsed["focus_secret"]:

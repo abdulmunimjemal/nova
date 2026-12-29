@@ -28,12 +28,11 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from novakit.safety import redact
+from novakit.core import autorelease
 
 COLS, ROWS = 256, 160
 DEFAULTS = {"fps": 4.0, "heartbeat_s": 1.0, "max_edge": 1280, "jpeg_quality": 70, "change_threshold": 6,
             "display": "front", "own_windows": False, "private_app": "", "hidden_apps": []}
-
-
 HURRY_FPS = 20.0         # just after an action; a check of the screen takes about 20 ms
 
 
@@ -392,7 +391,6 @@ class Capturer:
         self._display_id = None
         self.last_error: str | None = None
         self.refused: str | None = None
-        self.stats = {"grabs": 0, "kept": 0, "errors": 0}
         self._hurry_until = 0.0
         self._wake = threading.Event()
 
@@ -400,8 +398,9 @@ class Capturer:
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def capture_once(self) -> Frame | None:
-        cfg = {**DEFAULTS, **(self.cfg_fn() or {})}
+    def capture_once(self, cfg: dict | None = None) -> Frame | None:
+        """Grab one frame; keep it when it changed or the heartbeat is due. `cfg`: capture settings already read."""
+        cfg = cfg if cfg is not None else {**DEFAULTS, **(self.cfg_fn() or {})}
         d = self.display_fn()
         if not d:
             return None
@@ -411,7 +410,6 @@ class Capturer:
         size = fit_size(int(d["w"] * d.get("scale", 2.0)), int(d["h"] * d.get("scale", 2.0)), int(cfg["max_edge"]))
         t = self.clock()
         self.gate.threshold = int(cfg["change_threshold"])
-        self.stats["grabs"] += 1
         try:
             grid, jpeg, meta = self.backend.grab(d, cfg, size, want_jpeg=False)
         except CaptureRefused as e:
@@ -426,7 +424,6 @@ class Capturer:
             if newest is not None:
                 newest.meta["verified_t"] = t
             return None
-        self.stats["kept"] += 1
         if callable(jpeg):
             jpeg = jpeg()
         meta = {**meta, "display": d.get("id")}
@@ -436,14 +433,15 @@ class Capturer:
     def _run(self):
         while not self._stop.is_set():
             start = time.monotonic()
-            fps = 4.0
+            fps = DEFAULTS["fps"]
             try:
-                fps = float((self.cfg_fn() or {}).get("fps", DEFAULTS["fps"])) or 4.0
+                cfg = {**DEFAULTS, **(self.cfg_fn() or {})}     # read once per frame
+                fps = float(cfg["fps"] or DEFAULTS["fps"])
                 if start < self._hurry_until:
                     fps = max(fps, HURRY_FPS)
-                self.capture_once()
+                with autorelease.pool():           # each frame's window list and image are freed
+                    self.capture_once(cfg)
             except Exception as e:
-                self.stats["errors"] += 1
                 try:
                     self.last_error = redact.error_text(e, 160)
                 except Exception:

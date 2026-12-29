@@ -135,24 +135,6 @@ SCENES = [   # (name, caption)
 ]
 
 
-def capture(srv, url: str, target: Path, theme: str, budget_ms: int = 2500) -> bool:
-    exe = shots.chrome()
-    if not exe:
-        return False
-    prof = tempfile.mkdtemp(prefix="nova-shot-")
-    args = [exe, "--headless=new", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
-            "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
-            "--mute-audio", f"--window-size={W},{H}", f"--virtual-time-budget={budget_ms}", f"--screenshot={target}",
-            f"--blink-settings=preferredColorScheme={0 if theme == 'dark' else 1}", url]
-    try:
-        subprocess.run(args, capture_output=True, timeout=60)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    finally:
-        shutil.rmtree(prof, ignore_errors=True)
-    return target.exists() and target.stat().st_size > 0
-
-
 def pdf(pages: list[tuple[Path, Path, str]], out: Path) -> bool:
     """One PDF, one step per page (light and dark side by side), each with its caption."""
     exe = shots.chrome()
@@ -203,8 +185,8 @@ def main(argv=None) -> int:
             for theme in ("light", "dark"):
                 extra = _arrange(su, name)
                 target = out / f"{i:02d}-{name}-{theme}.png"
-                url = f"http://127.0.0.1:{srv.port}/setup.html?shot=1{extra}#token={srv.token}"
-                if capture(srv, url, target, theme):
+                url = uiserver.page_url(srv.port, srv.token, f"setup.html?shot=1{extra}")
+                if shots.render(url, target, (W, H), theme, 2500):
                     made.append(target)
                     print(target)
             if len(made) == 2:

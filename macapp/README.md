@@ -42,9 +42,11 @@ within 20 seconds, Nova starts the old menu bar by itself.
 
 It is the look of the old window (`novakit/ui/web/`), made native. When something changes, keep to this:
 
-- The floating mascot is never drawn again: `Panel/MascotPage.swift` shows `novakit/ui/overlay/nova.html` itself, copied
-  into the app by `build.sh`. Where it was dragged is in `overlay.json`, as before. The page draws at most 30 times a
-  second, 10 asleep, and rests while hidden.
+- The floating mascot looks and moves like `novakit/ui/overlay/nova.html`, drawn with Core Animation layers in
+  `Panel/Mascot*.swift`. No code of ours runs while it moves: a change works out the whole movement once, and steady
+  motion repeats on the render server. Where it was dragged is in `overlay.json`, as before.
+- `{"talk": {"in": s, "every": s, "levels": [...]}}` on the pipe is the loudness of the voice about to be heard; the
+  mouth follows it while the state is speaking.
 - The colours in `Look/Palette.swift` are those at the top of `style.css`. Titles are rounded. One accent colour.
 - Glass (`novaGlass`) is only for what floats over content: the toolbar, the talk pill, the box, the mascot's Stop button
   and the meeting windows. Content stands on calm surfaces, and glass never lies on glass. The purple lies on the glass
@@ -52,6 +54,8 @@ It is the look of the old window (`novakit/ui/web/`), made native. When somethin
 - It has to look right with Reduce Transparency, Increase Contrast and Reduce Motion, in light and dark.
 
 ## Look at it without Nova
+
+    NOVA_MASCOT_SHOTS=/tmp/mascot macapp/build.sh --test                  # pictures of the mascot, no window
 
     NOVA_DATA_DIR=/tmp/nv .venv/bin/python -m novakit.ui.server --fake
     NOVA_DATA_DIR=/tmp/nv macapp/build/Nova.app/Contents/MacOS/Nova --shot --open --section tasks --appearance dark

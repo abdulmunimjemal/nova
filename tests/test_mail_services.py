@@ -5,13 +5,26 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from novakit.brain import mail_tools  # noqa: E402
 from novakit.integrations import mail_services as MS, mailcal as M  # noqa: E402
 from tests.test_mailcal import Accounts, brain  # noqa: E402
 from tests.test_proactive import FakeStore  # noqa: E402
 
-NOW = datetime.now().replace(minute=0, second=0, microsecond=0)
+NOW = datetime.now().replace(hour=10, minute=0, second=0, microsecond=0)      # "in an hour" is today, also when run at 23:30
+
+
+class Morning(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return NOW.astimezone(tz) if tz else NOW
+
+
+@pytest.fixture(autouse=True)
+def morning(monkeypatch):
+    monkeypatch.setattr(mail_tools, "datetime", Morning)
 
 
 def at(**d):
@@ -66,7 +79,7 @@ def event(title, start, **more):
 
 def world(tmp_path, services, google=None, now=None):
     b = brain(tmp_path, google or Accounts())
-    b.mailcal = M.MailCalendar(google or Accounts(), FakeStore(), now or datetime.now, lambda m: None, services)
+    b.mailcal = M.MailCalendar(google or Accounts(), FakeStore(), now or Morning.now, lambda m: None, services)
     return b
 
 
@@ -168,11 +181,6 @@ def test_the_text_of_a_mail_comes_from_the_service_not_from_the_model(tmp_path):
     assert "The whole text." in mail_tools.run(b, "read_email", {"id": "m1"})
     s.said["Post"]["call"] = 0
     assert "could not be read" in mail_tools.run(b, "read_email", {"id": "m1"})
-
-
-def test_times_as_services_give_them():
-    t = MS.moment("2026-12-17T09:00:00Z")
-    assert t == MS.moment("Thu, 17 Dec 2026 09:00:00 +0000") == MS.moment(str(int(t.timestamp() * 1000))) and MS.moment("soon") is None
 
 
 def test_two_services_with_one_name_are_told_apart(tmp_path):

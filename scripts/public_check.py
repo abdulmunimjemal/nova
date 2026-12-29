@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 from novakit.core import paths  # noqa: E402
 from novakit.safety.secret_scan import secrets_in  # noqa: E402
-from novakit.setup.update import tracked  # noqa: E402
+from novakit.setup.update_release import tracked
 
 # Words that must not be in the tree (people, companies, projects) are the maintainer's own list, and so not in the tree
 # either: the variable NOVA_PRIVATE_WORDS (in CI a secret), or this file. One a line: "word" is a whole word in any case,

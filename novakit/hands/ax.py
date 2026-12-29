@@ -132,6 +132,18 @@ def frame_of(d: dict) -> dict | None:
     return {"x": p[0], "y": p[1], "w": s[0], "h": s[1]}
 
 
+def selected_range(el) -> tuple[int, int] | None:
+    """(start, length) of a text element's selection in UTF-16 units, or None when it does not say."""
+    raw = attr(el, "AXSelectedTextRange")
+    if raw is None:
+        return None
+    try:
+        ok, r = A.AXValueGetValue(raw, A.kAXValueCFRangeType, None)
+        return (int(r[0]), int(r[1])) if ok else None
+    except Exception:
+        return None
+
+
 def pid_of(el) -> int | None:
     try:
         err, pid = A.AXUIElementGetPid(el, None)
@@ -152,17 +164,16 @@ def best_name(title: str, label: str, placeholder: str = "", help_: str = "") ->
     return ""
 
 
-def is_dialog(role: str, subrole: str) -> bool:
-    return role in ("AXSheet", "AXDialog") or subrole in (
-        "AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog"
-    )
-
-
 def layer_of(role: str, subrole: str) -> str | None:
     """ElementContext.layer: what opens on top for a moment (listed first)."""
     return {"AXMenu": "menu", "AXPopover": "popover", "AXSheet": "sheet", "AXDialog": "dialog"}.get(role) or (
         "dialog" if subrole in ("AXDialog", "AXSystemDialog", "AXApplicationDialog", "AXApplicationAlertDialog") else None
     )
+
+
+def is_dialog(role: str, subrole: str) -> bool:
+    """A sheet or dialog: a layer that asks something (a menu or popover does not)."""
+    return layer_of(role, subrole) in ("sheet", "dialog")
 
 
 def children(el, d: dict | None = None) -> list:

@@ -28,8 +28,6 @@ strip -x "$NEW/Contents/MacOS/Nova" 2>/dev/null || true
 ICON="$(find "$ROOT/assets/icon" -name '*.icns' -print -quit)"
 if [ -n "$ICON" ]; then cp "$ICON" "$NEW/Contents/Resources/Nova.icns"; fi
 
-cp "$ROOT/novakit/ui/overlay/nova.html" "$NEW/Contents/Resources/"     # the mascot: one drawing for both overlays
-
 cat > "$NEW/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

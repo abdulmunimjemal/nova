@@ -11,7 +11,7 @@ tests in `tests/test_ui_server.py`.
 | `routes.py` | Which backend call answers which `/api/` path. |
 | `backend.py`, `backend_app.py` | `Backend`: the data, the edits and the live updates; then the menu bar box, the Settings panel, permissions, History and updates. |
 | `api_shapes.py`, `settings_view.py` | The JSON shapes the window reads; the settings as the window shows and edits them. |
-| `window_edits.py`, `api_errors.py`, `update_notice.py` | Plain words for an edit that did not go through; the API's errors; the "new version" notice. |
+| `api_errors.py`, `update_notice.py` | The API's errors; the "new version" notice. |
 | `web/` | The Nova window: Thread, Today, Tasks, Memory, Skills, Rules and schedule. Plain HTML, CSS and JS. No build step, no CDN. |
 | `menubar.py` | Menu bar sparkle with Open Nova, Morning brief now, Pause or Resume listening, Quit Nova. Opens a native window (NSWindow, sidebar vibrancy, WKWebView). |
 | `control.py` | Unix socket line protocol. `ControlServer(handler).start()` for Nova, `send(cmd)` for clients. |

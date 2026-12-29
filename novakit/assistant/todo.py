@@ -1,15 +1,11 @@
-"""Nova's built-in to-do list: spoken times, fuzzy matching by name, and reminders.
+"""Reminders for the to-do list, and the spoken times they use.
 
-Items live in the store's tasks table (the same list the Nova window shows). Nova asks
-"when do you want it?" for items with no time, reminds at the due time, and asks once more
-the next day if an item is still open ("done, move it, or drop it?").
+Items live in the store's tasks table (the same list the Nova window shows; the model's tasks tool adds and changes
+them). Nova reminds at the due time, and asks once more the next day if an item is still open ("done, move it, or
+drop it?").
 """
 from __future__ import annotations
 
-import difflib
-import re
-import threading
-import time
 from datetime import datetime, timedelta
 
 OPEN = ("active", "waiting_on_user")
@@ -54,61 +50,12 @@ class Todo:
     def open_items(self) -> list[dict]:
         return [t for t in self.store.list_tasks() if t.get("status") in OPEN]
 
-    def add(self, title: str, due: datetime | None = None) -> int:
-        title = title.strip().rstrip(".")
-        title = title[:1].upper() + title[1:]
-        return self.store.add_task(title, source="voice", due_at=iso(due) if due else None)
-
-    def find(self, query: str) -> dict | None:
-        q = re.sub(r"\b(?:the|my|a|an|task|todo|item|thing|one|to|about)\b", " ", query.lower())
-        q = re.sub(r"\s+", " ", q).strip()
-        if not q:
-            return None
-        best, score = None, 0.0
-        qw = set(q.split())
-        for t in self.open_items():
-            title = t["title"].lower()
-            tw = set(re.findall(r"[a-z0-9]+", title))
-            overlap = len(qw & tw) / max(1, len(qw))
-            s = max(difflib.SequenceMatcher(None, q, title).ratio(), overlap * 0.95)
-            if q in title:
-                s = max(s, 0.9)
-            if s > score:
-                best, score = t, s
-        return best if score >= 0.55 else None
-
     def set_due(self, tid: int, due: datetime | None):
+        """A new due time: it reminds again at that time."""
         self.store.update_task(tid, due_at=iso(due) if due else None)
-        self._clear_reminded(tid)
-
-    def done(self, tid: int):
-        self.store.update_task(tid, status="done")
-
-    def drop(self, tid: int):
-        self.store.update_task(tid, status="dropped")
-
-    def _clear_reminded(self, tid):
         r = self.store.get_state("todo_reminded", {}) or {}
-        if str(tid) in r:
-            r.pop(str(tid))
+        if r.pop(str(tid), None) is not None:
             self.store.set_state("todo_reminded", r)
-
-    def spoken_list(self, limit: int = 6) -> str:
-        items = self.open_items()
-        if not items:
-            return "Your to-do list is empty."
-        now = datetime.now()
-        items.sort(key=lambda t: (to_dt(t.get("due_at")) or datetime.max))
-        overdue = [t for t in items if (to_dt(t.get("due_at")) or datetime.max) < now]
-        parts = []
-        for t in items[:limit]:
-            d = to_dt(t.get("due_at"))
-            parts.append(t["title"] + ("" if not d else (", overdue" if d < now else f", {say_when(d, now)}")))
-        head = f"You have {len(items)} thing{'s' if len(items) != 1 else ''}"
-        if overdue:
-            head += f", {len(overdue)} overdue"
-        more = f", and {len(items) - limit} more" if len(items) > limit else ""
-        return f"{head}: " + "; ".join(parts) + more + "."
 
     # ---- reminders -------------------------------------------------------------------------
     def _next(self, t: dict, reminded: dict):
@@ -117,9 +64,8 @@ class Todo:
         if not d:
             return None
         last = reminded.get(str(t["id"]))
-        stage = (last or {}).get("stage", 0) if isinstance(last, dict) else 0
-        if (last or {}).get("due") != t.get("due_at"):
-            stage = 0
+        last = last if isinstance(last, dict) else {}
+        stage = last.get("stage", 0) if last.get("due") == t.get("due_at") else 0     # a new due time starts over
         if stage == 0:
             return 0, d, f"Reminder: {t['title']}. Done, snooze, or drop it?"
         if stage == 1:
@@ -127,8 +73,9 @@ class Todo:
                                                 "move it, or drop it?")
         return None
 
-    def due_reminders(self, now: datetime | None = None, held=None) -> list[tuple[dict, str]]:
-        """Items that need a nudge now, each once: at the due time, then once a day later if still open.
+    def due_reminders(self, now: datetime | None = None, held=None) -> list[tuple[dict, str, bool]]:
+        """(item, words, asked) for each item that needs a nudge now, each once: at the due time (asked: the time the user
+        chose), then once a day later if still open.
         held(when) -> True: it came due while the Mac slept or Nova was off; the catch-up says it, not this."""
         now = now or datetime.now()
         reminded = self.store.get_state("todo_reminded", {}) or {}
@@ -143,7 +90,7 @@ class Todo:
                 continue
             reminded[str(t["id"])] = {"stage": stage + 1, "due": t.get("due_at"), "at": iso(now)}
             changed = True
-            out.append((t, text))
+            out.append((t, text, stage == 0))      # the first is at the time the user chose: it rings in quiet hours
         if changed:
             self.store.set_state("todo_reminded", reminded)
         return out
@@ -172,23 +119,21 @@ class Todo:
 
 
 class Reminders:
-    """Background loop: calls on_due(task, text) when an item is due. held: see Todo.due_reminders."""
+    """Background loop: calls on_due(task, text, asked) when an item is due (asked: at the time the user chose, not a
+    later nudge). held: see Todo.due_reminders."""
 
     def __init__(self, todo: Todo, on_due, every_s: float = 15.0, held=None):
         self.todo, self.on_due, self.every_s, self.held = todo, on_due, every_s, held
-        self._stop = threading.Event()
+        self._job = None
 
-    def start(self):
-        threading.Thread(target=self._loop, daemon=True, name="todo-reminders").start()
+    def start(self, clock):
+        self._job = clock.every("to-do reminders", self.every_s, self.tick)
         return self
 
     def stop(self):
-        self._stop.set()
+        if self._job is not None:
+            self._job.cancel()
 
-    def _loop(self):
-        while not self._stop.wait(self.every_s):
-            try:
-                for t, text in self.todo.due_reminders(held=self.held):
-                    self.on_due(t, text)
-            except Exception:
-                time.sleep(5)
+    def tick(self):
+        for t, text, asked in self.todo.due_reminders(held=self.held):
+            self.on_due(t, text, asked)

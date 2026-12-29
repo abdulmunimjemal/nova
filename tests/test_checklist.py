@@ -3,8 +3,13 @@ import threading
 import time
 from types import SimpleNamespace
 
-from novakit.hands import worktasks
+from novakit.brain.decide import decide as dq
 from novakit.hands import screen_run
+from novakit.hands import screen_run_base as SRB
+from novakit.hands import verify
+from novakit.hands import worktasks
+
+Mixin = screen_run.ScreenRunMixin
 
 
 def store():
@@ -13,8 +18,8 @@ def store():
 
 def test_plan_makes_every_item_in_order_and_done_moves_on():
     s = store()
-    out = s.run_tool({"action": "plan", "items": ["reply to Sam", "book the room", "reply to Sam", " "]})
-    assert "Checklist of 2 items" in out
+    s.run_tool({"action": "plan", "items": ["reply to Sam", "book the room", "reply to Sam", " "]})
+    assert [t.title for t in s.list()] == ["reply to Sam", "book the room"]       # repeats and blanks left out
     assert s.active().title == "reply to Sam" and s.open_count() == 2
     s.run_tool({"action": "done"})
     assert s.active().title == "book the room"
@@ -32,36 +37,28 @@ def test_a_thousand_items_and_the_context_stays_short():
 def test_clear_drops_the_rest():
     s = store()
     s.plan(["a", "b", "c"])
-    assert s.run_tool({"action": "clear"}) == "Cleared 3 open items."
-    assert s.open_count() == 0
-
-
-def _find_method(name):
-    for v in vars(screen_run).values():
-        if isinstance(v, type) and name in vars(v):
-            return vars(v)[name]
-    raise AssertionError(name)
+    s.run_tool({"action": "clear"})
+    assert s.open_count() == 0 and s.active() is None and s.done_count() == 3
 
 
 def test_carry_on_while_items_are_left_then_give_up_without_progress():
     ws = store()
-    run = SimpleNamespace(checklist=True)
+    run = verify.TaskRun("one and two")
+    run.checklist = True
     ws.plan(["one", "two"])
-    left = _find_method("checklist_left")
     obj = SimpleNamespace(run=run, worktasks=ws)
-    assert "2 items still open" in left(obj) and "#1 one" in left(obj)
-    assert left(obj) and left(obj) is None            # three nudges with no item done: stop nudging
+    assert all("#1 one" in Mixin.checklist_left(obj) for _ in range(3))   # the next item is named
+    assert Mixin.checklist_left(obj) is None           # three nudges with no item done: stop nudging
     ws.done()
-    assert "1 item still open" in left(obj)           # progress: nudging starts again
+    assert "#2 two" in Mixin.checklist_left(obj)       # progress: nudging starts again
     ws.done()
-    assert left(obj) is None
+    assert Mixin.checklist_left(obj) is None
 
 
 def test_no_checklist_this_exchange_no_nudge():
     ws = store()
     ws.plan(["old item"])
-    left = _find_method("checklist_left")
-    assert left(SimpleNamespace(run=SimpleNamespace(checklist=False), worktasks=ws)) is None
+    assert Mixin.checklist_left(SimpleNamespace(run=verify.TaskRun("x"), worktasks=ws)) is None
 
 
 def _feed(q, items):
@@ -80,16 +77,23 @@ def _drain(q):
 
 
 def test_quiet_round_drops_narration_before_a_move():
-    said = []
     result = {"message": SimpleNamespace(stop_reason="tool_use")}
-    q = screen_run.QuietQueue(None, result, log=said.append)
-    _feed(q, ["Placing X in the corner."])
-    assert _drain(q) == [] and "narration" in said[0]
+    q = SRB.quiet_gate(None, result)
+    marker = object()
+    _feed(q, ["Placing X in the corner.", marker])
+    assert _drain(q) == [marker]                       # the words are dropped, markers still pass
+
+
+def test_a_closing_reply_that_gives_up_is_held_back():
+    result = {"message": SimpleNamespace(stop_reason="end_turn")}
+    q = SRB.quiet_gate(None, result, push=lambda words: "cannot" in words)
+    _feed(q, ["I cannot do that."])
+    assert _drain(q) == [] and result["pushed"]
 
 
 def test_quiet_round_says_the_closing_reply():
     result = {}
-    q = screen_run.QuietQueue(None, result)
+    q = SRB.quiet_gate(None, result)
 
     def produce():
         q.put("I won, three in a row.")
@@ -99,23 +103,23 @@ def test_quiet_round_says_the_closing_reply():
     assert _drain(q) == ["I won, three in a row."]
 
 
+class Working(Mixin):
+    """Just enough of a Brain for the quick "is this for me?" check while a task runs."""
+
+    def __init__(self, p, check=True):
+        self.run, self.nova, self._srlog = verify.TaskRun("play tic tac toe"), None, lambda *a: None
+        self.decider = dq.FakeDecider({"addressed_to_agent": p})
+        self.check = check
+
+    def _cfg(self, group):
+        return {"addressed_check": self.check}
+
+
 def test_speech_while_working_needs_the_quick_check():
-    from novakit.brain.decide import decide as dq
-    method = _find_method("side_speech_for_me")
-
-    def brain(p):
-        return SimpleNamespace(run=SimpleNamespace(request="play tic tac toe"), nova=None,
-                               decider=dq.FakeDecider({"addressed_to_agent": p}), _srlog=lambda *a: None,
-                               _cfg=lambda g: {"addressed_check": True}, _fast_timeout=lambda: 2.0)
-    assert method(brain(0.1), "the river and the kitchen have a little bit of a lamp") is False
-    assert method(brain(0.9), "use the top row instead") is True
-
-
-def test_quiet_round_keeps_markers_that_are_not_words():
-    marker = object()
-    q = screen_run.QuietQueue(None, {"message": SimpleNamespace(stop_reason="tool_use")}, log=lambda *a: None)
-    _feed(q, [marker, "Taking the center."])
-    assert _drain(q) == [marker]
+    assert Working(0.1).side_speech_for_me("the river and the kitchen have a little bit of a lamp") is False
+    assert Working(0.9).side_speech_for_me("use the top row instead") is True
+    assert Working(None).side_speech_for_me("hm") is True               # no answer: it counts as for Nova
+    assert Working(0.1, check=False).side_speech_for_me("hm") is True   # the check is off
 
 
 def test_work_nobody_touched_for_hours_is_left_over():

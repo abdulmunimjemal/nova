@@ -9,6 +9,7 @@ from AppKit import NSApplicationDidChangeScreenParametersNotification
 from Foundation import NSNotificationCenter, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer
 from PyObjCTools import AppHelper
 
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.ui.overlay import drawkit as K
 from novakit.ui.overlay.chrome import Chrome
 from novakit.ui.overlay.companion_io import log
@@ -135,7 +136,7 @@ class Controller:
             case "typing":
                 self.cursor.typing(msg, t)
             case "highlight" | "circle" | "arrow":
-                self.cursor.mark(msg)
+                self.cursor.mark(msg, t)
             case "preview":
                 self.cursor.preview(msg)
             case "cancel_preview":

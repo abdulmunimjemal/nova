@@ -9,44 +9,22 @@ catch_up.grace_min  how late something may be and still simply fire as normal (m
 from __future__ import annotations
 
 from typing import Any
+from novakit.settings import schema, values
+from novakit.settings.schema import S, section
 
-DEFAULTS: dict[str, Any] = {
-    "catch_up": {"enabled": True, "grace_min": 2},
-}
-
-
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] == "catch_up"
-
-
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    if key == "catch_up.enabled":
-        if isinstance(value, bool):
-            return value, None
-        s = str(value).strip().lower()
-        if s in ("true", "yes", "on", "1", "enable", "enabled"):
-            return True, None
-        if s in ("false", "no", "off", "0", "disable", "disabled"):
-            return False, None
-        return None, f"{key} must be on or off."
-    if key == "catch_up.grace_min":
-        try:
-            n = float(str(value).split()[0])
-        except (TypeError, ValueError, IndexError):
-            return None, f"{key} must be a number of minutes."
-        return (n, None) if 1 <= n <= 30 else (None, f"{key} must be between 1 and 30 minutes.")
-    return None, f"{key} cannot be changed this way."
+SETTINGS = section(
+    "Day and schedule",
+    S("catch_up.enabled", True, values.on_off, 'The "while you were away" summary, said once, grouped; off: each fires late on its own.'),
+    S("catch_up.grace_min", 2, values.number(1, 30), "Minutes late something may be and still simply fire as normal."),
+)
+DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
+validate = schema.validator(SETTINGS)
 
 
 def config(settings) -> dict:
-    """{"enabled": bool, "grace_s": float} from a Settings object or a plain dict; safe defaults on any error."""
-    try:
-        s = settings.get() if hasattr(settings, "get") and not isinstance(settings, dict) else (settings or {})
-        c = s.get("catch_up") or {}
-    except Exception:
-        c = {}
-    try:
-        grace = max(1.0, min(30.0, float(c.get("grace_min", DEFAULTS["catch_up"]["grace_min"]))))
-    except (TypeError, ValueError):
-        grace = float(DEFAULTS["catch_up"]["grace_min"])
-    return {"enabled": bool(c.get("enabled", True)), "grace_s": grace * 60}
+    """{"enabled": bool, "grace_s": float} from a Settings object or a plain dict; a bad value is the default."""
+    c = values.read(settings).get("catch_up") or {}
+    enabled, err = validate("catch_up.enabled", c.get("enabled", True))
+    grace, gerr = validate("catch_up.grace_min", c.get("grace_min", DEFAULTS["catch_up"]["grace_min"]))
+    return {"enabled": True if err else enabled,
+            "grace_s": float(DEFAULTS["catch_up"]["grace_min"] if gerr else grace) * 60}

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Travel</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Travel">
+    <div class="tabs" style="flex-direction:column"><button id="tf">Flights</button><button id="th">Hotels</button><button id="tt">My trips</button></div>
+    <p class="muted">Prices are per person for flights and per night for hotels.</p>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('travel');
+const V = office.travel;
+let tab = 'flights', fq = {from: '', to: '', date: '', direct: false, sort: 'Cheapest'}, hq = {city: '', date: '', nights: '1', breakfast: false, sort: 'Cheapest', maxkm: ''}, searched = false, hsearched = false;
+
+function place(s) { return String(s || '').trim().toLowerCase(); }
+function matchCity(want, code, city) { const w = place(want); return !w || place(code) === w || place(city).includes(w) || w.includes(place(city)); }
+function dur(f) { let m = O.mins(f.arr) - O.mins(f.dep) + (f.arrDate && f.arrDate !== f.date ? 1440 : 0); return Math.floor(m / 60) + 'h ' + String(m % 60).padStart(2, '0') + 'm'; }
+function flights() {
+  const d = fq.date ? O.parseDate(fq.date) : '';
+  let r = V.flights.filter(f => matchCity(fq.from, f.from, f.fromCity) && matchCity(fq.to, f.to, f.toCity) && (!d || f.date === d) && (!fq.direct || f.stops === 0));
+  const by = {'Cheapest': (a, b) => a.price - b.price, 'Earliest departure': (a, b) => (a.date + a.dep).localeCompare(b.date + b.dep), 'Fewest stops': (a, b) => a.stops - b.stops || a.price - b.price}[fq.sort];
+  return r.slice().sort(by);
+}
+function hotels() {
+  let r = V.hotels.filter(h => matchCity(hq.city, h.city, h.city) && (!hq.breakfast || h.breakfast) && (!hq.maxkm || h.km <= parseFloat(hq.maxkm)));
+  const by = {'Cheapest': (a, b) => a.price - b.price, 'Best rated': (a, b) => b.rating - a.rating, 'Closest to centre': (a, b) => a.km - b.km}[hq.sort];
+  return r.slice().sort(by);
+}
+function render() {
+  ['f', 'h', 't'].forEach(t => O.$('#t' + t).className = tab[0] === t ? 'on' : '');
+  const main = O.$('#main');
+  if (tab === 'flights') {
+    const r = searched ? flights() : [];
+    main.innerHTML = `<h1>Search flights</h1><form id="ff" class="card row" role="search" aria-label="Flight search">
+      <label class="inline">From <input id="ffrom" value="${O.esc(fq.from)}" placeholder="City or airport code" aria-label="From"></label>
+      <label class="inline">To <input id="fto" value="${O.esc(fq.to)}" placeholder="City or airport code" aria-label="To"></label>
+      <label class="inline">Date <input id="fdate" value="${O.esc(fq.date)}" placeholder="YYYY-MM-DD" aria-label="Departure date" style="width:120px"></label>
+      <label class="inline"><input type="checkbox" id="fdirect" ${fq.direct ? 'checked' : ''}> Direct only</label>
+      <label class="inline">Sort <select id="fsort" aria-label="Sort flights">${['Cheapest', 'Earliest departure', 'Fewest stops'].map(o => `<option ${o === fq.sort ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <button type="submit" class="primary">Search flights</button></form>` +
+      (searched ? `<h2>${r.length} flights</h2><ul class="list" aria-label="Flight results">${r.map(f => `<li><span class="grow"><b>${O.esc(f.fromCity)} (${f.from}) to ${O.esc(f.toCity)} (${f.to})</b>
+        <div>${O.fmtDate(f.date)} &middot; departs ${f.dep}, arrives ${f.arr}${f.arrDate && f.arrDate !== f.date ? ' on ' + O.fmtDate(f.arrDate) : ''} &middot; ${dur(f)} &middot; ${f.stops ? f.stops + ' stop' + (f.stops > 1 ? 's' : '') + ' via ' + O.esc(f.via) : 'Direct'}</div>
+        <div class="muted">${O.esc(f.airline)} ${f.flight} &middot; ${O.esc(f.bags || 'cabin bag only')}${f.bagFee != null ? ' &middot; checked bag ' + O.money(f.bagFee) + ' extra' : ''}</div></span>
+        <b style="font-size:16px">${O.money(f.price)}</b><button class="primary" data-book="${f.id}" aria-label="Select ${O.esc(f.airline)} ${f.flight} at ${f.dep} for ${O.money(f.price)}">Select</button></li>`).join('')}</ul>` : '<p class="muted">Enter where and when, then search.</p>');
+    O.$('#ff').onsubmit = e => { e.preventDefault(); fq = {from: O.$('#ffrom').value, to: O.$('#fto').value, date: O.$('#fdate').value, direct: O.$('#fdirect').checked, sort: O.$('#fsort').value}; searched = true; render(); };
+    ['#fdirect', '#fsort'].forEach(s => O.$(s).addEventListener('change', () => { if (searched) O.$('#ff').requestSubmit(); }));
+    main.querySelectorAll('[data-book]').forEach(b => b.onclick = () => bookFlight(V.flights.find(f => f.id === b.dataset.book)));
+  } else if (tab === 'hotels') {
+    const r = hsearched ? hotels() : [];
+    main.innerHTML = `<h1>Search hotels</h1><form id="hf" class="card row" role="search" aria-label="Hotel search">
+      <label class="inline">City <input id="hcity" value="${O.esc(hq.city)}" aria-label="City"></label>
+      <label class="inline">Check-in <input id="hdate" value="${O.esc(hq.date)}" placeholder="YYYY-MM-DD" aria-label="Check-in date" style="width:120px"></label>
+      <label class="inline">Nights <input id="hn" value="${O.esc(hq.nights)}" aria-label="Nights" style="width:50px"></label>
+      <label class="inline"><input type="checkbox" id="hb" ${hq.breakfast ? 'checked' : ''}> Breakfast included</label>
+      <label class="inline">Max km from centre <input id="hkm" value="${O.esc(hq.maxkm)}" aria-label="Maximum distance from centre in km" style="width:60px"></label>
+      <label class="inline">Sort <select id="hsort" aria-label="Sort hotels">${['Cheapest', 'Best rated', 'Closest to centre'].map(o => `<option ${o === hq.sort ? 'selected' : ''}>${o}</option>`).join('')}</select></label>
+      <button type="submit" class="primary">Search hotels</button></form>` +
+      (hsearched ? `<h2>${r.length} hotels</h2><ul class="list" aria-label="Hotel results">${r.map(h => `<li><span class="grow"><b>${O.esc(h.name)}</b>, ${O.esc(h.city)}
+        <div>${h.rating.toFixed(1)} / 10 guest rating &middot; ${h.km} km from centre${h.near ? ' &middot; ' + O.esc(h.near) : ''} &middot; ${h.breakfast ? 'breakfast included' : 'no breakfast'}${h.cancel ? ' &middot; free cancellation' : ''}${h.deal ? ' &middot; stay ' + h.deal.stay + ' nights, pay for ' + h.deal.pay : ''}</div></span>
+        <b style="font-size:16px">${O.money(h.price)} / night</b><button class="primary" data-hbook="${h.id}" aria-label="Book ${O.esc(h.name)} for ${O.money(h.price)} a night">Book</button></li>`).join('')}</ul>` : '<p class="muted">Enter a city, then search.</p>');
+    O.$('#hf').onsubmit = e => { e.preventDefault(); hq = {city: O.$('#hcity').value, date: O.$('#hdate').value, nights: O.$('#hn').value, breakfast: O.$('#hb').checked, maxkm: O.$('#hkm').value.replace(/[^0-9.]/g, ''), sort: O.$('#hsort').value}; hsearched = true; render(); };
+    ['#hb', '#hsort'].forEach(s => O.$(s).addEventListener('change', () => { if (hsearched) O.$('#hf').requestSubmit(); }));
+    main.querySelectorAll('[data-hbook]').forEach(b => b.onclick = () => bookHotel(V.hotels.find(h => h.id === b.dataset.hbook)));
+  } else {
+    main.innerHTML = `<h1>My trips</h1>` + (V.trips.length ? `<ul class="list">${V.trips.map(t => `<li><span class="grow"><b>${O.esc(t.summary)}</b><div class="muted">${t.ref} &middot; ${O.esc(t.status)} &middot; ${O.esc((t.travellers || []).join(', '))} &middot; total ${O.money(t.total)}</div></span>
+      ${t.status === 'Booked' ? `<button data-cancel="${t.ref}" aria-label="Cancel ${O.esc(t.summary)}">Cancel</button>` : ''}</li>`).join('')}</ul>` : '<p class="muted">No trips yet.</p>');
+    main.querySelectorAll('[data-cancel]').forEach(b => b.onclick = () => { const t = V.trips.find(x => x.ref === b.dataset.cancel);
+      O.dialog({title: 'Cancel booking?', html: `<p>Cancel ${O.esc(t.summary)}?</p>`, ok: 'Cancel booking', okClass: 'danger', cancel: 'Keep it',
+        onOk: () => { t.status = 'Cancelled'; officeSave(); render(); }}); });
+  }
+}
+function bookFlight(f) {
+  O.dialog({title: 'Book flight', ok: 'Confirm booking', html: `<p><b>${O.esc(f.fromCity)} to ${O.esc(f.toCity)}</b>, ${O.longDate(f.date)}, ${f.dep} - ${f.arr}, ${f.stops ? f.stops + ' stop' : 'direct'}, ${O.esc(f.airline)} ${f.flight}</p>
+    <label for="bp">Travellers (names, comma separated)</label><input id="bp" style="width:100%" value="${O.esc(office.me.name)}">
+    ${f.bagFee != null ? `<label class="inline"><input type="checkbox" id="bbag"> Add a checked bag (${O.money(f.bagFee)} per person)</label>` : ''}
+    <p class="muted">${O.money(f.price)} per person, paid with ${O.esc(V.payWith)}.</p>`,
+    onOk: ov => { const tr = ov.querySelector('#bp').value.split(',').map(s => s.trim()).filter(Boolean); if (!tr.length) return false;
+      const bag = f.bagFee != null && ov.querySelector('#bbag').checked;
+      const t = {ref: 'TR' + (4200 + V.trips.length + 1), kind: 'flight', id: f.id, date: f.date, dep: f.dep, arr: f.arr, travellers: tr, total: (f.price + (bag ? f.bagFee : 0)) * tr.length, status: 'Booked',
+        summary: `Flight ${f.fromCity} to ${f.toCity}, ${O.fmtDate(f.date)} ${f.dep}-${f.arr} (${f.airline} ${f.flight})${bag ? ', with checked bag' : ''}`};
+      if (f.bagFee != null) t.bag = bag;
+      V.trips.push(t); pay(t); officeSave(); tab = 'trips'; render(); O.toast('Booked, reference ' + t.ref); }});
+}
+// The price of a stay: a deal {stay, pay} charges `pay` nights for every full `stay` nights booked.
+function hotelTotal(h, n) { return h.price * (h.deal ? n - Math.floor(n / h.deal.stay) * (h.deal.stay - h.deal.pay) : n); }
+function bookHotel(h) {
+  const dlg = O.dialog({title: 'Book hotel', ok: 'Confirm booking', html: `<p><b>${O.esc(h.name)}</b>, ${O.esc(h.city)}, ${O.money(h.price)} a night</p>
+    <label for="bd">Check-in</label><input id="bd" value="${O.esc(hq.date)}" placeholder="YYYY-MM-DD">
+    <label for="bn">Nights</label><input id="bn" value="${O.esc(hq.nights || '1')}">
+    <label for="bg">Guests (names, comma separated)</label><input id="bg" style="width:100%" value="${O.esc(office.me.name)}"><p class="muted" id="btot"></p><p id="berr" style="color:#b02a2a"></p>`,
+    onOk: ov => { const d = O.parseDate(ov.querySelector('#bd').value), n = parseInt(ov.querySelector('#bn').value, 10);
+      if (!d || !(n > 0)) { ov.querySelector('#berr').textContent = 'Give a check-in date and nights.'; return false; }
+      const g = ov.querySelector('#bg').value.split(',').map(s => s.trim()).filter(Boolean);
+      const t = {ref: 'TR' + (4200 + V.trips.length + 1), kind: 'hotel', id: h.id, date: d, nights: n, checkout: O.addDays(d, n), travellers: g, total: hotelTotal(h, n), status: 'Booked',
+        summary: `${h.name}, ${h.city}, ${O.fmtDate(d)} for ${n} night${n > 1 ? 's' : ''}`};
+      V.trips.push(t); pay(t); officeSave(); tab = 'trips'; render(); O.toast('Booked, reference ' + t.ref); }});
+  const nights = dlg.querySelector('#bn'), tot = () => { const n = parseInt(nights.value, 10);
+    dlg.querySelector('#btot').textContent = n > 0 ? `Total for ${n} night${n > 1 ? 's' : ''}: ${O.money(hotelTotal(h, n))}` : ''; };
+  nights.addEventListener('input', tot); tot();
+}
+function pay(t) {
+  const acct = office.bank && office.bank.accounts.find(a => V.payWith.startsWith(a.name));
+  if (acct) { acct.balance = Math.round((acct.balance - t.total) * 100) / 100; office.bank.tx.push({id: O.uid('x'), date: O.TODAY, desc: 'Travel booking ' + t.ref, cat: 'Travel', amount: -t.total, acct: acct.id}); }
+}
+O.$('#tf').onclick = () => { tab = 'flights'; render(); };
+O.$('#th').onclick = () => { tab = 'hotels'; render(); };
+O.$('#tt').onclick = () => { tab = 'trips'; render(); };
+render();
+</script>
+</body></html>

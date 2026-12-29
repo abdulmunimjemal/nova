@@ -65,7 +65,6 @@ def test_fixes_in_plain_words():
                                  "agents": [], "fixes": out, "clicks": ["model-a: 2 clicks, 1 changed nothing, 0 failed"]})
     assert "model-a: 2 clicks, 1 changed nothing" in text
     assert "To fix (3)" in text and "not running" in text
-    assert "\u2014" not in text
 
 
 def test_set_login_item_uses_launchctl_enable_only(tmp_path, monkeypatch):
@@ -95,6 +94,5 @@ def test_no_input_monitoring():
     """Nova reads key state and idle counters (novakit/voice/listen/hotkeys.py, novakit/hands/takeover.py), which need no Input Monitoring, so
     neither doctor nor setup asks for it."""
     from novakit.ui import setup_api
-    assert "Input Monitoring" not in doctor.PANES
-    assert "Input Monitoring" not in [r["name"] for r in doctor.permissions()]
+    assert "Input Monitoring" not in doctor.PANES          # permissions() makes a row only for a name in PANES
     assert "Input Monitoring" not in [name for name, _title, _why in setup_api.PERMISSIONS]

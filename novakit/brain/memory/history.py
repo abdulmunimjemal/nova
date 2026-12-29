@@ -13,7 +13,9 @@ The six clocks for one action (milliseconds), as Nova measures them:
   app_response  input posted -> the app settled (page load or a short settle)
   feedback      app settled -> the next model request that includes the result
 `line` (tool call start -> complete: how long the model took to write it) and `total` (observation start ->
-posted) are recorded too, like Freefall.
+posted) are recorded too, like Freefall. Observation is split three ways, to see where it goes: `view_tools` (view
+read -> the last tool of that round done: checks after the view and other tools), `view_reply` (view read -> the
+model's reply that started it fully written) and `round_prep` (last tool done -> next request sent).
 
 Nothing here posts input. Nova installs it with one call, instrument(nova), which wraps a few methods on the
 running instances (archive, converse, the model stream, run_tool, settle and the view readers).
@@ -30,13 +32,18 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
+from novakit.brain.memory.words import ScrubReport
 from novakit.core import paths
+from novakit.brain.memory.history_steps import (
+    ActionTiming,
+    clip,
+    describe_tool,
+    outcome_of,
+    redact_input,
+    timing_table,
+)
 
-CLOCKS = ("observation", "transport", "inference", "dispatch", "app_response", "feedback")
-CLOCK_NAMES = {"observation": "See", "transport": "Send", "inference": "Think", "dispatch": "Act",
-               "app_response": "App", "feedback": "Check"}
 KEEP_TASKS = 200            # Freefall keeps the newest 200 finished records
 MAX_STEPS = 400             # per task, so one runaway task cannot grow without end
 READ_ONLY_TOOLS = {"see", "look", "inspect", "spotlight", "recent_activity", "check_email", "read_email", "calendar"}
@@ -47,175 +54,6 @@ DRY_RUN_NOTE = ("[Dry run from History: plan this request and say in a few words
 
 def data_dir() -> Path:
     return paths.data_dir()
-
-
-def ms(a: float | None, b: float | None) -> float | None:
-    if a is None or b is None:
-        return None
-    return round((b - a) * 1000.0, 1)
-
-
-@dataclass
-class ActionTiming:
-    """Monotonic marks (seconds, time.perf_counter) for one action. Derived ms via clocks()."""
-    turn: int
-    index: int
-    command: str
-    frame_t: float | None = None
-    request_t: float | None = None
-    headers_t: float | None = None
-    line_start_t: float | None = None
-    line_done_t: float | None = None
-    dispatched_t: float | None = None
-    app_response_t: float | None = None
-    feedback_t: float | None = None
-    waited_ms: float | None = None          # time spent waiting for the user (an approval)
-    extra: dict = field(default_factory=dict)
-
-    def clocks(self) -> dict[str, float | None]:
-        headers = self.headers_t if self.headers_t is not None else self.request_t
-        return {
-            "observation": ms(self.frame_t, self.request_t),
-            "transport": ms(self.request_t, self.headers_t),
-            "inference": ms(headers, self.line_start_t),
-            "dispatch": ms(self.line_done_t, self.dispatched_t),
-            "app_response": ms(self.dispatched_t, self.app_response_t),
-            "feedback": ms(self.app_response_t, self.feedback_t),
-            "line": ms(self.line_start_t, self.line_done_t),
-            "total": ms(self.frame_t if self.frame_t is not None else self.request_t,
-                        self.app_response_t if self.app_response_t is not None else self.dispatched_t),
-        }
-
-
-def timing_table(rows: list[dict]) -> str:
-    """Freefall's timing table. rows: dicts with turn, index, command and a clocks dict."""
-    cols = ["observation", "transport", "inference", "line", "dispatch", "app_response", "feedback", "total"]
-    short = ["obs", "net", "inf", "line", "disp", "app", "fb", "total"]
-    head = f"{'#':>5}  {'command':<34}" + "".join(f"{s:>7}" for s in short)
-    out = [head, "-" * len(head)]
-    for t in rows:
-        c = t.get("clocks") or {}
-        cells = "".join(f"{'-' if c.get(k) is None else format(c[k], '.0f'):>7}" for k in cols)
-        cmd = str(t.get("command") or "")
-        cmd = cmd if len(cmd) <= 34 else cmd[:31] + "..."
-        out.append(f"{t.get('turn', 0)}.{t.get('index', 0):<3}  {cmd:<34}{cells}")
-    return "\n".join(out)
-
-
-# ------------------------------------------------------------------ describing steps in plain words
-def _clip(s, n=40) -> str:
-    s = " ".join(str(s or "").split())
-    return s if len(s) <= n else s[: n - 1] + "..."
-
-
-def describe_step(step: dict, keep_text: bool = False) -> str:
-    """One act step in plain words, e.g. 'Click e12', 'Type 14 characters into e5', 'Press cmd+s'."""
-    if not isinstance(step, dict):
-        return "Unknown step"
-    do = str(step.get("do") or step.get("action") or "").lower()
-    target = str(step.get("id") or "")
-    on = f" {target}" if target else ""
-    text = step.get("text")
-    if do in ("click", "press"):
-        return f"Click{on}" if target else "Click"
-    if do in ("double_click", "right_click", "triple_click", "middle_click", "hover"):
-        return do.replace("_", " ").capitalize() + on
-    if do == "click_xy":
-        return f"Click at {step.get('x')},{step.get('y')}"
-    if do in TYPING_STEPS:
-        what = f'"{_clip(text, 30)}"' if keep_text else f"{len(str(text or ''))} characters"
-        return f"Type {what}" + (f" into {target}" if target else "")
-    if do in ("key", "keys", "hotkey"):
-        return f"Press {_clip(step.get('keys') or step.get('key') or text, 24)}"
-    if do == "scroll":
-        return f"Scroll {step.get('direction') or step.get('dir') or ''}{on}".strip()
-    if do == "drag":
-        return f"Drag{on}" + (f" to {step.get('to')}" if step.get("to") else "")
-    if do == "wait":
-        return f"Wait {step.get('seconds') or 0.5} s"
-    if do in ("open", "open_app"):
-        return f"Open {_clip(step.get('app') or text or target, 30)}"
-    return (do or "step").replace("_", " ").capitalize() + on
-
-
-TYPING_STEPS = ("type", "insert", "set", "fill", "write")
-
-
-def redact_input(name: str, inp: dict, keep_text: bool) -> dict:
-    """What is stored for a tool call: typed text only as its length unless kept on purpose."""
-    try:
-        out = json.loads(json.dumps(inp, default=str))
-    except (TypeError, ValueError):
-        return {}
-    if keep_text or not isinstance(out, dict):
-        return out if isinstance(out, dict) else {}
-    steps = out.get("steps")
-    if isinstance(steps, list):
-        for st in steps:
-            if isinstance(st, dict) and isinstance(st.get("text"), str) and \
-                    str(st.get("do") or "").lower() in TYPING_STEPS:
-                st["text"] = f"[{len(st['text'])} characters]"
-    if name != "see":
-        for k in ("body", "text", "content"):
-            if isinstance(out.get(k), str) and out[k]:
-                out[k] = f"[{len(out[k])} characters]"
-    return out
-
-
-def describe_tool(name: str, inp: dict, keep_text: bool = False) -> list[str]:
-    """Rows for the live step list: one per act step, else one for the tool."""
-    inp = inp if isinstance(inp, dict) else {}
-    if name == "act":
-        steps = inp.get("steps") or []
-        if isinstance(steps, str):
-            try:
-                steps = json.loads(steps)
-            except ValueError:
-                steps = []
-        rows = [describe_step(s, keep_text) for s in steps if isinstance(s, dict)]
-        return rows or ["Act"]
-    if name == "see":
-        app = inp.get("app") or "the front app"
-        return [f"Find \"{_clip(inp['find'], 24)}\" in {app}" if inp.get("find") else f"Read {app}"]
-    if name == "look":
-        return ["Look at the screen"]
-    if name == "open_app":
-        return [f"Open {_clip(inp.get('app') or inp.get('name'), 30)}"]
-    if name == "open_url":
-        return [f"Open {_clip(inp.get('url'), 34)}"]
-    if name == "guide":
-        return ["Show you how"]
-    if name == "hover":
-        return [f"Hover over {inp['id']}" if inp.get("id") else f"Hover at {_xy(inp)}"]
-    if name == "inspect":
-        return [f"Zoom in at {_xy(inp)}"]
-    if name == "copy_region":
-        return [f"Copy a picture of the screen at {_xy(inp)}"]
-    if name == "point":
-        return [f"Point: {_clip(inp.get('instruction'), 30)}"]
-    return [name.replace("_", " ").capitalize()]
-
-
-def _xy(inp: dict) -> str:
-    try:
-        return f"{int(float(inp['x']))}, {int(float(inp['y']))}"
-    except (KeyError, TypeError, ValueError):
-        return "a spot"
-
-
-
-def outcome_of(output) -> str:
-    """done, failed or waiting, from a tool's result text."""
-    if not isinstance(output, str):
-        return "done"
-    head = output.split("Now:")[0]
-    low = head.lower()
-    if low.startswith("needs a spoken yes") or "needs approval" in low:
-        return "waiting"
-    if low.startswith(("stopped", "refused", "error", "dry run: not done")) or "check failed" in low or \
-            "could not" in low or "is not running" in low or "unknown step" in low:
-        return "failed"
-    return "done"
 
 
 # ----------------------------------------------------------------------------------- the history
@@ -231,6 +69,8 @@ class History:
         self._timings: list[ActionTiming] = []
         self._turn = 0
         self._last_frame_t: float | None = None
+        self._tools_done_t: float | None = None
+        self._reply_done_t: float | None = None
         self._await_feedback: list[ActionTiming] = []
         self._local = threading.local()
         self.typed: list[tuple[str, bool]] = []
@@ -258,7 +98,7 @@ class History:
         with self._lock:
             if self.current is not None:
                 self.end("stopped", "Replaced by a new request.")
-            self.current = {"id": uuid.uuid4().hex[:12], "title": _clip(title, 160) or "Request", "source": source,
+            self.current = {"id": uuid.uuid4().hex[:12], "title": clip(title, 160) or "Request", "source": source,
                             "mode": "dry run" if dry_run else "live", "started": self.wall(), "ended": None,
                             "t0": self.clock(), "state": "active", "steps": [], "notes": []}
             self._timings = []
@@ -313,12 +153,13 @@ class History:
             self._await_feedback = []
             self._turn += 1
             rec = {"turn": self._turn, "request_t": now, "frame_t": self._last_frame_t, "headers_t": None,
-                   "blocks": {}, "order": []}
+                   "tools_done_t": self._tools_done_t, "reply_done_t": self._reply_done_t, "blocks": {}, "order": []}
         self._local.rec = rec
         return rec
 
     def request_finished(self):
         self._local.rec = None
+        self._reply_done_t = self.clock()
 
     def stream_headers(self):
         rec = getattr(self._local, "rec", None)
@@ -362,6 +203,7 @@ class History:
                              command=f"{name} {json.dumps(redact_input(name, inp, self.keep_text))[:120]}")
             if rec:
                 a.frame_t, a.request_t, a.headers_t = rec["frame_t"], rec["request_t"], rec["headers_t"]
+                a.tools_done_t, a.reply_done_t = rec.get("tools_done_t"), rec.get("reply_done_t")
             if block:
                 a.line_start_t, a.line_done_t = block["start"], block["stop"]
             else:
@@ -393,6 +235,7 @@ class History:
         settled = getattr(self._local, "settled", None)
         self._local.posted = self._local.settled = None
         with self._lock:
+            self._tools_done_t = now
             a: ActionTiming = token["timing"]
             a.dispatched_t = posted if posted is not None and posted >= token["t"] else now
             a.app_response_t = settled if settled is not None and settled >= a.dispatched_t else now
@@ -452,6 +295,30 @@ class History:
                 self._trim(keep)
         except OSError:
             pass
+
+    name = "task_history"
+
+    def scrub(self, req):
+        """Forgetting (words.WordsStore): the saved tasks that hold what went go, and the live one's title."""
+        return ScrubReport(self.name, self._forget(req.matches))
+
+    def holds(self, matches) -> int:
+        return sum(1 for ln in self._read_lines() if ln.strip() and matches(ln))
+
+    def _forget(self, touches) -> int:
+        with self._lock:
+            if self.current is not None and touches(self.current.get("title") or ""):
+                self.current["title"] = "Request"
+            lines = self._read_lines()
+            kept = [ln for ln in lines if ln.strip() and not touches(ln)]
+            if len(kept) == len([ln for ln in lines if ln.strip()]):
+                return 0
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("\n".join(kept) + ("\n" if kept else ""))
+            os.replace(tmp, self.path)
+            return len(lines) - len(kept)
 
     def _read_lines(self) -> list[str]:
         try:
@@ -572,6 +439,15 @@ def instrument(nova, hist: History | None = None) -> History:
     brain = nova.brain
     hist = hist or History(settings=getattr(brain, "settings", None))
     state = {"user_text": "", "source": "voice"}
+    _wrap_conversation(nova, brain, hist, state)
+    _wrap_tools(brain, hist)
+    _wrap_frames(nova, brain, hist)
+    _wrap_model_calls(brain, hist)
+    return hist
+
+
+def _wrap_conversation(nova, brain, hist, state) -> None:
+    """Record each user turn: the typed text, the title, the end state."""
 
     orig_archive = brain.archive
 
@@ -605,6 +481,9 @@ def instrument(nova, hist: History | None = None) -> History:
                 hist.end({"interrupted": "stopped", "error": "failed"}.get(r, "done"))
     nova.converse = converse
 
+
+def _wrap_tools(brain, hist) -> None:
+    """Record each model request and each tool run (and refuse side effects in a dry run)."""
     orig_stream = brain._stream
 
     def stream(out, result, cancel):
@@ -627,6 +506,9 @@ def instrument(nova, hist: History | None = None) -> History:
         return out
     brain.run_tool = run_tool
 
+
+def _wrap_frames(nova, brain, hist) -> None:
+    """Mark when the hands settle and when a fresh frame of the screen arrives."""
     fast = getattr(brain, "fast", None)
     if fast is not None:
         orig_settle = fast.settle
@@ -655,11 +537,13 @@ def instrument(nova, hist: History | None = None) -> History:
                 return out
             setattr(owner, name, wrapped)
 
+
+def _wrap_model_calls(brain, hist) -> None:
+    """Pass every model client call through the history recorder."""
     keys = getattr(brain, "keys", None)
     if keys is not None and isinstance(getattr(keys, "entries", None), list):
         keys.entries = [(n, c if isinstance(c, _Passthrough) else _Passthrough(c, hist, ()))
                         for n, c in keys.entries]
-    return hist
 
 
 def _read_only(name, inp) -> bool:

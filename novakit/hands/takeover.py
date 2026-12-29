@@ -33,6 +33,7 @@ from __future__ import annotations
 import math
 import threading
 import time
+from novakit.core import autorelease
 
 try:
     import Quartz as Q
@@ -262,9 +263,6 @@ class KillWatch:
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
-    def killed_since(self, t: float) -> bool:
-        return self.killed_at > t
-
     def tick(self, now: float | None = None) -> str | None:
         """One poll; returns "kill", "escape" or None. Public for tests (fake EscWatch)."""
         if not self.enabled:
@@ -303,7 +301,8 @@ class KillWatch:
     def _run(self):
         while not self._stop.wait(self.poll):
             try:
-                self.tick()
+                with autorelease.pool():
+                    self.tick()
             except Exception:
                 pass
 

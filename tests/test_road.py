@@ -4,10 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from novakit import settings
+from novakit.app import commands
 from novakit.app.commands import CommandsMixin
 from novakit.brain import brain as brain_mod
 from novakit.brain.decide import local, questions, road
+from novakit.hands import act_result
 
 
 def answered(name, p=0.9):
@@ -104,14 +105,6 @@ def test_a_refused_smart_model_hands_back_and_is_not_tried_again():
     assert not b.model_refused(b.request_kwargs(), {})
 
 
-def test_settings_by_voice():
-    v = settings._validate
-    assert v("router.mode", "Compare") == ("compare", None) and v("router.mode", "on") == ("live", None)
-    assert v("router.enabled", "off") == (False, None)
-    assert v("router.mode", "sometimes")[1] and v("router.by", "nobody")[1]
-    assert road.config(SimpleNamespace(get=lambda: {"router": {"enabled": False, "mode": "live"}}))["mode"] == "off"
-
-
 class Nova(CommandsMixin):
     def __init__(self, mode="live"):
         self.brain = brain(mode)
@@ -154,14 +147,14 @@ class Native:
 
 
 def test_one_swappable_model_answers_every_question_and_two_are_never_loaded(tmp_path):
-    cfg = {"decider": {"mode": "shadow", "model": "a", "intent": "live", "intent_model": "a"}}
+    cfg = {"decider": {"model": "org/a", "intent": "live", "intent_model": "org/a"}}
     d = local.LocalDecider(cfg, backend_factory=Native, log_path=tmp_path / "s.jsonl")
     assert d.intent("stop")["label"] == "stop"
     assert d.turn("open Safari", timeout=5) == pytest.approx(0.7)
     got = d.ask_road("plan my week", "Notes").wait(5)
     assert got["road"] == "hard" and got["p"] == pytest.approx(0.7) and got["ms"] >= 0
-    cfg["decider"]["intent_model"] = "b"                 # another model: the first one goes before it comes
-    assert d.intent("stop")["model"] == "b" and (Native.open_now, Native.most) == (1, 1)
+    cfg["decider"]["intent_model"] = "org/b"             # another model: the first one goes before it comes
+    assert d.intent("stop")["model"] == "org/b" and (Native.open_now, Native.most) == (1, 1)
 
 
 def test_another_decider_fits_in(monkeypatch):
@@ -185,3 +178,52 @@ def test_only_a_quick_request_reaches_the_quick_router(monkeypatch):
         n.brain.keys.client, n.brain.fast_model_id = None, lambda: "m"
         n.decider = SimpleNamespace(ask_road=lambda t, app: answered(name), shadow=lambda *a: True)
         assert n.route_request("click archive", "e1 Button 'Archive'") is None and len(routed) == want, (mode, name)
+
+
+@pytest.mark.parametrize("result, said", [
+    (act_result.ActResult("failed", "chose Excel > Quit Microsoft Excel", act_result.DONE, ""), False),
+    (act_result.note("needs_yes", "Needs a spoken yes from Sam: quits Excel"), False),
+    ("Not run: private", False),
+    (act_result.ActResult("done", "closed the 'Could not save' notice", act_result.DONE, ""), True)])
+def test_the_quick_router_says_done_only_when_the_act_result_is_done(monkeypatch, result, said):
+    """Its status decides, whatever the words say (a broken step was once called done)."""
+    from novakit.brain.decide import router
+    monkeypatch.setattr(router, "Router", lambda *a, **k: SimpleNamespace(
+        route=lambda *x: {"route": "act", "ms": 1.0, "steps": [{"do": "click", "id": "e1"}], "say": "Closed"}))
+    n = Nova()
+    n.brain.keys.client, n.brain.fast_model_id = None, lambda: "m"
+    n.decider = SimpleNamespace(ask_road=lambda t, app: answered("quick"))
+    n.brain.run_tool = lambda name, inp: result
+    spoken = []
+    n.overlay, n._say = SimpleNamespace(state=lambda s: None), spoken.append
+    n.brain.archive, n._remember_instant, n.follow_up_s = (lambda *a: None), (lambda *a: None), (lambda: 5)
+    monkeypatch.setattr(commands, "_question_up", lambda app: False)
+    out = n.route_request("close the notice", "e1 Button 'Close'")
+    assert (out == "done") is said and (spoken == ["Closed."]) is said
+
+
+def test_router_settings_take_their_own_values_only():
+    from novakit import settings
+    assert settings._validate("router.mode", " Live ") == ("live", None)
+    assert settings._validate("router.mode", "sometimes")[0] is None
+    assert settings._validate("router.by", "local") == ("local", None)
+    assert settings._validate("router.by", "elsewhere")[0] is None
+    assert settings._validate("router.enabled", "off") == (False, None)
+    assert road.config(SimpleNamespace(get=lambda: {"router": {"enabled": False, "mode": "live"}}))["mode"] == "off"
+
+
+@pytest.mark.parametrize("code", ["no_credit", "offline"])
+def test_a_model_that_is_out_of_credit_or_offline_is_not_asked_by_the_quick_router(monkeypatch, code):
+    """The turn keeps to the local steps; no paid call is made (and none on another route)."""
+    from novakit.brain.decide import router
+    from novakit.brain.providers import runtime_errors as rt, keydoctor as kd
+    routed = []
+    monkeypatch.setattr(router, "Router", lambda *a, **k: SimpleNamespace(
+        route=lambda t, *x: routed.append(t) or {"route": "model", "ms": 1.0}))
+    n = Nova()
+    n.brain.keys.client, n.brain.fast_model_id = None, lambda: "m"
+    n.decider = SimpleNamespace(ask_road=lambda t, app: answered("quick"))
+    fake = rt.Tracker()
+    monkeypatch.setattr(rt, "TRACKER", fake)
+    fake.failed("anthropic", kd.explain("anthropic", kd.NO_CREDIT if code == "no_credit" else kd.OFFLINE))
+    assert n.route_request("click archive", "e1 Button 'Archive'") is None and routed == []

@@ -14,11 +14,12 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 
-from novakit.core import paths
+from novakit.core import infer, paths
 from novakit.core.log import log
 from novakit.voice.speak.resample import OUT_RATE, Resampler
 
@@ -34,8 +35,12 @@ FILES = {   # name: (repo, revision, path there, bytes, sha256)
                          "ad234695323e4030336b6afc8a050c97e3110603e11ecd8226d9562488300a50"),
     "javert.safetensors": (VOICE_REPO, VOICE_REV, "embeddings/javert.safetensors", 512088,
                            "2e857904ee76657e083b0e92664d21bd133e37df320af6eb04f752e679422d91"),
+    "cosette.safetensors": (VOICE_REPO, VOICE_REV, "embeddings/cosette.safetensors", 512088,
+                            "ca8926c4f234afa9d722173967e7bebdc6269538ca5910d65f41c3c1317717d3"),
+    "fantine.safetensors": (VOICE_REPO, VOICE_REV, "embeddings/fantine.safetensors", 540760,
+                            "b6918a2ece002d2d9037ff53c4ea38730175e8798786658b0958443edf49d355"),
 }
-VOICES = ("alba", "javert")        # alba: a woman's voice (Alba MacKenna, CC BY 4.0); javert: a man's (CC0)
+from novakit.settings.speech import VOICES  # noqa: E402,F401
 DEFAULT_VOICE = "alba"
 
 FRAMES_PER_S = 12.5
@@ -126,6 +131,7 @@ class PocketVoice:
         self.primed: dict = {}                 # voice -> the model's state after hearing it
         self.lock = threading.RLock()
         self._said_missing = False
+        self.last_used = time.monotonic()      # when it last made sound: the idle release counts from here
 
     @property
     def ready(self) -> bool:
@@ -144,8 +150,31 @@ class PocketVoice:
             import sentencepiece
             from novakit.voice.speak.pocket_net import PocketNet
             self.sp = sentencepiece.SentencePieceProcessor(str(self.folder / "tokenizer.model"))
+            held, t0 = infer.footprint(), time.perf_counter()
             self.net = PocketNet.load(self.folder / "model.safetensors")
+            self.last_used = time.monotonic()
+            log(f"  (voice loaded in {(time.perf_counter() - t0) * 1000:.0f} ms, took {infer.describe(max(0, infer.footprint() - held))})")
             return True
+
+    def release_if_idle(self, idle_s: float, busy=lambda: False, now=time.monotonic) -> bool:
+        """Let the model go after idle_s seconds without sound (0: never), unless busy() or it is making sound this
+        moment. It loads again by itself on the next line to say. Returns whether it was released."""
+        if self.net is None or busy() or not infer.idle_long_enough(self.last_used, now(), idle_s):
+            return False
+        if not self.lock.acquire(blocking=False):
+            return False
+        try:
+            if self.net is None:
+                return False
+            idle = now() - self.last_used
+            infer.unload("voice", self._drop, say=log, why=f"idle {idle:.0f} s")
+            return True
+        finally:
+            self.lock.release()
+
+    def _drop(self):
+        self.net = self.sp = None
+        self.primed.clear()
 
     def _voice(self, name: str | None):
         import mlx.core as mx
@@ -186,6 +215,7 @@ class PocketVoice:
             while True:
                 with self.lock:                             # held for one frame, not while the piece is played
                     f = next(frames, None)
+                    self.last_used = time.monotonic()
                 if f is None:
                     break
                 if not len(f):

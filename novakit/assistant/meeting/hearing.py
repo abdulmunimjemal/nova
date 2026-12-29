@@ -2,7 +2,8 @@
 
 The others come from CallAudio in pieces, the user from Nova's own microphone as finished words. One worker transcribes
 the pieces. The user's words wait a moment while the others' words from the same time are still being read: only then is
-it clear what came first, and whether the microphone only heard the loudspeaker. Times are wall clock times."""
+it clear what came first, and whether the microphone only heard the loudspeaker (on loudspeakers it hears the others too,
+and other people may sit in the room). Times are wall clock times."""
 from __future__ import annotations
 
 import queue
@@ -11,13 +12,14 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-from novakit.assistant.meeting import mine
 from novakit.voice.listen.call_audio import CallAudio
+from novakit.voice.listen.own_voice import own_share, word_count
 
 HOLD_S = 3.0                # the longest the user's words wait for the others'
 PARTIAL_S = 0.8
 PARTIAL_MIN_S = 0.6         # shorter sound has no words yet
 BEHIND_S = 30.0
+ECHO_SHARE, ECHO_WORDS, ECHO_S = 0.7, 3, 8.0     # so much of the user's words are what the others said just before
 
 
 @dataclass
@@ -123,7 +125,7 @@ class Hearing:
                     self._held.append(h)
                     continue
                 said = list(self._others) + ([(now, self.partial)] if self.partial else [])
-                out.append((h, mine.channel(h.text, h.t0, h.voice, said)))
+                out.append((h, _channel(h.text, h.t0, h.voice, said)))
         for h, channel in out:
             if channel:
                 self.on_line(channel, h.text, h.t0, h.t1, None)
@@ -145,3 +147,13 @@ class Hearing:
     @property
     def talking(self) -> bool:
         return self.audio.open_piece() is not None
+
+
+def _channel(text: str, t0: float, voice: str | None, others: list[tuple[float, str]]) -> str | None:
+    """"me", "room" (voice ID is sure it is somebody else), or None: what the others just said coming back, to be dropped.
+    others: (when it ended, words)."""
+    if word_count(text) >= ECHO_WORDS:
+        near = [said for t, said in others if t >= t0 - ECHO_S]
+        if own_share(text, near + [" ".join(near)]) >= ECHO_SHARE:
+            return None
+    return "room" if voice == "other" else "me"

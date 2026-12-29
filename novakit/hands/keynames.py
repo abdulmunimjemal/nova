@@ -126,15 +126,3 @@ def flags_for(keys) -> int:
     for k in keys:
         f |= MODIFIER_FLAGS.get(k, 0)
     return f
-
-
-def split_combo(combo: str) -> tuple[list[str], list[str]] | None:
-    """(modifiers, main keys) of a combo, in the order written; None if unknown."""
-    keys = parse_combo(combo)
-    if keys is None:
-        return None
-    return [k for k in keys if k in MODIFIERS], [k for k in keys if k not in MODIFIERS]
-
-
-def is_combo(text: str) -> bool:
-    return parse_combo(text) is not None
