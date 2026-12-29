@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 
 
 # ---------------------------------------------------------------- Ed25519 (RFC 8032)

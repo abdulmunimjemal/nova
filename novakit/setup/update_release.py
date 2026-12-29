@@ -14,7 +14,6 @@ import tarfile
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.safety.secret_scan import secrets_in
 from novakit.setup.update_crypto import decompress_point, ed25519_public, ed25519_sign
 from novakit.setup.update_base import (
