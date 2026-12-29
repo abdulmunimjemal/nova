@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// How the user wants the mascot to look: the settings mascot.colour, mascot.tip and mascot.cheeks, which the engine
-/// sends as {"look": {"colour": "#rrggbb", "tip": "star", "cheeks": true}}.
+/// How the user wants Nova to look: the mascot.* settings, which the engine sends as
+/// {"look": {"colour": "#rrggbb", "tip": "star", "cheeks": true, "style": "mascot"}}, with "avatar" when that is the style.
 nonisolated struct MascotLook: Equatable, Sendable {
     enum Tip: String, CaseIterable, Sendable {
         case star, heart, dot
@@ -15,6 +15,8 @@ nonisolated struct MascotLook: Equatable, Sendable {
     var colour = violet
     var tip = Tip.star
     var cheeks = true
+    /// The avatar in the mascot's place; nil for the mascot.
+    var avatar: AvatarLook?
 
     init(colour: RGB = violet, tip: Tip = .star, cheeks: Bool = true) {
         (self.colour, self.tip, self.cheeks) = (colour, tip, cheeks)
@@ -27,6 +29,7 @@ nonisolated struct MascotLook: Equatable, Sendable {
         }
         tip = value["tip"]?.string.flatMap(Tip.init) ?? .star
         cheeks = value["cheeks"]?.bool ?? true
+        if value["style"]?.string == "avatar" { avatar = value["avatar"].flatMap(AvatarLook.init) }
     }
 
     /// One of the mascot's violet colours in the chosen colour. The hue turns from violet's to the chosen one's,

@@ -6365,6 +6365,556 @@
    "location.source must be one of: device, timezone, manual."
   ]
  },
+ "mascot.avatar.beard": {
+  "": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.beard must be one of: none, stubble, moustache, full."
+  ]
+ },
+ "mascot.avatar.brows": {
+  "": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.brows must be one of: soft, straight, arched, thick."
+  ]
+ },
+ "mascot.avatar.earrings": {
+  "": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.earrings must be one of: none, studs, hoops."
+  ]
+ },
+ "mascot.avatar.eyes": {
+  "": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.eyes must be one of: brown, dark, hazel, green, blue, grey."
+  ]
+ },
+ "mascot.avatar.glasses": {
+  "": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.glasses must be one of: none, round, square."
+  ]
+ },
+ "mascot.avatar.hair": {
+  "": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.hair must be one of: curls, afro, long, bob, braids, bun, short, buzz, bald."
+  ]
+ },
+ "mascot.avatar.hair_colour": {
+  "": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.hair_colour must be one of: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal."
+  ]
+ },
+ "mascot.avatar.headwear": {
+  "": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.headwear must be one of: none, beanie, cap, hijab, turban."
+  ]
+ },
+ "mascot.avatar.headwear_colour": {
+  "": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.headwear_colour must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ]
+ },
+ "mascot.avatar.outfit": {
+  "": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.outfit must be one of: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal."
+  ]
+ },
+ "mascot.avatar.skin": {
+  "": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "0": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "5": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "high": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "low": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "off": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ],
+  "on": [
+   null,
+   "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
+  ]
+ },
  "mascot.cheeks": {
   "": [
    null,
@@ -6513,6 +7063,56 @@
   "on": [
    true,
    null
+  ]
+ },
+ "mascot.style": {
+  "": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "-1": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "0": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "08:30": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "1.5": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "5": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "99999999": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "high": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "low": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "nonsense": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "off": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
+  ],
+  "on": [
+   null,
+   "mascot.style must be one of: mascot, avatar."
   ]
  },
  "mascot.tip": {

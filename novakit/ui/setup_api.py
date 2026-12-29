@@ -39,6 +39,7 @@ from novakit.setup import models as models_mod
 from novakit.core import user as user_profile
 from novakit import settings as settings_mod
 from novakit.ui import panels
+from novakit.settings import avatar
 from novakit.brain.providers import keydoctor
 from novakit.brain.providers import keys
 from novakit.setup import doctor
@@ -73,7 +74,7 @@ def report_url(title: str, facts: dict) -> str:
 
 
 
-LOOK = ("colour", "tip", "cheeks")     # the mascot.* settings the look step saves
+LOOK = ("style", "colour", "tip", "cheeks")     # the mascot.* settings the look step saves, with the avatar's
 
 class Setup(SetupKeys):
     """Setup for one window server. `backend` is ui.backend.Backend (fake or real)."""
@@ -230,11 +231,12 @@ class Setup(SetupKeys):
         return out
 
     def look(self) -> dict:
-        """The mascot's look as chosen so far, with the colours to pick from: every step draws the mascot in it."""
-        settings = self._prefs()
-        chosen = settings["mascot"]
-        return {**{k: chosen[k] for k in LOOK}, "colours": panels.swatches(),
-                "is_default": all(chosen[k] == settings_mod.DEFAULTS["mascot"][k] for k in LOOK)}
+        """How Nova looks as chosen so far, with the colours to pick from: every step draws her so."""
+        chosen = self._prefs()["mascot"]
+        default = settings_mod.DEFAULTS["mascot"]
+        keys = LOOK + (("avatar",) if chosen["style"] == "avatar" else ())
+        return {**{k: chosen[k] for k in LOOK}, "avatar": avatar.chosen(chosen), "colours": panels.swatches(),
+                "is_default": all(chosen[k] == default[k] for k in keys)}
 
     def _have_key(self, vendor: str) -> bool:
         """A key of this company is in the Keychain already."""
@@ -311,7 +313,9 @@ class Setup(SetupKeys):
         self._apply({"user.name": name})
 
     def _save_look(self, look: dict) -> None:
-        why = self._apply({f"mascot.{k}": look[k] for k in LOOK if k in look})
+        parts = look.get("avatar") if isinstance(look.get("avatar"), dict) else {}
+        why = self._apply({**{f"mascot.{k}": look[k] for k in LOOK if k in look},
+                           **{avatar.PREFIX + k: v for k, v in parts.items() if k in avatar.SLOTS}})
         if why:
             raise BadRequest(why)
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from novakit.brain.memory import history as history_mod
+from novakit.settings import avatar
 from novakit.setup import doctor
 from novakit.ui import connections, meetings_api
 from novakit.ui.api_errors import BadRequest, NotFound
@@ -135,6 +136,8 @@ def _app(b, method, parts, _q, body):
             return b.run_self_test()
         case ("GET", ["models"]):
             return b.models()
+        case ("GET", ["avatar"]):
+            return {**avatar.catalogue(), "surprise": avatar.surprise()}
         case ("GET", ["microphones"]):
             return {"microphones": doctor.microphones()}
         case ("GET", ["update"]):

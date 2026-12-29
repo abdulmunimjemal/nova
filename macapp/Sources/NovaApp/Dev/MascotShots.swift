@@ -60,6 +60,72 @@ enum MascotShots {
                 shot("alarm-violet", then: ["state": "listening", "alarm": "No answer."])]
     }
 
+    /// The avatar's sheet: people, feelings, mouth shapes, sleep and the sizes on screen, light and dark. The looks come
+    /// from the engine (novakit/ui/avatar_shots.py), in NOVA_AVATAR_LOOKS.
+    static func avatarSheet(looks file: URL, to target: URL) throws {
+        let looks = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: file))
+        func voice(_ level: Double) -> [String: JSONValue] {
+            ["talk": .object(["in": .number(0), "every": .number(0.1),
+                              "levels": .array(Array(repeating: .number(level / 0.98), count: 80))])]
+        }
+        let listening: [String: JSONValue] = ["state": "listening"], speaking: [String: JSONValue] = ["state": "speaking"]
+        func feel(_ name: String) -> [[String: JSONValue]] { [listening, ["feel": .string(name)]] }
+        let people = ["mina", "kofi", "amira", "arjun", "walter", "thandi"]
+        let faces: [(String, String, [[String: JSONValue]])] = [("neutral", "sam", [listening])]
+            + Feeling.allCases.map { ($0.rawValue, "sam", feel($0.rawValue)) }
+        let talking: [(String, String, [[String: JSONValue]])] = [
+            ("closed", "sam", [speaking]), ("half open", "sam", [speaking, voice(0.26)]),
+            ("round", "sam", [speaking, voice(0.52)]), ("open", "sam", [speaking, voice(0.95)]),
+            ("sleeping", "sam", [["state": "sleeping"]]), ("thinking", "sam", [["state": "thinking"]]),
+            ("acting", "sam", [["state": "acting"]]), ("error", "sam", [["state": "error"]]),
+            ("alarm", "sam", [["state": "listening", "alarm": "No answer."]]),
+        ]
+        let sizes = [("mina", "happy", 140.0), ("kofi", "surprised", 140), ("amira", "loving", 110), ("arjun", "laughing", 110),
+                     ("thandi", "sorry", 80), ("walter", "curious", 80), ("sam", "sad", 80)]
+        let rows: [(pixels: Double, dark: Bool, cells: [(String, String, [[String: JSONValue]])])] = [
+            (150, false, people.map { ($0, $0, [listening]) }), (110, false, faces), (110, false, talking),
+            (0, false, sizes.map { ($0.1, $0.0, feel($0.1)) }), (0, true, sizes.map { ($0.1, $0.0, feel($0.1)) }),
+        ]
+        // What of the page a cell shows: the character with its light, in points; the drawing itself is this wide.
+        let part = CGRect(x: 42, y: 0, width: 136, height: 128), drawn = 200 * MascotPage.avatarScale
+        let width = 1400.0, label = 18.0, gap = 10.0, sheetScale = 2.0
+        let heights = rows.map { ($0.pixels > 0 ? $0.pixels : 140) * part.height / drawn + label + gap }
+        let height = heights.reduce(gap, +)
+        guard let context = CGContext(data: nil, width: Int(width * sheetScale), height: Int(height * sheetScale),
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        context.scaleBy(x: sheetScale, y: sheetScale)
+        context.setFillColor(RGB(0xefecfa).cg())
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        var top = height - gap
+        for (row, rowHeight) in zip(rows, heights) {
+            var x = gap
+            context.setFillColor(RGB(row.dark ? 0x15121f : 0xffffff).cg())
+            context.fill(CGRect(x: gap, y: top - rowHeight + gap, width: width - 2 * gap, height: rowHeight - gap))
+            for (i, (name, who, lines)) in row.cells.enumerated() {
+                let pixels = row.pixels > 0 ? row.pixels : sizes[i].2
+                let cell = CGSize(width: pixels * part.width / drawn, height: pixels * part.height / drawn)
+                let page = MascotPage()
+                let zoom = pixels / drawn * sheetScale
+                guard let film = Film(page, scale: zoom), let look = looks[who] else { return }
+                page.apply(["look": look])
+                for line in lines { page.apply(line) }
+                CATransaction.flush()
+                let crop = part.applying(CGAffineTransform(scaleX: zoom, y: zoom))
+                if let image = film.frame(at: CACurrentMediaTime() + (name == "loving" ? 0.85 : 1.5))?.cropping(to: crop) {
+                    context.draw(image, in: CGRect(x: x, y: top - cell.height, width: cell.width, height: cell.height))
+                }
+                context.textPosition = CGPoint(x: x + 8, y: top - cell.height - 12)
+                CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: row.cells.count == 6 ? who : name,
+                    attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+                                 .foregroundColor: row.dark ? NSColor.lightGray : NSColor.darkGray])), context)
+                x += min(cell.width + gap, (width - 2 * gap) / Double(row.cells.count))
+            }
+            top -= rowHeight
+        }
+        if let image = context.makeImage() { try png(image, to: target) }
+    }
+
     static func write(to folder: URL, scale: Double = 3) throws {
         let looks = folder.appendingPathComponent("looks")
         try sheet(try write(lookShots, to: looks, scale: scale), scale: scale, to: looks.appendingPathComponent("looks.png"))
@@ -68,6 +134,9 @@ enum MascotShots {
         let listening = try write(feelingShots(under: "listening"), to: feelings, scale: scale)
         let speaking = try write(feelingShots(under: "speaking"), to: feelings, scale: scale)
         try sheet(listening + speaking, scale: scale, to: feelings.appendingPathComponent("feelings.png"))
+        if let looks = ProcessInfo.processInfo.environment["NOVA_AVATAR_LOOKS"] {
+            try avatarSheet(looks: URL(fileURLWithPath: looks), to: folder.appendingPathComponent("avatar.png"))
+        }
     }
 
     private static func write(_ shots: [Shot], to folder: URL, scale: Double) throws -> [(String, CGImage)] {

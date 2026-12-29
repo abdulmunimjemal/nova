@@ -122,10 +122,26 @@
     return hex((h + th - bh + 360) % 360, Math.min(1, s * ts / bs), l <= bl ? l * aim / bl : aim + (l - bl) * (1 - aim) / (1 - bl));
   }
   const hexOf = (look, name) => (look.colours.find((c) => c.id === name) || {}).hex || name;
+  // The avatar's face for each of the mascot's moods.
+  const FACE = { happy: 'happy', cheer: 'laughing', puzzled: 'curious', think: 'thinking', alarm: 'worried', hello: 'happy' };
+  async function loadAvatar() {
+    try { S.avatar = await api('avatar'); } catch (e) { toast(e.message, true); return; }
+    if (S.v) show(S.v);
+  }
+  function paintAvatar(m, look) {
+    const wanted = look.style === 'avatar';
+    if (wanted && !S.avatar && !S.loading) S.loading = loadAvatar().finally(() => { S.loading = null; });
+    const on = wanted && !!S.avatar;
+    m.classList.toggle('avatar', on);
+    const old = m.querySelector('.su-avatar');
+    if (old) old.remove();
+    if (on) m.append(NovaAvatar.node(S.avatar, look.avatar, FACE[S.mood] || 'neutral', { class: 'su-avatar' }));
+  }
   function paintMascot() {
     const look = S.look || (S.v && S.v.look);
     if (!look) return;
     const m = $('mascot');
+    paintAvatar(m, look);
     // A problem looks the same in every colour: the red is made from violet.
     const to = m.classList.contains('alarm') ? VIOLET : hexOf(look, look.colour);
     for (const [selector, attr] of THEMED) {
@@ -142,8 +158,47 @@
     m.dataset.tip = look.tip;
   }
 
+  const TABS = ['Face', 'Hair', 'Extras', 'Clothes'];
+  const draft = (v) => S.look || (S.look = { ...v.look, avatar: { ...v.look.avatar } });
+  const radio = (on, cls, text, onclick, extra = {}) => h('button', { class: cls + (on ? ' on' : ''), type: 'button', role: 'radio',
+    'aria-checked': on ? 'true' : 'false', text, onclick, ...extra });
+
+  // One row of the builder per part: colours as dots, shapes as small drawings of the avatar wearing them.
+  function avatarRows(look) {
+    const cat = S.avatar;
+    if (!cat) return [h('div', { class: 'su-item' }, h('small', { text: 'Loading...' }))];
+    const tab = S.tab || TABS[0];
+    const wear = (slot, id) => { look.avatar = { ...look.avatar, [slot]: id }; show(S.v); };
+    const tabs = h('div', { class: 'su-item su-tabs', role: 'tablist' }, TABS.map((name) => h('button', { class: 'su-tip' + (tab === name ? ' on' : ''),
+      type: 'button', role: 'tab', 'aria-selected': tab === name ? 'true' : 'false', text: name, onclick: () => { S.tab = name; show(S.v); } })),
+    h('span', { class: 'grow' }), h('button', { class: 'su-btn soft small', type: 'button', text: 'Surprise me', onclick: surprise }));
+    const rows = cat.parts.slots.filter((s) => s.tab === tab).map((slot) => {
+      const picks = slot.palette ? Object.entries(cat.parts.palettes[slot.palette]) : Object.entries(slot.options);
+      const control = slot.palette
+        ? h('div', { class: 'su-swatches', role: 'radiogroup', 'aria-label': slot.name }, picks.map(([id, p]) =>
+          radio(look.avatar[slot.id] === id, 'su-swatch', null, () => wear(slot.id, id), { 'aria-label': p.name, title: p.name, style: `--c:${p.hex}` })))
+        : h('div', { class: 'su-parts', role: 'radiogroup', 'aria-label': slot.name }, picks.map(([id, o]) => {
+          const b = radio(look.avatar[slot.id] === id, 'su-part', null, () => wear(slot.id, id), { title: o.name });
+          b.append(NovaAvatar.node(cat, { ...look.avatar, [slot.id]: id }, 'neutral', { halo: false }), h('small', { text: o.name }));
+          return b;
+        }));
+      return h('div', { class: 'su-item su-slot' }, h('b', { text: slot.name }), control);
+    });
+    return [tabs, ...rows];
+  }
+  async function surprise() {
+    try {
+      const got = await api('avatar');
+      const look = draft(S.v);
+      look.style = got.surprise['mascot.style'];
+      look.avatar = Object.fromEntries(Object.entries(got.surprise).filter(([k]) => k.startsWith('mascot.avatar.'))
+        .map(([k, value]) => [k.split('.').pop(), value]));
+      show(S.v);
+    } catch (e) { toast(e.message, true); }
+  }
+
   function lookPicker(v) {
-    const look = S.look || (S.look = { ...v.look });
+    const look = draft(v);
     const pick = (change) => { Object.assign(look, change); show(S.v); };
     const named = look.colours.some((c) => c.id === look.colour);
     const swatch = (on, colour, label, onclick) => h('button', { class: 'su-swatch' + (on ? ' on' : ''), type: 'button', role: 'radio',
@@ -151,7 +206,10 @@
     const own = h('input', { type: 'color', value: hexOf(look, look.colour), 'aria-label': 'Your own colour', title: 'Your own colour',
       oninput: (e) => { look.colour = e.target.value; paintMascot(); }, onchange: () => show(S.v) });
     const row = (title, control) => h('div', { class: 'su-item' }, h('div', { class: 'grow' }, h('b', { text: title })), control);
-    return h('div', { class: 'su-items su-look' },
+    const style = h('div', { class: 'su-item su-style', role: 'radiogroup', 'aria-label': 'Style' },
+      [['mascot', 'Mascot'], ['avatar', 'Avatar']].map(([id, name]) => radio(look.style === id, 'su-tip', name, () => pick({ style: id }))));
+    if (look.style === 'avatar') return h('div', { class: 'su-items su-look' }, style, avatarRows(look));
+    return h('div', { class: 'su-items su-look' }, style,
       row('Colour', h('div', { class: 'su-swatches', role: 'radiogroup', 'aria-label': 'Colour' },
         look.colours.map((c) => swatch(look.colour === c.id, c.hex, c.name, () => pick({ colour: c.id }))),
         h('label', { class: 'su-swatch own' + (named ? '' : ' on'), style: named ? null : `--c:${look.colour}` }, own))),
@@ -165,6 +223,7 @@
   // ------------------------------------------------------------------ mascot
   function mascot(mood, say, red) {
     const m = $('mascot');
+    S.mood = mood;
     m.className = 'su-mascot ' + (mood || '');
     paintMascot();
     const b = $('bubble');
@@ -457,11 +516,11 @@
     look(v) {
       const keep = () => {
         const look = { ...(S.look || v.look) };
-        act('next', { look: { colour: look.colour, tip: look.tip, cheeks: look.cheeks } });
+        act('next', { look: { style: look.style, colour: look.colour, tip: look.tip, cheeks: look.cheeks, avatar: look.avatar } });
       };
-      return { title: 'Make Nova yours', sub: 'Pick how she looks on your screen. You can change this any time in Settings, or just ask her.',
+      return { title: 'Make Nova yours', sub: 'Keep the mascot or dress an avatar. You can change this any time in Settings, or just ask her.',
         mood: 'nod', say: 'How do I look?', body: lookPicker(v), primary: ['Continue', keep],
-        skip: v.look.is_default ? 'Skip, keep the default' : 'Skip, keep it as it is' };
+        skip: v.look.is_default ? 'Skip, keep the mascot' : 'Skip, keep it as it is' };
     },
     ready(v) {
       const r = v.ready, d = r.download || {}, bad = r.items.find((i) => i.state === 'bad');
@@ -591,7 +650,7 @@
     const hash = new URLSearchParams(location.hash.replace(/^#/, ''));
     if (qs.get('native') === '1') document.body.classList.add('native');
     if (SHOT) document.body.classList.add('shot');
-    if (SHOT) { S.showMore = qs.get('open') === 'more'; S.showModels = qs.get('open') === 'models'; }
+    if (SHOT) { S.showMore = qs.get('open') === 'more'; S.showModels = qs.get('open') === 'models'; S.tab = qs.get('tab'); }
     if (hash.get('token')) { sessionStorage.setItem('nova-token', hash.get('token')); history.replaceState(null, '', location.pathname + location.search); }
     S.token = sessionStorage.getItem('nova-token');
     if (!S.token) { $('locked').hidden = false; return; }

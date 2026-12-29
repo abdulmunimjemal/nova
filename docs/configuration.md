@@ -280,10 +280,22 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `companion.confirm_pill` | on | A countdown pill with Cancel and Now while Nova waits for a yes. |
     | `companion.confirm_seconds` | `10` | Seconds the pill waits. |
     | `companion.bubbles` | on | The transcript and reply bubble beside the companion. |
+    | `mascot.style` | `mascot` | What is on the screen: the mascot, or an avatar of a person. |
     | `mascot.feelings` | on | The mascot's face shows a feeling that fits what Nova says (the model on this Mac picks it). |
     | `mascot.colour` | `violet` | The mascot's colour: violet, blue, teal, green, pink, orange, or any colour as #rrggbb. |
     | `mascot.tip` | `star` | What is on the tip of the mascot's antenna: star, heart, dot or none. |
     | `mascot.cheeks` | on | The mascot has pink cheeks. |
+    | `mascot.avatar.skin` | `tan` | The avatar's skin tone: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony. |
+    | `mascot.avatar.eyes` | `brown` | The avatar's eyes: brown, dark, hazel, green, blue, grey. |
+    | `mascot.avatar.brows` | `soft` | The avatar's brows: soft, straight, arched, thick. |
+    | `mascot.avatar.beard` | `none` | The avatar's facial hair: none, stubble, moustache, full. |
+    | `mascot.avatar.hair` | `curls` | The avatar's hair: curls, afro, long, bob, braids, bun, short, buzz, bald. |
+    | `mascot.avatar.hair_colour` | `darkbrown` | The avatar's hair colour: black, darkbrown, brown, auburn, ginger, blonde, grey, white, violet, pink, teal. |
+    | `mascot.avatar.headwear` | `none` | The avatar's headwear: none, beanie, cap, hijab, turban. |
+    | `mascot.avatar.headwear_colour` | `violet` | The avatar's headwear colour: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal. |
+    | `mascot.avatar.glasses` | `none` | The avatar's glasses: none, round, square. |
+    | `mascot.avatar.earrings` | `none` | The avatar's earrings: none, studs, hoops. |
+    | `mascot.avatar.outfit` | `violet` | The avatar's outfit: violet, indigo, blue, teal, green, yellow, coral, rose, grey, charcoal. |
     | `hands.input_mode` | `drive` | drive: real keys and clicks, the app comes to the front; background: inside the app; dry_run: plans only; guide: never acts. |
     | `hands.pointer_tolerance` | `standard` | How far your pointer may drift before Nova stops: sensitive (any travel), standard, assistive (48 points). |
     | `hands.coordinate_space` | `auto` | How the model writes coordinates: pixels, norm1000 or auto (by model name). |

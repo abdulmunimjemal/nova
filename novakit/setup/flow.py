@@ -14,7 +14,8 @@ asked right before it is needed. Steps, in order (a step that does not apply is 
                picked (novakit/brain/providers/modelcheck.py); "Agree and continue" is the user's consent
   permissions  the missing ones on one page, each turns green by itself once it is on
   voice        optional: three short sentences, and Nova knows the user's voice from others (novakit/app/first_run.py)
-  look         optional: the mascot's colour, antenna tip and cheeks, with a live preview; skipping keeps it as it is
+  look         optional: the mascot's colour, antenna tip and cheeks, or an avatar in its place, with a live preview;
+               skipping keeps it as it is
   ready        Nova checks that it hears, speaks, decides and thinks, with the download's progress until it is done; then
                it starts the first talk (novakit/assistant/first_talk.py), where the rest of the setup happens in words:
                what it found on this Mac and what to set up

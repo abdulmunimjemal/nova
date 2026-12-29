@@ -12,7 +12,8 @@ stdin, one object per line, any subset of keys:
     {"quit": true}
 
 The native app, which speaks the same lines (novakit/ui/native.py), also takes "talk", "feel" and "look"
-({"colour": "#rrggbb", "tip": "star", "cheeks": true}); this page ignores them.
+({"colour": "#rrggbb", "tip": "star", "cheeks": true, "style": "mascot"}, with "avatar": {"parts", "colours"} when the
+style is avatar); this page ignores them.
 
 Malformed lines are ignored. The process exits when stdin closes.
 
