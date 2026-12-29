@@ -10,10 +10,11 @@ speak the OpenAI Realtime protocol: "xai" (Grok Voice), "azure" (Azure Voice Liv
 """
 from __future__ import annotations
 
-from .agent import LIVE_PROMPT, LIVE_TOOLS, LiveSession, NovaAdapter
+from .adapter import NovaAdapter
+from .agent import LIVE_PROMPT, LIVE_TOOLS, LiveSession
 from .base import PRICES, LiveEvent, ProviderError, Usage
 from novakit.brain.providers import runtime_errors
-from novakit.voice.live import agent
+from novakit.voice.live import adapter
 from novakit.brain.providers import keys as provider_keys
 from novakit.voice.live import fake, gemini, openai
 
@@ -73,7 +74,7 @@ def run(nova, *, backend=None, log=None) -> str:
     error). Returns the reason, so Nova can fall back to its normal listening loop."""
     settings = nova.brain.settings
     live = _live(settings)
-    log = log or getattr(agent.nova_module(nova), "log", print)
+    log = log or getattr(adapter.nova_module(nova), "log", print)
     kv = KEY_VENDOR.get(LIVE_VENDORS.get(str(live.get("provider") or "off").lower()) or "", "")
     held = runtime_errors.TRACKER.blocked(kv) if kv and backend is None else None
     if held is not None:          # a refused key or no credit: not tried again for ten minutes (no network)

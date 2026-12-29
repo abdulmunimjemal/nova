@@ -15,7 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from novakit.brain import prompts, tools  # noqa: E402
-from novakit.brain.decide import direct, local  # noqa: E402
+from novakit.brain.decide import direct, local, mlx_backend  # noqa: E402
 from novakit.brain.keyring import KeyRing  # noqa: E402
 from novakit.core import user as user_profile  # noqa: E402
 from novakit.hands import actgrammar  # noqa: E402
@@ -77,7 +77,7 @@ def main():
     from novakit.brain.decide.d1 import D1
     old = {}
     exec(subprocess.run(["git", "show", f"{(sys.argv[1:] or ['main'])[0]}:novakit/brain/prompts.py"], cwd=ROOT, capture_output=True, text=True, check=True).stdout, old)
-    d1, jobs = D1(local.local_model_path("LiquidAI/d1-2B-MLX-4bit")), []
+    d1, jobs = D1(mlx_backend.local_model_path("LiquidAI/d1-2B-MLX-4bit")), []
     for app, asks in ASKS.items():
         cmds = commands(app)
         keys = f"{app}'s own shortcuts (a key step in act, alone or between clicks): " + "; ".join(f"{c['path'][-1]} {c['keys']}" for c in cmds if c["keys"])

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import threading
 import time
+
 from novakit.setup import doctor
 from novakit.brain.providers import runtime_errors      # the same check for every provider (free where possible)
 
@@ -37,12 +38,20 @@ def handle(nova, cmd: dict) -> dict:
     return {"ok": False, "error": f"Unknown command {c}."}
 
 
-def ask(nova, text, dry_run=False) -> dict:
+def typed(text) -> tuple[str, str]:
+    """A typed request on one line, and why it cannot be sent ("" when it can)."""
     text = " ".join(str(text or "").split())
     if not text:
-        return {"ok": False, "error": "Type what Nova should do."}
+        return text, "Type what Nova should do."
     if len(text) > MAX_TYPED:
-        return {"ok": False, "error": "That is too long for one request (2,000 characters at most)."}
+        return text, "That is too long for one request (2,000 characters at most)."
+    return text, ""
+
+
+def ask(nova, text, dry_run=False) -> dict:
+    text, why = typed(text)
+    if why:
+        return {"ok": False, "error": why}
     hist = getattr(nova, "history", None)
     if hist is not None:
         hist.expect_typed(text, dry_run)

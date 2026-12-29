@@ -21,11 +21,13 @@ import threading
 import time
 from pathlib import Path
 
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
+from novakit.safety import redact  # noqa: F401  (gives the log its redactor: this module can start a process)
 from novakit import settings as settings_mod
 from novakit.core import paths
 from novakit.setup import flow as setup_flow
 from novakit.setup import update as update_mod
-from novakit.ui import control
+from novakit.ui import control, update_notice
 
 FLAG = "native_app.json"
 DEFAULT_APP = paths.ROOT / "macapp" / "build" / "Nova.app"
@@ -87,12 +89,11 @@ def wait_for_app(seconds: float = START_SECONDS, step: float = 0.25) -> bool:
 
 
 def needs_setup() -> bool:
+    """The guided setup opens on a first run (setup_flow.needs_setup); finished setup is never asked again. Only real use
+    (something the user said, a voiceprint, memory) counts as set up: Nova writes settings.json and an empty nova.db on its
+    first start, so those never hide setup from a new user."""
     data = control.data_dir()
-    try:
-        show = bool((settings_mod.Settings(data / "settings.json").get().get("setup") or {})
-                    .get("show_on_first_run", True))
-    except Exception:
-        show = True
+    show = settings_mod.Settings(data / "settings.json").get()["setup"]["show_on_first_run"]
     return setup_flow.needs_setup(data, show_on_first_run=show)
 
 
@@ -102,9 +103,7 @@ def check_updates_once() -> None:
         return
     found = update_mod.check()
     if found.get("available"):
-        notice = control.data_dir() / "updates" / "notice.json"
-        notice.parent.mkdir(parents=True, exist_ok=True)
-        notice.write_text(json.dumps({"version": found.get("version"), "notes": found.get("notes", "")}))
+        update_notice.write(control.data_dir(), found)
 
 
 def old_menu_bar() -> None:

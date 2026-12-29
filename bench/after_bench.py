@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from novakit.brain.decide import handover, local  # noqa: E402
+from novakit.brain.decide import handover, mlx_backend  # noqa: E402
 
 TUNE = """
 make it bigger | Menu: View > Zoom In | no, I meant the text, not the page | wrong
@@ -98,7 +98,7 @@ def cases(which):
 
 def main():
     from novakit.brain.decide.d1 import D1
-    which, d1 = sys.argv[1], D1(local.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
+    which, d1 = sys.argv[1], D1(mlx_backend.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
     rows, ms = [], []
     for asked, did, then, right in cases(which):
         t = time.perf_counter()

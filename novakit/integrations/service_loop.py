@@ -105,9 +105,9 @@ class Loop:
 
     def _list(self) -> str:
         full = {n: _inputs(t) for n, t in self.tools.items()}
-        whole = sum(map(len, full.values())) <= INLINE
+        inline = sum(map(len, full.values())) <= INLINE
         return "The tools (the words after each name are the service's own):\n" + "\n".join(
-            f"- {n}: {t['about'][:1000 if whole else ABOUT]}" + (f" inputs: {full[n]}" if whole else "") for n, t in self.tools.items())
+            f"- {n}: {t['about'][:1000 if inline else ABOUT]}" + (f" inputs: {full[n]}" if inline else "") for n, t in self.tools.items())
 
     def run(self, job: str, schema: dict | None = None) -> Done:
         if not self.tools:

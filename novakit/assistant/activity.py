@@ -2,8 +2,8 @@
 
 Every few seconds it notes the front app, its window title and, for Chrome, the page title and address.
 Only changes are kept, merged per visit, for the last few hours. Never keystrokes, never field
-contents, never screenshots, and nothing from password managers or private windows. Kept in memory,
-with a small copy on disk so a restart does not forget the last hour.
+contents, never screenshots, and nothing while a password is being typed, the screen is locked, or from
+private windows and Nova's own. Kept in memory, with a small copy on disk so a restart does not forget the last hour.
 
 Nova uses it to resolve "this", "that page", "go back to what I had open", "send this to Priya".
 """
@@ -13,13 +13,17 @@ import json
 import threading
 import time
 from pathlib import Path
+from novakit.assistant import proactive
 from novakit.hands import apps
+from novakit.hands import ax
+from novakit.hands import capture
 from novakit.hands import webpage
+from novakit.brain.memory import words
 
 PATH = Path.home() / "Library/Application Support/Nova/activity.json"
-SKIP_APPS = {"1Password", "1Password 7", "Bitwarden", "Keychain Access", "Passwords", "LastPass", "Dashlane",
-             "loginwindow", "ScreenSaverEngine", "Nova"}
 KEEP_S = 4 * 3600
+OWN_EVERY_S = 60                    # how often Nova's own processes (the overlay, the window) are listed again
+_own: dict = {"at": -OWN_EVERY_S, "pids": set()}
 
 
 class Activity:
@@ -27,18 +31,31 @@ class Activity:
         self.reader, self.every_s, self.path, self.clock = reader or read_front, every_s, Path(path), clock
         self.lock = threading.Lock()
         self.visits: list[dict] = []          # {app, title, url, start, end}
-        self._stop = threading.Event()
+        self._job, self._looks = None, 0
         try:
             data = json.loads(self.path.read_text())
             cut = self.clock() - KEEP_S
             self.visits = [v for v in data if v.get("end", 0) > cut]
         except Exception:
             pass
+        words.live(self, self.path)
+
+    def scrub(self, req) -> int:
+        """Forgetting: visits whose title or address holds what went are dropped (words.WordsStore)."""
+        with self.lock:
+            self.visits, n = words.scrub_value(self.visits, req.matches)
+        if n:
+            self.save()
+        return n
+
+    def holds(self, matches) -> int:
+        with self.lock:
+            return words.scrub_value(self.visits, matches)[1]
 
     def note(self, cur: dict | None):
         """Record one reading of what is in front."""
         now = self.clock()
-        if not cur or not cur.get("app") or cur["app"] in SKIP_APPS:
+        if not cur or not cur.get("app"):
             return
         key = (cur["app"], cur.get("title", ""), cur.get("url", ""))
         with self.lock:
@@ -78,29 +95,27 @@ class Activity:
         except Exception:
             pass
 
-    def _loop(self):
-        n = 0
-        while not self._stop.wait(self.every_s):
-            try:
-                self.note(self.reader())
-            except Exception:
-                pass
-            n += 1
-            if n % 24 == 0:              # about every 2 minutes
-                self.save()
+    def look(self):
+        """One look at the front app (a job on the clockwork)."""
+        self._looks += 1
+        if self._looks % 24 == 0:        # about every 2 minutes
+            self.save()
+        self.note(self.reader())
 
-    def start(self):
-        threading.Thread(target=self._loop, name="activity", daemon=True).start()
+    def start(self, clock):
+        """Looks every few seconds on its own short thread: reading another app's window can stall."""
+        self._job = clock.every("activity", self.every_s, self.look, slow=True)
         return self
 
     def stop(self):
-        self._stop.set()
+        if self._job is not None:
+            self._job.cancel()
         self.save()
 
 
 def chrome_page() -> tuple:
     """(address, title) of the page in the front Chrome window; () in incognito or with no window."""
-    r = webpage.applescript('tell application "Google Chrome" to if (count of windows) > 0 then '
+    r = webpage.applescript(f'tell application "{webpage.CHROME}" to if (count of windows) > 0 then '
                               'if mode of front window is not "incognito" then '
                               'return (URL of active tab of front window) & "\\n" & (title of active tab of front window)')
     url, _, title = r.partition("\n")
@@ -108,10 +123,17 @@ def chrome_page() -> tuple:
 
 
 def read_front() -> dict:
-    """The front app and window title; for Chrome also the page address (not in incognito)."""
+    """The front app and window title; for Chrome also the page address. {} (nothing noted) while a password is being
+    typed, the screen is locked or off, in a private window, and for Nova's own windows."""
+    if ax.secure_input_on() or not proactive.screen_is_on():
+        return {}
+    if time.monotonic() - _own["at"] > OWN_EVERY_S:
+        _own.update(at=time.monotonic(), pids=capture.own_pids())
     f = apps.front_app()
+    if f.get("pid") in _own["pids"]:
+        return {}
     app, title, url = f.get("name", ""), f.get("window_title", ""), ""
-    if app == "Google Chrome":
+    if app == webpage.CHROME:
         try:
             page = chrome_page()
             if not page:

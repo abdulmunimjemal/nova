@@ -1,26 +1,33 @@
 """ConversationMixin: one conversation turn. converse and its model rounds, barge-in and the side worker that
 hears the user while Nova talks, the context block and light chat."""
 
+import contextlib
 import json
 import random
 import threading
 import time
+from functools import cached_property
 from datetime import datetime
 from pathlib import Path
 from novakit.safety import redact
+from novakit.agent import policy
+from novakit.speech.outbox import Outbox
+from novakit.core.types import Presence
 from novakit.assistant import todo as todo_mod   # "tomorrow" after midnight, read the same way
 from novakit.hands import screen_run
+from novakit.hands import stepclock
 from novakit.brain import chat as chat_mod  # everyday conversation: light context, speakable search answers
 from novakit.core.log import log
 from novakit.hands.displays import describe_layout, screen_layout
 from novakit.voice.listen import own_voice
 from novakit.voice.listen.wake import wake_match
-from novakit.app.ahead import NOT_SAID, AheadMixin, HeldQueue
+from novakit.app.ahead import NOT_SAID, AheadMixin, held_gate
+from novakit.app.stageclock import StageClock, stage_line  # noqa: F401  (stage_line: the turn's line, read by tests)
 from novakit.brain import parallel
 from novakit.brain.decide import heard_gate
-from novakit.brain.decide import direct, intent as intent_mod, orders
+from novakit.brain.decide import direct, intent as intent_mod, orders, stop_word
 from novakit.core import user as user_profile
-from novakit.brain.providers import runtime_errors
+from novakit.core import autorelease, memwatch
 
 
 ONCE_PER_REPLY = {"ask_agent", "agent_action", "think_hard"}     # long jobs: one per reply, whatever the wording
@@ -43,16 +50,21 @@ def duplicate_call(name: str, inp: dict, seen: set) -> str:
 # Tools that work on the screen: after a round with one, later rounds of the exchange are quiet until the end.
 SCREEN_TOOLS = {"act", "see", "look", "browser", "open_app", "open_url", "spotlight", "click", "type_text"}
 
-def stage_line(heard, marks, result, words) -> str:
-    """Where a turn's time went, from the end of the silence to the first word of the answer. "" when a step is
-    missing (an instant answer, a filler only)."""
-    marks = marks or {}
-    steps = [heard, marks.get("checked"), result.get("request_at"), result.get("first_token_at"), words]
-    if any(t is None for t in steps) or steps != sorted(steps):
-        return ""
-    ms = [round((b - a) * 1000) for a, b in zip(steps, steps[1:])]
-    end = f"silence {marks['end_ms']:.0f}, " if marks.get("end_ms") else ""
-    return f"  (time in ms: {end}hearing and checks {ms[0]}, screen and context {ms[1]}, model {ms[2]}, voice {ms[3]})"
+def _nothing():
+    return contextlib.nullcontext()
+
+
+_NEXT = object()    # a round ends and the next one begins
+_FALL = object()    # the reply is kept: go on to read what the model asked for
+
+
+class _Turn:
+    """What a turn's rounds share: when the user stopped, where the turn starts in the history, and the tally."""
+    __slots__ = ("t_heard", "start_len", "tools_ran", "declined")
+
+    def __init__(self, t_heard, start_len):
+        self.t_heard, self.start_len = t_heard, start_len
+        self.tools_ran, self.declined = False, 0
 
 
 class ConversationMixin(AheadMixin):
@@ -69,7 +81,8 @@ class ConversationMixin(AheadMixin):
 
     def _intent_ask(self, text: str, where: str, **state):
         """(question, decider settings): the local intent question on a short utterance, queued at once (never
-        waits). (None, settings) when decider.intent is off, there is no decider, or anything fails."""
+        waits). (None, settings) when decider.intent is off, there is no decider, or anything fails. The same words
+        in the same state, asked already by triage() and not used yet, get that question back."""
         d = getattr(self, "decider", None)
         if d is None:
             return None, {}
@@ -77,9 +90,38 @@ class ConversationMixin(AheadMixin):
             cfg = d.config()
             if cfg.get("intent") == "off":
                 return None, cfg
-            return d.ask(text, intent_mod.context(**state), where), cfg
+            ctx = intent_mod.context(**state)
+            key = (" ".join(text.lower().split()), ctx, where)
+            early, self._intent_early = getattr(self, "_intent_early", None), None
+            if early is not None and early[0] == key:
+                return early[1], cfg
+            return d.ask(text, ctx, where), cfg
         except Exception:
             return None, {}
+
+    def triage(self, text: str, awake: bool) -> None:
+        """The local questions about the likely words, queued at once while the pause runs, in the order the turn
+        needs them: is it an order (stop, yes); then, for idle talk that the turn would hold for it, is it meant for
+        Nova; then the one step that would do it all and how hard it is. The model on this Mac answers one question at
+        a time, and the turn waits for the intent before anything else, so the intent goes ahead of the step and the
+        road instead of behind them. Each is asked once for the same words and state, and the turn takes the same
+        questions back. Never waits."""
+        self.ask_order(text, during=False)
+        try:
+            asked = self._asked_line()
+            d = getattr(self, "decider", None)
+            cfg = d.config() if d is not None else {}
+            flags = dict(named=bool(wake_match(text) is not None), ptt=False, typed=False, near=False, asked=bool(asked))
+            gate_next = heard_gate.needs_check(heard_gate.config(self._settings()), awake=awake,
+                                               active=self.listening_active(), **flags)
+            if awake and intent_mod.heard_may_drop(cfg, gate_next=gate_next, **flags) and intent_mod.worth_asking(text):
+                ask, _ = self._intent_ask(text, "heard", awake=True, asked=asked)
+                self._intent_early = ((" ".join(text.lower().split()), intent_mod.context(awake=True, asked=asked),
+                                       "heard"), ask)
+        except Exception:
+            pass
+        self.ask_step(text)
+        self.ask_road(text)
 
     def _asked_line(self) -> str:
         """Nova's last line when it was a question asked just now, else ""."""
@@ -90,6 +132,8 @@ class ConversationMixin(AheadMixin):
     _halted = -1                        # the listener's number of the utterance that stopped Nova before it ended
     quiet_until = 0.0                   # told to be silent until then (time.time(); inf: until told)
     asleep_until = 0.0                  # told to sleep until then (time.time(); inf: until called)
+    halted_at = 0.0                     # the last stop, wait, quiet or sleep (time.time())
+    reminders_wake = False              # told to sleep, but their reminders and timers may still speak; it sleeps on after
 
     def ask_order(self, text: str, during: bool = False):
         """Ask the model on this Mac whether these words are for Nova itself: stop, be quiet, yes (novakit/brain/decide/orders.py).
@@ -101,7 +145,7 @@ class ConversationMixin(AheadMixin):
         return self._order[1]
 
     def order(self, text: str, during: bool = False) -> orders.Order | None:
-        """The answer to ask_order. None: no words, or the model is not there (then only the bare word "stop" counts)."""
+        """The answer to ask_order. None: no words, or the model on this Mac is not there or did not answer in time."""
         if not text.strip():
             return None
         try:
@@ -110,30 +154,55 @@ class ConversationMixin(AheadMixin):
         except Exception as e:                       # it never stands in the way of the request
             log(f"  (no quick check of the words: {type(e).__name__})")
             got = None
-        return got or orders.without_model(text)
+        return got
 
     def is_quiet(self) -> bool:
         """Told to be silent: only its name, the talk key and the command box reach Nova."""
         return time.time() < self.quiet_until
 
     def told_asleep(self) -> bool:
-        """Sent to sleep and not called since: only its name, the talk key and the command box reach Nova. Not while the
-        window after its own words is open (a reminder that rang may be answered)."""
-        return self.awake_until <= time.time() < self.asleep_until and not self.listening_active()
+        """Sent to sleep and not called since: only its name, the talk key and the command box reach Nova, also right after
+        something it said on its own."""
+        return time.time() < self.asleep_until and not self.listening_active()
+
+    def presence(self) -> Presence:
+        """This moment, for the speak gate (novakit/speech/gate.py): what Nova was told, and who else is listening."""
+        return Presence(asleep=self.told_asleep(), quiet=self.is_quiet(), quiet_is_sleep=self.quiet_until == self.asleep_until,
+                        reminders_wake=self.reminders_wake, in_call=bool(self.quiet_for_call()),
+                        other_listener=bool(self.other_listener()), quiet_hours=bool(self.quiet_hours_now()))
+
+    @cached_property
+    def outbox(self) -> Outbox:
+        """The one way a line Nova says on its own is spoken or shown (novakit/speech/outbox.py)."""
+        return Outbox(self)
+
+    def after_own_words(self) -> None:
+        """After Nova spoke on its own: their answer is listened for, unless they told it to sleep; then it sleeps on."""
+        self.last_active = time.time()
+        if self.told_asleep():
+            self.listener.show_level = False
+            self.overlay.state("sleeping")
+            return
+        self.awake_until = time.time() + self.follow_up_s()
+        self.listener.show_level = True
+        self.overlay.state("listening")
 
     def called(self) -> None:
         """Its name, the talk key or the command box: the sleep it was told to take is over, and its silence with it."""
         if self.quiet_until == self.asleep_until < float("inf"):
             self.quiet_until = 0.0
         self.asleep_until = 0.0
+        self.reminders_wake = False
 
     def halt(self, text: str, what: str):
         """Stop, wait, be quiet or go to sleep, at once: the voice and the running task end here."""
         log(f"you: {text}   ({what})")
-        self.stop_note = what
+        self.stop_note, self.halted_at = what, time.time()
         self.brain.drop_approval(what)     # a yes after a stop approves nothing
         self.interrupt.set()
         self.audio.flush()
+        if getattr(self.brain, "guide", None) is not None:
+            self.brain.guide.stop()        # a guide walking them through steps ends too: no next line, no nudge
         if what == "sleep":
             self.brain.sleep_requested = True
 
@@ -142,7 +211,8 @@ class ConversationMixin(AheadMixin):
         while True:
             _, audio, _, spec = self.side_q.get()
             try:
-                self._side_speech(audio, spec)
+                with autorelease.pool():
+                    self._side_speech(audio, spec)
             except Exception as e:
                 log(f"  (side speech error: {type(e).__name__})")
             finally:
@@ -177,7 +247,7 @@ class ConversationMixin(AheadMixin):
         ptt = bool(spec and spec.get("ptt"))
         rest = wake_match(mine)
         words = rest or mine
-        order = self.order(words, during=True)
+        order = stop_word.order(words, busy=True) or self.order(words, during=True)
         if order and order.halt:
             if not order.sure and self.side_step(words):      # "go back": sounds like a stop, is a step
                 return
@@ -254,8 +324,17 @@ class ConversationMixin(AheadMixin):
         finally:
             self.busy = False
 
+    def _turn_clock(self, t_heard) -> StageClock:
+        """This turn's clock: the loop's, when it timed this turn from the same end of speech, else a fresh one."""
+        clock = getattr(self, "stage_clock", None)
+        if clock is None or t_heard is None or clock.heard != t_heard:
+            clock = StageClock(t_heard)
+        return clock
+
     def _converse(self, user_content, t_heard):
-        self.brain.begin_run(user_content)        # limits, done checks, stuck guard (novakit/hands/screen_run.py)
+        with self._turn_clock(t_heard).wait("begin run") if t_heard else _nothing():
+            self.brain.begin_run(user_content)    # limits, done checks, stuck guard (novakit/hands/screen_run.py)
+        self._turn_start = len(self.brain.history)
         r = "interrupted"
         try:
             r = self._converse_rounds(user_content, t_heard)
@@ -267,8 +346,7 @@ class ConversationMixin(AheadMixin):
         self.acked_this_turn = self.unsaid = False
         self.first_audio_at = None
         self.first_words_at = None        # the answer itself (first_audio_at may be a "Sure." filler)
-        start_len = len(self.brain.history)
-        tools_ran, declined = False, 0
+        turn = _Turn(t_heard, len(self.brain.history))
         if self._ahead_running:                  # the sentence went on while this turn was prepared: ask it all at once
             more = self.take_injected()
             if more:
@@ -276,174 +354,223 @@ class ConversationMixin(AheadMixin):
                 self.brain.extend_run(" ".join(more))
         self.brain.history.append({"role": "user", "content": user_content})
         self.overlay.state("thinking")
-        for _ in range(self.brain.round_cap()):  # tool rounds (a computer task takes as many as it needs)
-            if self.interrupt.is_set():
-                return "interrupted"
-            ended = self.brain.round_start()     # the task time limit and the round limit
-            if ended:
-                screen_run.say_end(self, self.brain.failure_text(ended))
-                return
-            result: dict = {}
-            cancel = threading.Event()
-            sentences = self.brain.round_queue(_ == 0, self.no_name, (list(self.recent_said) or [""])[-1],
-                                               cancel, result)
-            self.hush.clear()
-            if self.holding():                   # work begun before the sentence ended: quiet until it does
-                sentences = HeldQueue(self, sentences, result)
-            if t_heard and _ == 0 and self.fillers and not self.no_name:
-                # A person answers while still thinking. If the model has not spoken within half a second
-                # of the user finishing, say a short "Sure." so there is no dead air.
-                def filler(t0=t_heard):
-                    wait = 0.0 if getattr(self, "wake_named", False) else 0.5
-                    time.sleep(max(0.0, wait - (time.perf_counter() - t0)))
-                    if self.first_audio_at is None and not self.interrupt.is_set() and not self.hush.is_set() \
-                            and not self.acked_this_turn:
-                        self.acked_this_turn = True
-                        self.first_audio_at = time.perf_counter()
-                        self.audio.play(random.choice(self.fillers))
-                threading.Thread(target=filler, daemon=True).start()
-            th = threading.Thread(target=self.brain._stream, args=(sentences, result, cancel), daemon=True)
-            th.start()
-            watch = self.brain.watch_round(result, cancel)       # an unexpected screen change stops the round
-            # A reply that goes on to act does not wait for its own words to be heard: the tools and the next
-            # request run while Nova talks (1.5 s lost in each such turn).
-            spoken, interrupted = self.speak_stream(
-                sentences, cancel,
-                wait=lambda: getattr(result.get("message"), "stop_reason", "") != "tool_use")
-            watch.set()
-            if t_heard and self.first_audio_at:
-                words = getattr(self, "first_words_at", None)
-                log(f"  (first sound {self.first_audio_at - t_heard:.2f}s after you stopped talking"
-                    + (f"; the answer {words - t_heard:.2f}s)" if words else ")"))
-                line = stage_line(t_heard, getattr(self, "stage_marks", None), result, words)
-                if line:
-                    log(line)
-                t_heard = None
-            if interrupted and not spoken and not tools_ran:
-                # The user was only pausing: drop this exchange, the next speech continues the question.
-                del self.brain.history[start_len:]
-                return "continued"
-            if interrupted:
-                self.brain.archive("nova", f"{spoken} [cut off]" if spoken else "")
-                note = f"{spoken} [cut off here by {user_profile.name()}]" if spoken else f"[cut off by {user_profile.name()} before speaking]"
-                self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": note}]})
-                return "interrupted"
-            if screen_run.needs_cut(result):     # early done, replan, restarted reply, not said to Nova
-                cut = screen_run.round_cut(self, result, spoken, th)
-                if cut != "continue":
-                    return cut
-                tools_ran = True
-                continue
-            msg = result.get("message")
-            if result.get("silent") and msg is not None and msg.stop_reason != "tool_use":
-                self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": "[silent]"}]})
-                log("  (not for me; stayed quiet)")
-                return "silent"
-            if msg is None:
-                del self.brain.history[start_len:]   # roll back the failed exchange
-                self.ahead_failed()
-                log(f"  [error] {result.get('error')}")
-                self.overlay.state("error")
-                why = result.get("problem")             # a key, credit or connection problem, in plain words
-                self.problem("brain", why or "I can't reach the model",
-                             speak=runtime_errors.TRACKER.say_once(why) if why else True,
-                             cause=result.get("cause") if why else None)
-                return
-            self.problem("brain", None)
-            self.brain.history.append({"role": "assistant", "content": msg.content})
-            try:
-                u = msg.usage
-                self.brain.ctx_tokens = (u.input_tokens + (u.cache_read_input_tokens or 0)
-                                         + (u.cache_creation_input_tokens or 0) + u.output_tokens)
-            except Exception:
-                pass
-            self.brain.archive("nova", spoken)
-            try:
-                for note in chat_mod.search_notes(msg.content, getattr(msg, "web_searches", None)):
-                    # sources stay in the transcript, never spoken
-                    self.brain.archive("tool", note[:2000], {"tool": "web_search"})
-            except Exception:
-                pass
-            if msg.stop_reason == "refusal" and tools_ran and declined < 2 and not self.interrupt.is_set():
-                # A safety filter stops a harmless step now and then. The same request is asked
-                # again as it is, nothing reworded; a second no stands.
-                declined += 1
-                log(f"  (the model declined this step, {getattr(getattr(msg, 'stop_details', None), 'category', None) or 'no reason given'}"
-                    "; asking again)")
-                self.brain.history.pop()
-                continue
-            if msg.stop_reason == "refusal":
-                self._say("Sorry, I can't help with that one.")
-                return
-            if msg.stop_reason == "pause_turn":
-                # The provider paused a long server-side turn (web searches): send it back as is to continue.
-                continue
-            if msg.stop_reason != "tool_use":
-                if self.interrupt.is_set():
-                    return "interrupted"
-                if self.brain.sleep_requested:              # told to sleep: no checks, no more words
-                    return
-                if result.get("pushed"):                    # it gave up too early: not said, another way instead
-                    self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
-                    continue
-                more = self.take_injected()
-                if more and not self.interrupt.is_set():   # the user kept talking while Nova finished: carry on
-                    self.brain.history.append({"role": "user", "content": [{"type": "text", "text":
-                                               f"[{user_profile.fill("{User}")}, while you were working] {" ".join(more)} {self.whole_of(more)}".rstrip()
-                                               + (NOT_SAID if self.unsaid else "")}]})
-                    self.unsaid = False
-                    self.brain.extend_run(" ".join(more))
-                    continue
-                left = getattr(self.brain, "checklist_left", lambda: None)()   # open checklist items: go on
-                if left and not self.interrupt.is_set():
-                    log("  (checklist: items left; carrying on)")
-                    self.brain.history.append({"role": "user", "content": [{"type": "text", "text": left}]})
-                    continue
-                verdict = self.brain.done_check(spoken)     # a quick look at the screen before it counts as done
-                if verdict == "continue":
-                    self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
-                    continue
-                if verdict != "done":
-                    screen_run.say_end(self, self.brain.failure_text(verdict))
-                return
-            results = []
-            comp = [b for b in msg.content if b.type == "tool_use" and getattr(b, "toolset_name", None) == "computer"]
-            if comp:
-                self.overlay.state("acting")
-                results.extend(self.brain.run_computer(comp, self.interrupt, result.get("cstate")))
-                self.brain.archive("tool", "computer: " + ", ".join(b.name for b in comp), {"tool": "computer"})
-            if comp or any(b.type == "tool_use" and b.name in SCREEN_TOOLS for b in msg.content):
-                if self.brain.run is not None:
-                    self.brain.run.on_screen = True        # later rounds speak only their closing reply
-            seen_calls: set = set()
-            calls = [b for b in msg.content if b.type == "tool_use" and getattr(b, "toolset_name", None) != "computer"]
-            for b, inp, out, repeat in parallel.run_calls(self.brain, calls, result, self.interrupt,
-                                                          lambda name, inp: duplicate_call(name, inp, seen_calls)):
-                if not repeat:                  # a call the model repeated in one reply ran once
-                    self.brain.archive("tool", f"{b.name}: {out if isinstance(out, str) else '[image]'}"[:2000],
-                                       {"tool": b.name, "input": redact.safe_input(b.name, inp)})
-                results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
-            ended = self.brain.round_end()          # stuck guard and the refusal limit
-            results.extend(self.brain.round_notes())
-            show = getattr(self.brain, "with_picture", None)
-            if show is not None and not ended and not self.interrupt.is_set():
-                show([b.name for b in calls], results)
-            more = self.take_injected()
-            if more:
-                results.append({"type": "text", "text": f"[{user_profile.fill("{User}")}, while you were working] {" ".join(more)} {self.whole_of(more)}".rstrip()
-                                + (NOT_SAID if self.unsaid else "")})
-                self.unsaid = False
-                self.brain.extend_run(" ".join(more))
-            self.brain.history.append({"role": "user", "content": results})
-            tools_ran = True
-            if ended:
-                screen_run.say_end(self, self.brain.failure_text(ended))
-                return
-            if self.interrupt.is_set():
-                return "interrupted"
-            if self.brain.sleep_requested:
-                return
-            self.overlay.state("thinking")
+        for i in range(self.brain.round_cap()):  # tool rounds (a computer task takes as many as it needs)
+            with autorelease.pool(), memwatch.watch("a model round"):   # the round's screen reads are freed with it
+                out = self._one_round(turn, i == 0)
+            if out is not _NEXT:
+                return out
+
+    def _one_round(self, turn, first: bool):
+        """One request to the model and what follows: _NEXT to go on to the next round, else what the turn returns."""
+        if self.interrupt.is_set():
+            return "interrupted"
+        with self._turn_clock(turn.t_heard).wait("round start") if turn.t_heard else _nothing():
+            ended = self.brain.round_start()  # the task time limit and the round limit
+        if ended:
+            screen_run.say_end(self, self.brain.failure_text(ended))
+            return
+        result, spoken, interrupted, th = self._stream_round(turn, first)
+        out = self._settle_round(turn, result, spoken, interrupted, th)
+        if out is not _FALL:
+            return out
+        msg = result.get("message")
+        if msg.stop_reason != "tool_use":
+            return self._after_reply(result, spoken)
+        return self._run_tools(turn, msg, result)
+
+    def _start_filler(self, t_heard) -> None:
+        """A person answers while still thinking. If the model has not spoken within half a second of the user
+        finishing, say a short "Sure." so there is no dead air."""
+        def filler(t0=t_heard):
+            wait = 0.0 if getattr(self, "wake_named", False) else 0.5
+            time.sleep(max(0.0, wait - (time.perf_counter() - t0)))
+            if self.first_audio_at is None and not self.interrupt.is_set() and not self.hush.is_set() \
+                    and not self.acked_this_turn:
+                self.acked_this_turn = True
+                self.first_audio_at = time.perf_counter()
+                self.audio.play(random.choice(self.fillers))
+        threading.Thread(target=filler, daemon=True).start()
+
+    def _stream_round(self, turn, first: bool):
+        """Ask the model and speak its words as they come. Returns (result, spoken, interrupted, stream thread)."""
+        result: dict = {}
+        cancel = threading.Event()
+        sentences = self.brain.round_queue(first, self.no_name, (list(self.recent_said) or [""])[-1], cancel, result)
+        self.hush.clear()
+        if self.holding():                   # work begun before the sentence ended: quiet until it does
+            sentences = held_gate(self, sentences, result)
+        if turn.t_heard and first and self.fillers and not self.no_name:
+            self._start_filler(turn.t_heard)
+        th = threading.Thread(target=self.brain._stream, args=(sentences, result, cancel), daemon=True)
+        t_build = time.perf_counter()
+        th.start()
+        watch = self.brain.watch_round(result, cancel)       # an unexpected screen change stops the round
+        # A reply that goes on to act does not wait for its own words to be heard: the tools and the next
+        # request run while Nova talks (1.5 s lost in each such turn).
+        spoken, interrupted = self.speak_stream(
+            sentences, cancel,
+            wait=lambda: getattr(result.get("message"), "stop_reason", "") != "tool_use")
+        watch.set()
+        if turn.t_heard and self.first_audio_at:
+            self._log_first_sound(turn.t_heard, result, t_build)
+            turn.t_heard = None
+        return result, spoken, interrupted, th
+
+    def _log_first_sound(self, t_heard, result, t_build) -> None:
+        words = getattr(self, "first_words_at", None)
+        log(f"  (first sound {self.first_audio_at - t_heard:.2f}s after you stopped talking"
+            + (f"; the answer {words - t_heard:.2f}s)" if words else ")"))
+        clock = self._turn_clock(t_heard)
+        if result.get("request_at"):        # the request itself: tools, system blocks, history
+            clock.waits["request build"] = (result["request_at"] - t_build) * 1000
+        line = clock.line(result, words)
+        if line:
+            log(line)
+            if clock.detail():
+                log(clock.detail())
+
+    def _settle_round(self, turn, result, spoken, interrupted, th):
+        """What the stream ended in: a cut, a silence, an error or a refusal end or repeat the round (_NEXT, or what the
+        turn returns); a reply that went through is kept in the history and _FALL goes on to read it."""
+        if interrupted and not spoken and not turn.tools_ran:
+            # The user was only pausing: drop this exchange, the next speech continues the question.
+            del self.brain.history[turn.start_len:]
+            return "continued"
+        if interrupted:
+            self.brain.archive("nova", f"{spoken} [cut off]" if spoken else "")
+            note = f"{spoken} [cut off here by {user_profile.name()}]" if spoken else f"[cut off by {user_profile.name()} before speaking]"
+            self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": note}]})
+            return "interrupted"
+        if screen_run.needs_cut(result):     # early done, replan, restarted reply, not said to Nova
+            cut = screen_run.round_cut(self, result, spoken, th)
+            if cut != "continue":
+                return cut
+            turn.tools_ran = True
+            return _NEXT
+        msg = result.get("message")
+        if result.get("silent") and msg is not None and msg.stop_reason != "tool_use":
+            self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": "[silent]"}]})
+            log("  (not for me; stayed quiet)")
+            return "silent"
+        if msg is None:
+            del self.brain.history[turn.start_len:]   # roll back the failed exchange
+            self.ahead_failed()
+            log(f"  [error] {result.get('error')}")
+            self.overlay.state("error")
+            self.model_failed(result.get("problem"), result.get("cause"), asked=self.brain.turn.trusted)
+            return
+        self._keep_reply(msg, spoken)
+        return self._refusal_or_pause(turn, msg)
+
+    def _keep_reply(self, msg, spoken) -> None:
+        self.problem("brain", None)
+        self.brain.history.append({"role": "assistant", "content": msg.content})
+        try:
+            u = msg.usage
+            self.brain.ctx_tokens = (u.input_tokens + (u.cache_read_input_tokens or 0)
+                                     + (u.cache_creation_input_tokens or 0) + u.output_tokens)
+        except Exception:
+            pass
+        self.brain.archive("nova", spoken)
+        try:
+            for note in chat_mod.search_notes(msg.content, getattr(msg, "web_searches", None)):
+                # sources stay in the transcript, never spoken
+                self.brain.archive("tool", note[:2000], {"tool": "web_search"})
+        except Exception:
+            pass
+
+    def _refusal_or_pause(self, turn, msg):
+        if msg.stop_reason == "refusal" and turn.tools_ran and turn.declined < 2 and not self.interrupt.is_set():
+            # A safety filter stops a harmless step now and then. The same request is asked
+            # again as it is, nothing reworded; a second no stands.
+            turn.declined += 1
+            log(f"  (the model declined this step, {getattr(getattr(msg, 'stop_details', None), 'category', None) or 'no reason given'}"
+                "; asking again)")
+            self.brain.history.pop()
+            return _NEXT
+        if msg.stop_reason == "refusal":
+            self._say("Sorry, I can't help with that one.")
+            return
+        if msg.stop_reason == "pause_turn":
+            # The provider paused a long server-side turn (web searches): send it back as is to continue.
+            return _NEXT
+        return _FALL
+
+    def _after_reply(self, result, spoken):
+        """The model finished its reply without a tool: done, or one more round when something is left."""
+        if self.interrupt.is_set():
+            return "interrupted"
+        if self.brain.sleep_requested:              # told to sleep: no checks, no more words
+            return
+        if result.get("pushed"):                    # it gave up too early: not said, another way instead
+            self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
+            return _NEXT
+        more = self.take_injected()
+        if more and not self.interrupt.is_set():   # the user kept talking while Nova finished: carry on
+            self.brain.history.append({"role": "user", "content": [{"type": "text", "text":
+                                       f"[{user_profile.fill("{User}")}, while you were working] {" ".join(more)} {self.whole_of(more)}".rstrip()
+                                       + (NOT_SAID if self.unsaid else "")}]})
+            self.unsaid = False
+            self.brain.extend_run(" ".join(more))
+            return _NEXT
+        left = getattr(self.brain, "checklist_left", lambda: None)()   # open checklist items: go on
+        if left and not self.interrupt.is_set():
+            log("  (checklist: items left; carrying on)")
+            self.brain.history.append({"role": "user", "content": [{"type": "text", "text": left}]})
+            return _NEXT
+        if getattr(self.brain, "quits_unacted", lambda _s: False)(spoken):   # stopped short, nothing done yet
+            self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
+            return _NEXT
+        verdict = self.brain.done_check(spoken)     # a quick look at the screen before it counts as done
+        if verdict == "continue":
+            self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
+            return _NEXT
+        if verdict != "done":
+            screen_run.say_end(self, self.brain.failure_text(verdict))
+
+    def _run_tools(self, turn, msg, result):
+        """Run the tools the model asked for, answer them in the history, and go on to the next round."""
+        results = []
+        comp = [b for b in msg.content if b.type == "tool_use" and getattr(b, "toolset_name", None) == "computer"]
+        if comp:
+            self.overlay.state("acting")
+            results.extend(self.brain.run_computer(comp, self.interrupt, result.get("cstate")))
+            self.brain.archive("tool", "computer: " + ", ".join(b.name for b in comp), {"tool": "computer"})
+        if comp or any(b.type == "tool_use" and b.name in SCREEN_TOOLS for b in msg.content):
+            if self.brain.run is not None:
+                self.brain.run.on_screen = True        # later rounds speak only their closing reply
+        seen_calls: set = set()
+        calls = [b for b in msg.content if b.type == "tool_use" and getattr(b, "toolset_name", None) != "computer"]
+        for b, inp, out, repeat in parallel.run_calls(self.brain, calls, result, self.interrupt,
+                                                      lambda name, inp: duplicate_call(name, inp, seen_calls)):
+            if not repeat:                  # a call the model repeated in one reply ran once
+                kept = "[not kept]" if b.name in policy.PRIVATE_RESULTS else out if isinstance(out, str) else "[image]"
+                self.brain.archive("tool", f"{b.name}: {kept}"[:2000],
+                                   {"tool": b.name, "input": redact.safe_input(b.name, inp)})
+            results.append({"type": "tool_result", "tool_use_id": b.id, "content": out})
+        ended = self.brain.round_end()          # stuck guard and the refusal limit
+        results.extend(self.brain.round_notes())
+        show = getattr(self.brain, "with_picture", None)
+        if show is not None and not ended and not self.interrupt.is_set():
+            show([b.name for b in calls], results)
+        more = self.take_injected()
+        if more:
+            results.append({"type": "text", "text": f"[{user_profile.fill("{User}")}, while you were working] {" ".join(more)} {self.whole_of(more)}".rstrip()
+                            + (NOT_SAID if self.unsaid else "")})
+            self.unsaid = False
+            self.brain.extend_run(" ".join(more))
+        self.brain.history.append({"role": "user", "content": results})
+        stepclock.mark(self.brain, "ready")     # the step's results go with the next request
+        turn.tools_ran = True
+        if ended:
+            screen_run.say_end(self, self.brain.failure_text(ended))
+            return
+        if self.interrupt.is_set():
+            return "interrupted"
+        if self.brain.sleep_requested:
+            return
+        self.overlay.state("thinking")
+        return _NEXT
 
     # -------------------------------------------------------- context
     def context_block(self, include_screenshot):
@@ -469,11 +596,7 @@ class ConversationMixin(AheadMixin):
             except Exception:
                 pass
         lay = screen_layout()
-        if lay.get("active"):
-            try:     # act where the user is working (capture.display: front window, pointer, main or a number)
-                self.brain.computer.target_display_id((self.brain.pick_display(lay) or lay["active"])["id"])
-            except Exception:
-                pass
+        self.brain.target_attention(lay)         # look where the person is (capture.display: the mouse's monitor)
         layout = describe_layout(self.brain.visible_layout(lay))     # private mode and hidden apps left out
         if layout:
             lines.append(layout)
@@ -518,7 +641,8 @@ class ConversationMixin(AheadMixin):
 
     def light_chat(self, query: str) -> bool:
         """Plain conversation that needs nothing from the screen (chat.light_context, on by default): the model on this Mac
-        says so when it looks for the one step (direct.py)."""
+        says so when it looks for the one step (direct.py). Wanting to be shown something is never that: showing is drawn
+        on the screen, with the tools."""
         try:
             if not (self.brain.settings.get().get("chat") or {}).get("light_context", True):
                 return False
@@ -528,4 +652,4 @@ class ConversationMixin(AheadMixin):
             got = ask.wait() if ask is not None else None
         except Exception:
             return False
-        return bool(got) and got["talk"] >= direct.TALK_P
+        return bool(got) and got["talk"] >= direct.TALK_P and got.get("show", 0.0) < direct.SHOW_P

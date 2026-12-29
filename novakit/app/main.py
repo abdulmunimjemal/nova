@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from novakit.core import paths
+from novakit.core import autorelease
 
 # Before the rest of Nova loads:
 os.umask(0o077)                                   # every file Nova writes is readable by its user only
@@ -56,6 +57,7 @@ def _tighten_permissions():
 
 def main():
     quitting.install_sigterm_handler()    # SIGTERM quits like Ctrl+C, and the launcher does not restart Nova
+    autorelease.every_thread()            # each thread frees the macOS objects it made when it ends
     try:                                  # kill -USR1 <pid> writes every thread's stack to the log (a hang)
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     except Exception:
@@ -107,6 +109,7 @@ def main():
         nova.audio.close()
         nova.overlay.close()
         try:
+            nova.clockwork.stop()
             nova.reminders.stop()
             nova.catch_up.stop()
             nova.activity.stop()

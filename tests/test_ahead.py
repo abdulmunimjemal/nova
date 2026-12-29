@@ -6,7 +6,6 @@ from types import SimpleNamespace
 import pytest
 from novakit.app import ahead
 from novakit.app.runtime import Nova
-from novakit.voice.listen import clauses
 
 
 def whole(*texts):
@@ -63,13 +62,6 @@ def test_without_the_local_model_nothing_begins_early(nova):
         assert nova.events.empty() and nova._ahead is None
 
 
-def test_few_questions_to_the_local_model(nova):
-    asked = []
-    nova.decider = SimpleNamespace(turn=lambda t: asked.append(t) or 0.0)
-    nova.begin_ahead(" ".join(f"word{i}" for i in range(40)), named=True)
-    assert len(asked) == clauses.MAX_CUTS and asked[0].endswith("word39")
-
-
 def test_after_a_part_that_came_to_nothing_the_whole_sentence_is_awaited(nova):
     nova.begin_ahead("open Safari", named=True)
     nova.events.get_nowait()
@@ -113,7 +105,7 @@ def held(nova, *sentences, stop_reason="end_turn"):
     q = queue.Queue()
     for s in (*sentences, None):
         q.put(s)
-    return ahead.HeldQueue(nova, q, {"message": SimpleNamespace(stop_reason=stop_reason)})
+    return ahead.held_gate(nova, q, {"message": SimpleNamespace(stop_reason=stop_reason)})
 
 
 def read(q):

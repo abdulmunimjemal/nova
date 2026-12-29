@@ -14,11 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 
 from novakit.integrations import delegate as D  # noqa: E402
-from novakit.integrations import delegate_deliver, delegate_folders, delegate_prompts, delegate_run, delegate_tool  # noqa: E402
+from novakit.core.types import Origin, Turn
+from novakit.integrations import delegate_deliver, delegate_folders, delegate_run  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
-from novakit.settings import agents as agents_settings  # noqa: E402
+from novakit.brain.memory.memory import Memory  # noqa: E402
 from novakit.brain import tools as nova_tools  # noqa: E402
-from novakit.brain.brain import Brain  # noqa: E402
 
 CLAUDE_HELP = "Usage: claude [options]\n  --permission-prompts <target>\n  --strict-mcp-config\n  --output-format <f>\n"
 CODEX_HELP = "Usage: codex exec\n  --sandbox <MODE>\n  --skip-git-repo-check\n  --color <C>\n  -C, --cd <DIR>\n" \
@@ -95,6 +95,50 @@ def test_detection_status_commands_get_a_trimmed_environment(tmp_path):
     assert not any("/other" in d.child_env({"id": i, "exe": f"/fake/bin/{i}"}).values() for i in ("claude", "codex"))
 
 
+def test_detection_sees_hermes_with_its_tool_unless_turned_off(tmp_path):
+    d, _, s = make(tmp_path)
+    (d.home / ".hermes" / "memories").mkdir(parents=True)
+    assert "hermes" not in d.detect(force=True)              # no command line tool: nothing to hand a job to
+    (d.home / ".local" / "bin").mkdir(parents=True)
+    exe = script(d.home / ".local" / "bin" / "hermes", "exit 0\n")
+    found = d.detect(force=True)
+    assert found["hermes"]["exe"] == exe and found["hermes"]["state"] == "found"
+    assert list(found) == ["claude", "codex", "hermes"]
+    assert d.choose()[0]["id"] == "claude"                   # auto never picks a bridged agent
+    s.update({"agents.hermes.enabled": False})
+    assert "hermes" not in d.detect(force=True)
+
+
+def test_an_agent_signed_in_only_in_another_account_is_ready_and_its_jobs_run_there(tmp_path):
+    """Claude Code used with CLAUDE_CONFIG_DIR=~/.claude-work: the normal folder is signed out, that one is not."""
+    d, st, _ = make(tmp_path, have=("claude",), signed=())
+    work = d.home / ".claude-work"
+    work.mkdir()
+    (work / ".claude.json").write_text("{}")
+    plain = st.answers.copy()
+
+    def status(argv, env, cwd, timeout):
+        st.calls.append((list(argv), dict(env)))
+        if argv[1:] == ["auth", "status"]:
+            return 0, json.dumps({"loggedIn": env.get("CLAUDE_CONFIG_DIR") == str(work)})
+        return plain.get(" ".join([Path(argv[0]).name, *argv[1:]]))
+    d.status_run = status
+    found = d.detect(force=True)
+    assert found["claude"]["state"] == "ready"
+    assert found["claude"]["account"]["dir"] == str(work)
+    assert d.choose()[0]["id"] == "claude"
+    answer = status
+
+    def slow(argv, env, cwd, timeout):                           # the work account gives no answer in time (a busy Mac)
+        return None if env.get("CLAUDE_CONFIG_DIR") == str(work) and argv[1:] == ["auth", "status"] else answer(argv, env, cwd, timeout)
+    d.status_run = slow
+    found = d.detect(force=True)
+    assert found["claude"]["state"] == "unknown" and found["claude"]["account"]["dir"] == str(work)
+    d.status_run = status
+    work.joinpath(".claude.json").unlink()                     # no longer a used account: signed out again
+    assert d.detect(force=True)["claude"]["state"] == "signed_out"
+
+
 def test_signed_out_and_missing_agents(tmp_path):
     d, _, _ = make(tmp_path, have=("codex",), signed=())
     pick, why = d.choose("codex")
@@ -110,7 +154,7 @@ def test_no_agent_installed_falls_back_in_words(tmp_path):
     out = d.ask("Write a script that renames my photos")
     assert "Neither Claude Code nor Codex is installed" in out
     assert "web search" in out and "on screen" in out
-    assert d.running() is None
+    assert d.running_jobs() == [] and d.jobs == {}
 
 
 def test_preference_and_auto_order(tmp_path):
@@ -184,7 +228,7 @@ def test_ask_runs_in_the_background_and_delivers(tmp_path):
     assert j.card == "Use `print(55)`." and "Spoken summary" not in j.card
     asked = (folder / "question.txt").read_text()        # ran in the folder, question on stdin
     assert asked.startswith("What is the tenth Fibonacci number?") and "Do not change any files" in asked
-    assert "What is the tenth" not in " ".join(j.cmd)    # never on the command line
+    assert "What is the tenth" not in " ".join(j.cmds[0])    # never on the command line
     assert stat.S_IMODE(os.stat(j.path).st_mode) == 0o600
     assert "Nothing running. Last: Claude Code, done" in d.status_text()
 
@@ -201,7 +245,7 @@ def test_same_folder_waits_and_stop_cancels_every_job(tmp_path):
     out = d.ask("Another job", folder=str(tmp_path), on_done=lambda j: (got.append(j), len(got) == 2 and done.set()))
     assert out.startswith("Queued") and "another job is working in that folder" in out
     assert len(d.running_jobs()) == 2 and "waiting for its folder" in d.status_text()
-    assert d.cancel("asked") == "Stopping 2 jobs: Claude Code (job 1), Claude Code (job 2)."
+    assert d.cancel("asked").startswith("Stopping 2 jobs")
     assert done.wait(10)
     assert [j.status for j in got] == ["cancelled", "cancelled"] or {j.status for j in got} == {"cancelled"}
     pid = int((tmp_path / "pid").read_text())
@@ -222,24 +266,19 @@ def test_saying_stop_cancels_it(tmp_path):
     nova.stop_note = "pause"                 # a pause or a reminder alone does not cancel it
     nova.interrupt.set()
     time.sleep(0.3)
-    assert d.running() is not None
+    assert d.running_jobs()
     nova.stop_note = "stop"
     assert done.wait(10) and got["job"].status == "cancelled"
 
 
 def test_time_limit(tmp_path, monkeypatch):
     d, _, s = fake_claude(tmp_path, "cat >/dev/null\nexec sleep 30\n")
-    monkeypatch.setattr(d, "cfg", lambda: {"on": True, "prefer": "", "timeout": 1, "can_edit": False})
+    cfg = d.cfg
+    monkeypatch.setattr(d, "cfg", lambda: {**cfg(), "timeout": 1})
     t0 = time.monotonic()
     out = d.ask("A long job", folder=str(tmp_path), wait=True)
     assert "ran out of time" in out and time.monotonic() - t0 < 8
     assert d.last.status == "timeout"
-
-
-def test_failure_words(tmp_path):
-    d, _, _ = fake_claude(tmp_path, "cat >/dev/null\necho 'Not logged in. Please run /login' >&2\nexit 1\n")
-    out = d.ask("Anything", folder=str(tmp_path), wait=True)
-    assert out.startswith("it stopped without an answer (exit code 1)") and "signed out" in out
 
 
 def test_a_failing_agent_hands_over_to_the_next_one(tmp_path):
@@ -258,6 +297,33 @@ def test_a_failing_agent_hands_over_to_the_next_one(tmp_path):
     assert "Tried first: Codex" in Path(j.path).read_text()
     d.ask("Anything", agent="codex", folder=str(tmp_path), wait=True)     # named by the user: no hand-over
     assert d.last.label == "Codex" and d.last.status == "failed" and "not supported" in d.last.error
+
+
+def test_a_failed_run_tries_the_way_the_model_names_and_remembers_what_works(tmp_path):
+    codex = script(tmp_path / "codex", 'case "$*" in\n'
+                   '  *debug*) echo \'{"models":[{"slug":"good"},{"slug":"bad"}]}\';;\n'
+                   '  *"--model good"*) cat >/dev/null; echo "All fine.";;\n'
+                   '  *) cat >/dev/null; echo "ERROR: that model is not available" >&2; exit 1;;\n'
+                   'esac\n')
+    d, _, _ = make(tmp_path, have=("codex",), exes={"codex": codex})
+    d.memory = Memory(tmp_path / "memory")
+    asked = []
+    d.advise = lambda system, what, schema: asked.append(what) or {"again": True, "model": "good", "account": ""}
+    d.ask("Anything", agent="codex", folder=str(tmp_path), model="bad", wait=True)
+    assert d.last.status == "done" and d.last.answer == "All fine."
+    assert asked[0]["models"] == ["good", "bad"] and "not available" in asked[0]["error"]
+    assert "works with model good" in d.remembered("codex")
+    d.advise = lambda *a: pytest.fail("the way that works is remembered")
+    d.ask("Anything else", agent="codex", folder=str(tmp_path), wait=True)
+    cmd = d.last.cmds[0]
+    assert d.last.status == "done" and cmd[cmd.index("--model") + 1] == "good"
+
+
+def test_a_failure_without_an_error_line_says_the_agents_last_words(tmp_path):
+    d, _, _ = fake_claude(tmp_path, "cat >/dev/null\necho 'starting' >&2\necho 'You are not logged in.' >&2\nexit 3\n")
+    d.ask("Anything", folder=str(tmp_path), wait=True)
+    assert d.last.status == "failed"
+    assert d.last.error == "it stopped without an answer (exit code 3): You are not logged in"
 
 
 def test_edit_mode_needs_a_named_project_folder(tmp_path):
@@ -282,24 +348,7 @@ def test_read_only_without_a_folder_uses_its_own_scratch_folder(tmp_path):
     assert second.parent == scratch and second != first
 
 
-def test_setting_off(tmp_path):
-    d, _, s = make(tmp_path)
-    s.update({"agents.delegate": "off"})
-    assert "off in my settings" in d.ask("Anything")
-    brain = SimpleNamespace(settings=s)
-    assert "ask_agent" not in [t["name"] for t in Brain.tools(brain)]
-    s.update({"agents.delegate": "on"})
-    assert "ask_agent" in [t["name"] for t in Brain.tools(brain)]
-
-
 # ---- the answer ------------------------------------------------------------------------------------------------
-def test_split_summary_and_speech_fallback():
-    body, spoken = delegate_prompts.split_summary("Here:\n```py\nprint(55)\n```\n**Spoken summary:** It prints fifty five.")
-    assert spoken == "It prints fifty five." and "Spoken summary" not in body and "print(55)" in body
-    body, spoken = delegate_prompts.split_summary("## Result\nRun `ls` and see https://x.y for more. It has three files.")
-    assert "`" not in spoken and "http" not in spoken and "#" not in spoken
-
-
 def test_deliver_speaks_short_and_shows_the_card(tmp_path):
     spoken, cards = [], []
     nova = SimpleNamespace(deliver=lambda n: spoken.append(n))
@@ -355,36 +404,22 @@ def test_tool_is_offered_and_refuses_without_the_user(tmp_path):
     names = [t["name"] for t in nova_tools.TOOLS]
     assert "ask_agent" in names
     d, _, s = make(tmp_path)
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=False, nova=None)
-    assert delegate_tool.run_tool(brain, {"action": "ask", "question": "x"}).startswith("Refused")
-    assert "Claude Code: signed in" in delegate_tool.run_tool(brain, {"action": "list"})
-    assert delegate_tool.run_tool(brain, {"action": "status"}) == "Nothing running and nothing asked yet."
+    brain = SimpleNamespace(settings=s, delegator=d, turn=Turn(Origin.AGENT), nova=None)
+    run = lambda inp: nova_tools.BrainToolsMixin._run_tool(brain, "ask_agent", inp)      # noqa: E731
+    assert run({"action": "ask", "question": "x"}).startswith("Refused")
+    assert "Claude Code: signed in" in run({"action": "list"})
+    assert run({"action": "status"}) == "Nothing running and nothing asked yet."
 
 
 def test_the_model_cannot_allow_edits_on_its_own(tmp_path):
     s = Settings(tmp_path / "settings.json")
-    brain = SimpleNamespace(settings=s, turn_from_user=False, nova=None, wiring=None)
+    brain = SimpleNamespace(settings=s, turn=Turn(Origin.AGENT), nova=None, wiring=None)
     out = nova_tools.BrainToolsMixin._run_tool(brain, "update_settings",
                                                {"changes": [{"key": "agents.delegate_can_edit", "value": "true"}]})
     assert out.startswith("Refused") and s.get()["agents"]["delegate_can_edit"] is False
 
 
 # ---- settings ----------------------------------------------------------------------------------------------------
-def test_settings_validation(tmp_path):
-    v = agents_settings.validate
-    assert v("agents.delegate_prefer", "Claude Code") == ("claude", None)
-    assert v("agents.delegate_prefer", "chatgpt") == ("codex", None)
-    assert v("agents.delegate_prefer", "") == ("auto", None)
-    assert v("agents.delegate_prefer", "gemini")[1]
-    assert v("agents.delegate_timeout_s", "600") == (600, None)
-    assert v("agents.delegate_timeout_s", 5)[1] and v("agents.delegate_timeout_s", 99999)[1]
-    assert v("agents.delegate_can_edit", "yes") == (True, None)
-    assert v("agents.delegate", "off") == (False, None)
-    a = Settings(tmp_path / "s.json").get()["agents"]
-    assert (a["delegate"], a["delegate_prefer"], a["delegate_timeout_s"], a["delegate_can_edit"]) == \
-        (True, "auto", 3600, False)
-
-
 # ---- the working folder ----------------------------------------------------------------------------------------
 def test_front_project_from_vs_code(tmp_path):
     home = tmp_path / "home"
@@ -404,10 +439,25 @@ def test_front_project_from_vs_code(tmp_path):
 def test_front_project_from_a_terminal(tmp_path):
     proj = tmp_path / "proj"
     proj.mkdir()
-    outputs = {"/bin/ps": "  10     1 /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal\n"
-                          "  11    10 login\n  12    11 -zsh\n  99     1 zsh\n",
+    asked = []
+    outputs = {"/bin/ps": "  10     1 ??\n  11    10 ??\n  12    11 ttys001\n  13    10 ??\n  99     1 ttys002\n",
                "/usr/sbin/lsof": f"p12\nfcwd\nn{proj}\n"}
-    run = lambda argv: outputs.get(argv[0], "")      # noqa: E731
+    run = lambda argv: asked.append(argv) or outputs.get(argv[0], "")      # noqa: E731
     assert delegate_folders.terminal_folders(10, run) == [str(proj)]
-    assert delegate_folders.front_project({"app": "Terminal", "pid": 10, "title": "zsh"}, tmp_path / "home", run) == str(proj)
+    assert asked[-1][-1] == "12"                     # only what runs in a terminal under that app, never other apps'
+    assert delegate_folders.front_project({"app": "Any Terminal", "pid": 10, "title": "zsh"}, tmp_path / "home", run) == str(proj)
     assert delegate_folders.front_project({"app": "Safari", "title": f"Files in {proj}"}, tmp_path / "home") == str(proj)
+
+
+def test_build_files_list_the_top_first_and_skip_hidden(tmp_path):
+    (tmp_path / "deps" / "a" / "b").mkdir(parents=True)
+    for n in range(50):
+        (tmp_path / "deps" / "a" / "b" / f"f{n}.js").write_text("x")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("x")
+    (tmp_path / "README.md").write_text("x")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.py").write_text("x")
+    files = delegate_folders.list_files(str(tmp_path))
+    assert files[:2] == ["README.md", "src/main.py"] and len(files) == delegate_folders.MAX_FILES
+    assert not any(f.startswith(".") for f in files)

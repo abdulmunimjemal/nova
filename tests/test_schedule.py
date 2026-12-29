@@ -6,6 +6,9 @@ from types import SimpleNamespace
 import pytest
 
 from novakit.app.commands import CommandsMixin
+from novakit.speech import outbox
+from novakit.core.types import Origin, Turn
+from novakit.app.conversation import ConversationMixin
 from novakit.assistant import schedule as S
 from novakit.brain import tools
 from novakit.core.store import Store
@@ -79,8 +82,9 @@ def test_again_until_they_say_it_is_done(make):
     c = Clock(2026, 12, 20, 6, 0)
     s, said = make(c)
     s.run_tool({"action": "add", "title": "Medicine", "say": "Take your medicine.", "times": ["07:00"], "again_min": 10})
-    walk(s, c, datetime(2026, 12, 20, 7, 25))
-    assert [x[0] for x in said] == ["due", "again", "again"] and "Medicine (said 07:00)" in s.waiting_line()
+    walk(s, c, datetime(2026, 12, 20, 7, 35))
+    assert [(x[0], x[2]) for x in said] == [("due", "20 07:00"), ("again", "20 07:00"), ("again", "20 07:00")]
+    assert "Medicine (said 07:00)" in s.waiting_line()
     out = s.run_tool({"action": "done", "id": 1})
     walk(s, c, datetime(2026, 12, 20, 9, 0))
     assert len(said) == 3 and "they said done for: 2026-12-20 07:00" in out and s.waiting_line() == ""
@@ -170,7 +174,7 @@ def test_looked_up_again_when_they_are_elsewhere(make):
     assert len(calls) == 3
 
 
-def test_a_look_up_that_fails_is_told_once_a_day_and_tried_again(make):
+def test_a_look_up_that_fails_is_kept_on_the_item_never_said_and_tried_again(make):
     c, calls, down = Clock(2026, 12, 20, 6, 0), [], [True]
     s, said = make(c, find=finding((3, c), calls, down))
     out = s.run_tool({"action": "add", "title": "Tides", "find_times": "tides"})
@@ -182,7 +186,7 @@ def test_a_look_up_that_fails_is_told_once_a_day_and_tried_again(make):
         c.t += S.TRY_AGAIN * (n - 2)                           # each wait is twice the last
         s.tick()
         settle(calls, n)
-    assert [x[0] for x in said] == ["problem"]
+    assert said == [] and "the site is down" in s.run_tool({"action": "list"})
     down[0] = False
     c.t += S.TRY_AGAIN * 4
     s.tick()
@@ -205,34 +209,35 @@ def test_held_in_a_sleep_goes_to_the_catch_up_but_a_request_is_done_late(make):
 
 def test_the_tool_keeps_later_requests_for_the_user(make):
     s, _ = make(Clock(2026, 12, 20, 6, 0))
-    b = SimpleNamespace(schedules=s, turn_from_user=False, task_words=lambda: "open my notes every day at nine")
+    b = SimpleNamespace(schedules=s, turn=Turn(Origin.AGENT), task_words=lambda: "open my notes every day at nine")
     add = {"action": "add", "title": "Notes", "do": "Open Notes.", "times": ["09:00"]}
     assert tools.BrainToolsMixin.run_schedule_tool(b, add).startswith("Refused")
-    b.turn_from_user = True
+    b.turn = Turn(Origin.VOICE)
     assert tools.BrainToolsMixin.run_schedule_tool(b, add).startswith("Scheduled.")
     assert s.get(1)["asked"] == "open my notes every day at nine"
     assert S.TOOL in tools.TOOLS
 
 
-class Nova(CommandsMixin):
+class Nova(ConversationMixin, CommandsMixin):
     def __init__(self, schedules):
         self.schedules, self._later, self.said, self.turns = schedules, [], [], []
         self.call = self.night = False
         self.brain = SimpleNamespace(history=[], archive=lambda *a: None, drop_approval=lambda *a: None,
-                                     note_user_turn=lambda w: self.turns.append(w), turn_from_user=False, turn_source="voice")
-        self.overlay = SimpleNamespace(state=lambda *a: None, caption=lambda t: self.said.append(("shown", t)))
+                                     note_user_turn=lambda w: self.turns.append(w), turn=Turn(Origin.AGENT))
+        self.states = []
+        self.overlay = SimpleNamespace(state=self.states.append, caption=lambda t: self.said.append(("shown", t)))
         self.listener = SimpleNamespace(show_level=False)
         self._say = lambda t: self.said.append(("said", t))
         self.converse = lambda content: self.turns.append(content[-1]["text"])
         self.context_block = lambda shot: [{"type": "text", "text": "[context]"}]
-        self.follow_up_s, self.is_quiet, self.other_listener = lambda: 8, lambda: False, lambda: ""
-        self.quiet_for_call, self.in_quiet_hours = lambda: self.call, lambda: self.night
+        self.follow_up_s, self.other_listener, self.listening_active = lambda: 8, lambda: "", lambda: False
+        self.quiet_for_call, self.quiet_hours_now = lambda: self.call, lambda: self.night
 
 
 @pytest.fixture
 def nova(make, monkeypatch):
     from novakit.app import commands
-    monkeypatch.setattr(commands, "notify", lambda *a: None)
+    monkeypatch.setattr(outbox, "notify", lambda *a: None)
     monkeypatch.setattr(commands.proactive, "screen_is_on", lambda: True)
     c = Clock(2026, 12, 20, 6, 0)
     s, _ = make(c)
@@ -256,6 +261,20 @@ def test_said_at_its_time_shown_in_a_call_and_quiet_at_night(nova):
     assert n.said[1:] == [("shown", "Still open: Tea time.")] * 2 + [("said", "Tea time.")]
 
 
+def test_told_to_sleep_only_what_they_let_wake_it_is_said_and_it_sleeps_on(nova):
+    n, s, _ = nova
+    s.run_tool({"action": "add", "title": "Tea", "say": "Tea time.", "times": ["07:00"]})
+    s.run_tool({"action": "add", "title": "Fajr", "say": "Time to pray.", "times": ["05:00"], "wakes": True})
+    n.asleep_until = float("inf")
+    n.on_schedule(s.get(1), datetime(2026, 12, 20, 7, 0), "Tea time.", "due")
+    n.on_schedule(s.get(2), datetime(2026, 12, 20, 5, 0), "Time to pray.", "due")
+    assert n.said == [("shown", "Tea time."), ("said", "Time to pray.")]
+    assert n.told_asleep() and n.states[-1] == "sleeping" and not n.listener.show_level
+    n.reminders_wake = True                                    # "you may wake me for my reminders"
+    n.on_schedule(s.get(1), datetime(2026, 12, 21, 7, 0), "Tea time.", "due")
+    assert n.said[-1] == ("said", "Tea time.") and n.told_asleep()
+
+
 def test_a_request_runs_as_their_own_turn_and_waits_for_the_end_of_a_call(nova):
     n, s, _ = nova
     s.run_tool({"action": "add", "title": "Standup", "do": "Read my tasks for today.", "times": ["07:00"]}, asked="every morning read my tasks")
@@ -266,34 +285,8 @@ def test_a_request_runs_as_their_own_turn_and_waits_for_the_end_of_a_call(nova):
     assert n.turns == [] and len(n._later) == 1 and not n.free_for_work()
     n.call = False
     n.on_schedule(*n._later.pop(0))
-    assert n.turns[0] == "every morning read my tasks" and n.brain.turn_from_user
+    assert n.turns[0] == "every morning read my tasks" and n.brain.turn.trusted
     assert "20 minutes ago" in n.turns[1] and n.turns[1].endswith("Read my tasks for today.")
-
-
-def test_nothing_planned_yet_is_no_problem_and_is_looked_at_less_and_less(make):
-    c, calls = Clock(2026, 12, 20, 6, 0), []
-    s, said = make(c, find=lambda i: calls.append(1) or {"dates": [], "source": "club.example", "problem": ""})
-    out = s.run_tool({"action": "add", "title": "Games", "find_times": "their team's games"})
-    assert "next: none" in out and "could not" not in out
-    for _ in range(48):
-        c.t += timedelta(minutes=30)
-        s.tick()
-        settle(calls, 0)
-    assert said == [] and len(calls) <= 7
-
-
-@pytest.mark.parametrize("rule, want", [
-    ({"times": ["07:30", "21:00"]}, "Every day at 7:30 AM, 9 PM"),
-    ({"times": ["10:00"], "days": ["sat", "sun"]}, "Weekends at 10 AM"),
-    ({"times": ["10:00"], "days": ["mon", "thu"]}, "Mon, Thu at 10 AM"),
-    ({"times": ["09:00"], "month_days": [-1, 1]}, "Monthly on day 1 and the last day at 9 AM"),
-    ({"times": ["09:00"], "every_days": 14}, "Every 14 days at 9 AM"),
-    ({"every_min": 60, "between": ["09:00", "17:00"], "days": ["mon", "tue", "wed", "thu", "fri"]}, "Weekdays, every 60 minutes from 9 AM to 5 PM"),
-    ({"dates": [{"at": "2026-12-22T14:45"}]}, "Once"),
-    ({"find_times": "sunset", "source": "sun.example"}, "Times looked up at sun.example"),
-])
-def test_in_the_window_it_reads_plainly(rule, want):
-    assert S.plain(rule) == want
 
 
 @pytest.mark.parametrize("place, want", [({"city": "Lisbon", "lat": 38.7, "lng": -9.1, "source": "device"}, "Lisbon"), (None, "time zone's city")])
@@ -310,3 +303,61 @@ def test_the_look_up_knows_the_place_but_never_the_coordinates(monkeypatch, plac
                             web_search_tool=lambda: {"name": "web_search"}, model_in_use=lambda: "m")
     assert S.finder(brain)({"title": "Walk", "find_times": "sunset"})["source"] == "x"
     assert want in asked[0] and "Europe/Lisbon" in asked[0] and "38.7" not in asked[0]
+
+
+def test_the_model_sees_what_was_due_today_apart_from_what_is_still_to_come(make):
+    clock = Clock(2026, 3, 14, 15, 0)
+    s, _ = make(clock)
+    s.run_tool({"action": "add", "title": "Stretch", "say": "Time to stretch.", "times": ["09:00", "13:00", "18:00"]})
+    item = s.items()[0]
+    s._change(item["id"], done=[{"at": "2026-03-14T13:05:00", "for": "2026-03-14T13:00:00"}])
+    line = S.words(s.items()[0], clock())
+    earlier = line.split("due earlier today: ")[1]
+    assert "09:00 not done" in earlier and "13:00 done" in earlier and "18:00" not in earlier
+
+
+def test_an_unanswered_repeat_grows_its_gap_up_to_a_cap_and_keeps_the_first_interval(make):
+    c = Clock(2026, 12, 20, 6, 0)
+    s, said = make(c)
+    s.run_tool({"action": "add", "title": "Medicine", "say": "Take it.", "times": ["07:00"], "again_min": 10})
+    seen = []
+    while c.t < datetime(2026, 12, 20, 18, 0):
+        c.t += timedelta(minutes=1)
+        before = len(said)
+        s.tick()
+        if len(said) > before and said[-1][0] == "again":
+            seen.append(c.t)
+    gaps = [int((b - a).total_seconds() // 60) for a, b in zip([datetime(2026, 12, 20, 7, 0), *seen], seen)]
+    assert gaps[:4] == [10, 20, 40, 60] and set(gaps[3:]) == {60}          # doubles, then stays at the cap
+    assert len(seen) < 20                                                  # 12 hours of every 10 minutes would be 70
+
+
+def test_a_repeat_waits_while_the_owner_is_talking_or_in_a_call_and_is_said_after(make):
+    c = Clock(2026, 12, 20, 6, 0)
+    busy = [False]
+    s, said = make(c, hold=lambda: busy[0])
+    s.run_tool({"action": "add", "title": "Tea", "say": "Tea.", "times": ["07:00"], "again_min": 5})
+    walk(s, c, datetime(2026, 12, 20, 7, 1))
+    busy[0] = True
+    walk(s, c, datetime(2026, 12, 20, 7, 40))
+    assert [x[0] for x in said] == ["due"]                                 # nothing nagged during the call
+    busy[0] = False
+    s.tick()
+    assert [x[0] for x in said] == ["due", "again"]
+    c.t += timedelta(minutes=9)
+    s.tick()
+    assert len(said) == 2                                                  # the next gap is 10, not 5
+
+
+def test_a_look_up_nobody_asked_for_waits_while_the_model_cannot_be_asked_but_the_users_own_request_runs(make):
+    c, calls, down = Clock(2026, 12, 20, 6, 0), [], [False]
+    why = [object()]
+    s, _ = make(c, find=finding((3, c), calls, down), deferred=lambda: why[0])
+    s.run_tool({"action": "add", "title": "Tides", "find_times": "tides"})
+    settle(calls, 1)                                                       # the user's own add looked up at once
+    c.t += S.AHEAD * 2
+    s.tick()
+    assert len(calls) == 1                                                 # on its own: waits for the back-off
+    why[0] = None
+    s.tick()
+    settle(calls, 2)

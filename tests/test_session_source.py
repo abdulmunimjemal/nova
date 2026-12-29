@@ -1,5 +1,6 @@
 """A conversation records how it began: voice by default, typed from the command box; a continued part keeps it."""
 from novakit.core.store import Store
+from novakit.core.types import Origin, Turn
 from novakit.brain.brain import Brain
 
 
@@ -17,7 +18,7 @@ def _source(store, sid):
 
 def test_typed_conversation_is_recorded_as_typed(tmp_path):
     b = _brain(tmp_path)
-    b.turn_source = "typed"
+    b.turn = Turn(Origin.TYPED)
     b.archive("user", "hello")
     assert _source(b.store, b.session_id) == "typed"
 
@@ -29,7 +30,7 @@ def test_default_is_voice_and_a_continued_part_keeps_its_parent(tmp_path):
     assert _source(b.store, first) == "voice"
     b.store.end_session(first)
     b.session_id, b._continue_from = None, first
-    b.turn_source = "typed"
+    b.turn = Turn(Origin.TYPED)
     b.archive("user", "and then")
     assert _source(b.store, b.session_id) == "voice"
 

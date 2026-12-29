@@ -17,9 +17,6 @@ import re
 from typing import Any
 
 FALLBACK = "the user"
-DEFAULTS: dict[str, Any] = {
-    "user": {"name": ""},
-}
 MAX_NAME = 40
 _NAME_RE = re.compile(r"^[^\W\d_](?:[\w .'\-]*[^\W_])?$")
 
@@ -77,14 +74,3 @@ def clean_name(value: Any) -> tuple[str | None, str | None]:
     if s == s.lower():
         s = " ".join(w[:1].upper() + w[1:] for w in s.split(" "))
     return s, None
-
-
-# ------------------------------------------------------------------------------------------------ settings
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] in DEFAULTS
-
-
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    if key == "user.name":
-        return clean_name(value)
-    return None, f"{key} cannot be changed this way."

@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from novakit.brain.decide import direct, local  # noqa: E402
+from novakit.brain.decide import direct, local, mlx_backend  # noqa: E402
 
 APPS = {n: n for n in ("Calculator", "Calendar", "ChatGPT", "Discord", "Docker", "FaceTime", "Figma", "Finder", "Keynote", "Maps", "Messages",
         "Microsoft Excel", "Microsoft Word", "Music", "Notes", "Numbers", "Obsidian", "Pages", "Photo Booth", "Photos", "Preview", "Reminders",
@@ -183,7 +183,7 @@ def named(do):
 
 def main():
     from novakit.brain.decide.d1 import D1
-    which, d1 = sys.argv[1], D1(local.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
+    which, d1 = sys.argv[1], D1(mlx_backend.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
     rows, ms = [], []
     for c in cases(which):
         o = direct.options(c["said"], c["app"], c["controls"], APPS, local.prune, local.short_line)

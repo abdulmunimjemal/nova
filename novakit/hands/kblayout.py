@@ -125,25 +125,3 @@ def stroke(key: str) -> tuple[int, int] | None:
         return (code, 0) if code is not None else None
     code = keynames.KEY_CODES.get(key)
     return (code, 0) if code is not None else None
-
-
-def combo(text: str) -> tuple[int, int] | None:
-    """`cmd+shift+]` -> (code of the main key, all flags) on the active layout; None if unknown.
-    A bare modifier ("shift") gives its own code."""
-    keys = keynames.parse_combo(text)
-    if not keys:
-        return None
-    mods = [k for k in keys if k in keynames.MODIFIERS]
-    mains = [k for k in keys if k not in keynames.MODIFIERS]
-    flags = keynames.flags_for(mods)
-    if not mains:
-        return keynames.KEY_CODES[mods[-1]], flags
-    s = stroke(mains[-1])
-    if s is None:
-        return None
-    return s[0], flags | s[1]
-
-
-def layout_id() -> str:
-    """A short fingerprint of the active layout (for logs)."""
-    return "".join(fingerprint())

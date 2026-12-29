@@ -160,6 +160,43 @@ class MeetingStore:
     def __init__(self, store):
         self.s = store
 
+    # text a person said or that was written from it, by table: (key columns, text columns)
+    _WORDS = {"meetings": (("id",), ("title", "about", "summary_line", "people", "page")),
+              "meeting_lines": (("id",), ("text",)), "meeting_speakers": (("meeting_id", "id"), ("name", "quote")),
+              "meeting_cards": (("meeting_id", "id"), ("question", "text")), "meeting_marks": (("id",), ("text",)),
+              "meeting_notes": (("id",), ("body",)), "meeting_actions": (("id",), ("text", "owner", "quote")),
+              "meeting_briefs": (("key",), ("event", "print", "plan", "seen", "body"))}
+
+    name = "meetings"
+
+    def _matching(self, touches):
+        for table, (keys, cols) in self._WORDS.items():
+            for r in self.s._all(f"SELECT {', '.join(keys + cols)} FROM {table}"):
+                bad = [c for c in cols if r[c] and touches(str(r[c]))]
+                if bad:
+                    yield table, keys, r, bad
+
+    def holds(self, touches) -> int:
+        return sum(len(bad) for *_, bad in self._matching(touches))
+
+    def scrub(self, req) -> int:
+        """Forgetting (the memory's WordsStore contract): every text of a meeting that holds what went is wiped (lines,
+        notes, cards, actions, titles). Returns how many texts were wiped."""
+        touches, n = req.matches, 0
+        for table, keys, r, bad in list(self._matching(touches)):
+            if table == "meeting_lines":       # the search index follows the line
+                self.s._exec("INSERT INTO meeting_lines_fts(meeting_lines_fts, rowid, text) VALUES ('delete', ?, ?)",
+                             (r["id"], r["text"]))
+            wiped = ["[]" if c in ("people",) else "{}" if c in _JSON else "" if c == "page" else
+                     "[forgotten on request]" for c in bad]
+            self.s._exec(f"UPDATE {table} SET {', '.join(f'{c} = ?' for c in bad)} WHERE "
+                         f"{' AND '.join(f'{k} = ?' for k in keys)}", [*wiped, *(r[k] for k in keys)])
+            if table == "meeting_lines":
+                self.s._exec("INSERT INTO meeting_lines_fts(rowid, text) VALUES (?, ?)",
+                             (r["id"], "[forgotten on request]"))
+            n += len(bad)
+        return n
+
     # ---- meetings
     def create(self, **fields) -> int:
         fields.setdefault("started", time.time())
@@ -214,11 +251,12 @@ class MeetingStore:
         """Lines, cards and briefs older than `days` go; notes, actions and the user's own notes stay. 0 keeps for ever."""
         if days <= 0:
             return 0
+        cutoff = (now or time.time()) - days * 86400
         old = [r["id"] for r in self.s._all(
-            "SELECT id FROM meetings WHERE started < ? AND state NOT IN ('live','paused','ending','writing')",
-            ((now or time.time()) - days * 86400,))]
+            f"SELECT id FROM meetings WHERE started < ? AND state NOT IN ({','.join('?' for _ in OPEN_STATES)})",
+            (cutoff, *OPEN_STATES))]
         with self.s.transaction():
-            self.s._exec("DELETE FROM meeting_briefs WHERE starts < ?", ((now or time.time()) - days * 86400,))
+            self.s._exec("DELETE FROM meeting_briefs WHERE starts < ?", (cutoff,))
             return sum(self.s._exec(f"DELETE FROM {t} WHERE meeting_id = ?", (m,)).rowcount
                        for m in old for t in ("meeting_lines", "meeting_cards"))
 
@@ -248,12 +286,6 @@ class MeetingStore:
     def save_speaker(self, mid: int, sid: int, name: str = "", sure: bool = False, source: str = "", quote: str = "") -> None:
         self.s._exec("INSERT OR REPLACE INTO meeting_speakers(meeting_id, id, name, sure, source, quote) VALUES (?,?,?,?,?,?)",
                      (mid, sid, name, int(sure), source, quote))
-
-    def set_line_speakers(self, mid: int, who: dict[int, int | None]) -> None:
-        """Line id -> speaker id, for lines that are already stored."""
-        with self.s.transaction():
-            for line, sid in who.items():
-                self.s._exec("UPDATE meeting_lines SET speaker_id = ? WHERE meeting_id = ? AND seq = ?", (sid, mid, line))
 
     # ---- cards and the user's own notes
     def save_card(self, mid: int, card: dict) -> None:

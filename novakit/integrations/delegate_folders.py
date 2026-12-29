@@ -15,22 +15,15 @@ from pathlib import Path
 from typing import Callable
 
 MAX_FILES = 40                                  # files listed for a build job
-SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".pytest_cache"}
-EDITORS = {"code": "Code", "visual studio code": "Code", "code - insiders": "Code - Insiders", "cursor": "Cursor",
-           "windsurf": "Windsurf", "vscodium": "VSCodium"}
-TERMINALS = {"terminal", "iterm2", "iterm", "ghostty", "warp", "wezterm", "kitty", "alacritty", "hyper", "tabby"}
-SHELLS = {"zsh", "bash", "fish", "sh", "nu", "tcsh", "ksh", "-zsh", "-bash", "-fish", "-sh"}
 SYSTEM_DIRS = ("/System", "/Library", "/usr", "/bin", "/sbin", "/etc", "/private", "/var", "/opt", "/Applications",
                "/Volumes", "/cores", "/dev")
-_STOP_WORDS = {"a", "an", "the", "me", "my", "please", "for", "of", "and", "to", "with", "about", "on", "in", "some",
-               "make", "build", "create", "prepare", "write", "do", "can", "you", "could", "i", "want", "need", "that",
-               "this", "it", "up", "new", "nova", "us", "our", "your", "short", "small", "quick"}
 
 
 def slug(text: str, words: int = 4) -> str:
-    """A short folder name from the request: its first few meaningful words, lower case, joined by hyphens."""
-    ws = [w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if w not in _STOP_WORDS]
-    return "-".join(ws[:words])[:40].strip("-") or "job"
+    """A short folder name from the request: its first few words of three letters or more, lower case, joined by
+    hyphens."""
+    ws = re.findall(r"[^\W_]+", (text or "").lower())
+    return "-".join(([w for w in ws if len(w) > 2] or ws)[:words])[:40].strip("-") or "job"
 
 
 def _run_quiet(argv: list[str], timeout: float = 2.0) -> str:
@@ -56,9 +49,12 @@ def _path_in_title(title: str, home: Path) -> str:
     return ""
 
 
-def editor_folders(editor: str, home: Path) -> list[str]:
-    """Folders open in VS Code (or a fork), newest window first, from its own storage.json (no secrets in it)."""
-    f = home / "Library" / "Application Support" / editor / "User" / "globalStorage" / "storage.json"
+def editor_folders(app: str, home: Path) -> list[str]:
+    """Folders open in an app that keeps its windows the way VS Code and its forks do, newest window first, from its own
+    storage.json (no secrets in it). [] for any other app."""
+    if not app or "/" in app:
+        return []
+    f = home / "Library" / "Application Support" / app / "User" / "globalStorage" / "storage.json"
     try:
         data = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -78,26 +74,25 @@ def editor_folders(editor: str, home: Path) -> list[str]:
 
 
 def terminal_folders(pid: int, run: Callable[[list[str]], str] = _run_quiet) -> list[str]:
-    """Working folders of the shells running under a terminal app, newest shell first."""
-    kids: dict[int, list[tuple[int, str]]] = {}
-    for line in run(["/bin/ps", "-A", "-o", "pid=,ppid=,comm="]).splitlines():
-        parts = line.split(None, 2)
-        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
-            kids.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2].rsplit("/", 1)[-1]))
-    shells, todo, seen = [], [int(pid)], set()
+    """Working folders of the processes under an app that run in a terminal (they have a tty: a terminal's shells, the
+    shell of an editor's terminal), newest first."""
+    kids: dict[int, list[tuple[int, bool]]] = {}
+    for line in run(["/bin/ps", "-A", "-o", "pid=,ppid=,tty="]).splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit():
+            kids.setdefault(int(parts[1]), []).append((int(parts[0]), parts[2] not in ("??", "-")))
+    in_tty, todo, seen = [], [int(pid)], set()
     while todo:
-        p = todo.pop()
-        for c, name in kids.get(p, []):
-            if c in seen:
-                continue
-            seen.add(c)
-            if name in SHELLS:
-                shells.append(c)
-            todo.append(c)
-    if not shells:
+        for c, tty in kids.get(todo.pop(), []):
+            if c not in seen:
+                seen.add(c)
+                todo.append(c)
+                if tty:
+                    in_tty.append(c)
+    if not in_tty:
         return []
     out, cur = {}, None
-    for line in run(["/usr/sbin/lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(map(str, shells))]).splitlines():
+    for line in run(["/usr/sbin/lsof", "-a", "-d", "cwd", "-Fpn", "-p", ",".join(map(str, in_tty))]).splitlines():
         if line.startswith("p") and line[1:].isdigit():
             cur = int(line[1:])
         elif line.startswith("n") and cur is not None:
@@ -107,26 +102,32 @@ def terminal_folders(pid: int, run: Callable[[list[str]], str] = _run_quiet) -> 
 
 def front_project(front: dict | None, home: Path | None = None,
                   run: Callable[[list[str]], str] = _run_quiet) -> str:
-    """The project folder the front app shows: VS Code and its forks (their open folders matched to the window
-    title), a terminal (its shells' working folders), or a path written in any window title. "" when unknown."""
+    """The project folder the front app shows: an editor's open folder matched to the window title (VS Code and its
+    forks), the working folder of a terminal under it, or a path written in its window title. "" when unknown."""
     home = home or Path.home()
     front = front or {}
-    app, title = str(front.get("app") or ""), str(front.get("title") or "")
+    app, title = str(front.get("app") or "").strip(), str(front.get("title") or "")
     parts = _title_parts(title)
-    editor = EDITORS.get(app.strip().lower())
-    if editor:
-        folders = editor_folders(editor, home)
-        for part in parts:
-            for f in folders:
-                if Path(f).name == part:
-                    return f
-        return folders[0] if folders and not parts else ""
-    if app.strip().lower() in TERMINALS and front.get("pid"):
-        folders = [f for f in terminal_folders(int(front["pid"]), run) if Path(f) != home]
-        named = [f for f in folders if Path(f).name and Path(f).name in title]
-        if named or folders:
+    folders = editor_folders(app, home)
+    if folders:
+        named = [f for part in parts for f in folders if Path(f).name == part]
+        return named[0] if named else ("" if parts else folders[0])
+    if front.get("pid"):
+        folders = [f for f in terminal_folders(int(front["pid"]), run) if Path(f) not in (home, Path("/"))]
+        named = [f for f in folders if Path(f).name in title]
+        if folders:
             return (named or folders)[0]
     return _path_in_title(title, home)
+
+
+def _under(p: str, top: str) -> bool:
+    return p == top or p.startswith(top.rstrip("/") + "/")
+
+
+def _system_folder(p: str, home: Path) -> bool:
+    """A folder of the system: under /System, /usr, /Library... and not inside the home or the temp folder."""
+    tmp = str(Path(tempfile.gettempdir()).resolve())
+    return any(_under(p, d) for d in SYSTEM_DIRS) and not (_under(p, str(home)) or _under(p, tmp))
 
 
 def folder_problem(folder: str, can_edit: bool, home: Path | None = None) -> str:
@@ -137,18 +138,11 @@ def folder_problem(folder: str, can_edit: bool, home: Path | None = None) -> str
         return f"there is no folder {folder}"
     if str(p) == "/":
         return "the whole disk cannot be the working folder"
-    if can_edit:
-        if p == home:
-            return "the home folder is too wide for an agent that may change files; name the project folder"
-        tmp = str(Path(tempfile.gettempdir()).resolve())
-        if any(str(p) == d or str(p).startswith(d + "/") for d in SYSTEM_DIRS) and not (
-                str(p).startswith(str(home) + "/") or str(p).startswith(tmp + "/")):
-            return "that is a system folder"
+    if can_edit and p == home:
+        return "the home folder is too wide for an agent that may change files; name the project folder"
+    if can_edit and _system_folder(str(p), home):
+        return "that is a system folder"
     return ""
-
-
-def _under(p: str, top: str) -> bool:
-    return p == top or p.startswith(top.rstrip("/") + "/")
 
 
 def work_parent_problem(parent: str | Path, home: Path | None = None) -> str:
@@ -156,16 +150,14 @@ def work_parent_problem(parent: str | Path, home: Path | None = None) -> str:
     itself or a system folder (a folder inside the home folder or the temp folder is fine)."""
     home = (home or Path.home()).resolve()
     p = Path(os.path.expanduser(str(parent))).resolve()
-    s = str(p)
-    if s == "/":
+    if str(p) == "/":
         return "the whole disk cannot hold work folders"
     if p == home:
         return "the home folder itself cannot hold work folders; set agents.work_dir to a folder inside it"
-    tmp = str(Path(tempfile.gettempdir()).resolve())
-    if any(_under(s, d) for d in SYSTEM_DIRS) and not (_under(s, str(home)) or _under(s, tmp)):
+    if _system_folder(str(p), home):
         return "the work folder parent is a system folder"
     if p.exists() and not p.is_dir():
-        return f"{s} is a file, not a folder"
+        return f"{p} is a file, not a folder"
     return ""
 
 
@@ -200,15 +192,22 @@ def make_work_folder(question: str, parent: str | Path, home: Path | None = None
 
 
 def list_files(folder: str, limit: int = MAX_FILES) -> list[str]:
-    """The files a build job left, relative to its folder, sorted; hidden files and tool folders skipped."""
-    out: list[str] = []
-    root = Path(folder)
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
-        for f in sorted(filenames):
-            if f.startswith("."):
+    """The files a build job left, relative to its folder, the shallowest first (a folder of downloaded tools cannot
+    crowd out what was made at the top), sorted within each depth; hidden files and folders skipped."""
+    root, out, level = Path(folder), [], [Path(folder)]
+    while level and len(out) < limit:
+        deeper = []
+        for d in level:
+            try:
+                items = sorted(d.iterdir())
+            except OSError:
                 continue
-            out.append(str((Path(dirpath) / f).relative_to(root)))
-            if len(out) >= limit:
-                return out
-    return out
+            for p in items:
+                if p.name.startswith("."):
+                    continue
+                if p.is_dir() and not p.is_symlink():
+                    deeper.append(p)
+                elif p.is_file():
+                    out.append(str(p.relative_to(root)))
+        level = deeper
+    return out[:limit]

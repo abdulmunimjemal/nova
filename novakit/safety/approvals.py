@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import time
 
-from novakit.safety import rules
+from novakit.safety import rules_keys as Rkeys
 
 # ---- One spoken yes per action (Freefall dispatch.py confirm, test_stop_before_send.py) ----
 
@@ -75,10 +75,10 @@ class Approvals:
 
 def step_key(step: dict | None) -> str:
     """The identity of one act step for its approval: what it does and to
-    what, without the cosmetic label or a model-set approved flag."""
+    what, without the cosmetic label, the expected result or a model-set approved flag."""
     if not isinstance(step, dict):
         return ""
-    s = {k: v for k, v in step.items() if k not in ("approved", "label")}
+    s = {k: v for k, v in step.items() if k not in ("approved", "label", "expect")}
     if str(s.get("do") or s.get("action") or "") == "key":
         s["keys"] = str(s.get("keys") or s.get("text") or "")
         s.pop("text", None)
@@ -95,13 +95,13 @@ def match_step(steps: list, asked: dict | None) -> int | None:
         if isinstance(st, dict) and step_key(st) == want:
             return i
     ident = ("do", "action", "id", "x", "y", "to", "to_text", "button")
-    asked_keys = rules.keys_of(str(asked.get("keys") or asked.get("key") or asked.get("text") or ""))
+    asked_keys = Rkeys.keys_of(str(asked.get("keys") or asked.get("key") or asked.get("text") or ""))
     for i, st in enumerate(steps or []):
         if not isinstance(st, dict) or any(st.get(k) != asked.get(k) for k in ident):
             continue
         do = str(st.get("do") or st.get("action") or "")
         if do in ("key", "hold"):
-            own = rules.keys_of(str(st.get("keys") or st.get("key") or st.get("text") or ""))
+            own = Rkeys.keys_of(str(st.get("keys") or st.get("key") or st.get("text") or ""))
             if not own or not own <= asked_keys:
                 continue
         return i

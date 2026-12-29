@@ -72,9 +72,3 @@ def read(answers: dict | None) -> Order | None:
     only, also, none = answers["more"].values()
     return Order(dict(zip(NAMES, p)), also / ((only + also) or 1.0))
 
-
-def without_model(text: str) -> Order | None:
-    """The one word that must work when the model on this Mac is not there: "stop" on its own."""
-    if text.strip(" .,!?").casefold() != "stop":
-        return None
-    return Order({n: float(n == "stop") for n in NAMES})

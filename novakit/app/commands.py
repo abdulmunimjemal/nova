@@ -5,20 +5,23 @@ import threading
 import time
 from datetime import datetime
 from novakit.core import user as user_profile
+from novakit.speech.gate import Say, SayKind
+from novakit.core.types import Origin, Turn
 from novakit.assistant import proactive
+from novakit.hands import act_result
 from novakit.hands import computer
+from novakit.hands.displays import image_block, smaller_jpeg
 from novakit.app import instant
 from novakit.safety import gate as safety_gate
 from novakit.hands import opener                # installed apps by name or translated name ("Rechner"), never a path
 from novakit.core.log import log
-from novakit.platform.mac.notify import notify
 from novakit.brain import providers
+from novakit.brain.providers import runtime_errors
 from novakit.hands import wire as handswire
 from novakit.hands import app_tips
 from novakit.hands import apps
 from novakit.hands import ax
 from novakit.hands import axmenu
-from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.brain.decide import direct, handover
 from novakit.brain.decide import local as local_mod
@@ -27,6 +30,22 @@ from novakit.brain.decide import router as router_mod
 
 
 
+def look_words(picks: list[str], n: int = 2) -> list[str]:
+    """The first n picks, without one that is part of another ("Bear" in "Little Bear")."""
+    out: list[str] = []
+    for g in picks:
+        if len(out) >= n:
+            break
+        low = g.lower().replace('"', "")
+        if not any(low in o.lower() or o.lower() in low for o in out):
+            out.append(g.replace('"', ""))
+    return out
+
+
+GLANCE_W = 1024            # the picture plain conversation gets now and then: about half the tokens of a full one, so
+                           # about 0.1 s less before the first word (a picture cost about 0.2 s, 21 Dec 2026); words about
+                           # the screen get it whole
+PAST_WAIT_S = 0.15         # the most the request waits for the local answer (asked while they talked, it is usually in)
 # What act's first line says when a step broke off (fasthands): the quick action did not do what was asked.
 _CLOSE_KEYS = re.compile(r"^cmd\+(?:shift\+)?(?:w|q)$", re.I)
 
@@ -46,18 +65,18 @@ def _question_up(app: str, wait_s: float = 0.35, elements=None) -> bool:
     return any(e.get("layer") in ("sheet", "dialog") for e in els)
 
 
-_ACT_FAILED = re.compile(r"no menu item|greyed out|CHECK FAILED|stopped|could not|couldn't|not found|refused|"
-                         r"Not run|failed|no element|is gone", re.I)
 
 class CommandsMixin:
     """Nova: quick steps and scheduled requests."""
 
     _road: tuple | None = None          # (the words, the question asked about them)
     _step: tuple | None = None          # ((the words, the app in front), the same for the one step)
+    screen_shown_at: float = 0.0        # when a picture of the screen last went with a request
 
-    def free_for_work(self) -> bool:
-        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet."""
-        return not (self.quiet_for_call() or self.is_quiet() or self.other_listener()) and proactive.screen_is_on()
+    def free_for_work(self, wakes: bool = False) -> bool:
+        """Nobody is in a call or dictating, the Mac is in use or at least awake, and Nova was not told to be quiet or to
+        sleep (wakes: the user said this one may wake it)."""
+        return not self.outbox.quiet_for(Say("", SayKind.SCHEDULE, asked=True, wakes=wakes)) and proactive.screen_is_on()
 
     def on_schedule(self, item, at, words, kind):
         """Something the user scheduled is due. Runs on the main loop, so never in the middle of a task."""
@@ -70,32 +89,19 @@ class CommandsMixin:
         text = words or item["title"]
         if kind == "again":
             text = f"Still open: {text}" if not text.endswith("?") else text
-        notify(item["title"], text[:180])
-        if self.is_quiet() or self.quiet_for_call() or self.other_listener() or kind != "due" and self.in_quiet_hours():
-            self.overlay.caption(text[:60])                # shown, not spoken
-            return
-        self.overlay.state("waking")
-        self._say(text)
-        self.brain.history.append({"role": "user", "content": [{"type": "text", "text":
-                                   f"[notice] (you said this on your own: schedule {item['id']}, {item['title']}) {text}"}]})
-        self.brain.history.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
-        self.brain.archive("event", f"[schedule] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.outbox.offer(Say(text, SayKind.SCHEDULE, asked=kind == "due", wakes=bool(item.get("wakes")),
+                              title=item["title"], context=f"schedule {item['id']}, {item['title']}: {text}"))
 
     def _do_scheduled(self, item, at):
         """Carry out a scheduled request, as a turn of its own. What they said when they set it up counts as their word for
         it, as with any request: the safety gate judges each step against that."""
-        if not self.free_for_work():
+        if not self.free_for_work(wakes=bool(item.get("wakes"))):
             if all(i["id"] != item["id"] for i, *_ in self._later):
                 self._later.append((item, at, "", "due"))
             return
         self.brain.drop_approval("a scheduled request starts")
-        self.brain.turn_source = "scheduled"
+        self.brain.turn = Turn(Origin.SCHEDULED)      # their words from when they set it up
         self.brain.note_user_turn(item.get("asked") or item["do"])
-        self.brain.turn_from_user = True
         late = (datetime.now() - at).total_seconds() / 60
         self.overlay.state("thinking")
         self.converse([*self.context_block(False),
@@ -107,33 +113,18 @@ class CommandsMixin:
     def on_catch_up(self, p):
         """While you were away (novakit/assistant/catchup.py): one grouped line about what came due while the Mac
         slept or Nova was off, and every item in the model's context, so the user decides what happens to each."""
-        text = p.get("spoken") or ""
-        if not text:
-            return
-        log(f"  [catch-up] {text}")
-        notify("Nova", text[:180])
-        self.overlay.state("speaking")
-        self._say(text)
-        h = self.brain.history
-        if not h or h[-1]["role"] == "assistant":
-            h.append({"role": "user", "content": [{"type": "text", "text":
-                      "[notice] (you said this on your own) " + (p.get("context") or text)}]})
-            h.append({"role": "assistant", "content": [{"type": "text", "text": text}]})
-        self.brain.archive("event", f"[catch-up] {text}")
-        self.last_active = time.time()
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
-        self.overlay.state("listening")
+        self.outbox.offer(self._catch_up_say(p))
 
     def show_catch_up(self, p):
         """Quiet hours: Nova's own missed items are shown, not spoken; they wait for the end of quiet hours or the
         user's next words."""
-        text = p.get("spoken") or ""
-        if not text:
-            return
-        log(f"  (quiet hours, catch-up shown, not spoken) {text}")
-        notify("Nova", text[:180])
-        self.overlay.caption(text[:60])
+        say = self._catch_up_say(p)
+        if say.text:
+            self.outbox.show(say)
+
+    @staticmethod
+    def _catch_up_say(p) -> Say:
+        return Say(p.get("spoken") or "", SayKind.CATCH_UP, asked=bool(p.get("asked")), context=p.get("context") or "")
 
     def instant_yes(self, yes: bool):
         """The step waiting for a yes, when these words are a clear yes to it within a minute. Any other words drop it:
@@ -246,6 +237,58 @@ class CommandsMixin:
             self._road = (key, ask)
         return self._road[1] if self._road else None
 
+    def recall_ahead(self, query: str) -> str:
+        """What is known that bears on these words goes with the request (the recall pack, no model call, a few ms), so
+        the model answers from it without a lookup of its own first. The local model's answer for these words (asked
+        with the road) adds which of them name the thing, and whether they refer to something from before; then lines
+        from past conversations come too. Asked again only when the words changed (partial, then final). "" when
+        nothing bears on them."""
+        try:
+            key = " ".join(query.split())
+            memo = getattr(self, "_recall_memo", None)
+            if memo and memo[0] == key:
+                return memo[1]
+            ask = self.ask_road(query)
+            got = (ask.wait(PAST_WAIT_S) if ask is not None else None) or {}
+            p = got.get("past")
+            cut = float(((self.brain.settings.get().get("decider") or {}).get("past_cut", 0.5)))
+            past = p is not None and p >= cut and cut < 1
+            out = self.brain.recall_context(query, look=look_words(got.get("look") or []), past=past)
+            self._recall_memo = (key, out)
+            return out
+        except Exception as e:                       # it never stands in the way of the request
+            log(f"  (no recall ahead: {type(e).__name__})")
+            return ""
+
+    def screen_ahead(self, query: str, chatting: bool) -> list[dict]:
+        """A picture of the screen goes with the request when the local model says the words are about what is on it
+        (decider.see_cut, asked in the same pass as the road), or, in plain conversation, when the model has not been
+        shown the screen for chat.screen_every_s seconds, so it knows what they are looking at. Through the capture rules
+        (private mode, hidden apps); [] when neither, or when capture is not allowed."""
+        try:
+            s = self.brain.settings.get()
+            ask = self.ask_road(query)
+            got = ask.wait(PAST_WAIT_S) if ask is not None else None
+            p = (got or {}).get("see")
+            cut = float((s.get("decider") or {}).get("see_cut", 0.5))
+            about = p is not None and p >= cut and cut < 1
+            every = float((s.get("chat") or {}).get("screen_every_s", 30))
+            since = time.time() - self.screen_shown_at
+            if not (about or chatting and every > 0 and since >= every):
+                return []
+            self.brain.target_attention()           # the monitor they are on, not the front window's
+            jpeg = self.brain.computer.screenshot()
+            if not about:
+                jpeg = smaller_jpeg(jpeg, GLANCE_W)
+            self.screen_shown_at = time.time()
+            log(f"  (screen sent: {f'about it, p={p:.2f}' if about else f'not seen for {min(since, 3600):.0f} s'})")
+            note = ("these words seem to be about it." if about else
+                    "so you know what they are looking at; bring it up only if it matters to what they say.")
+            return [{"type": "text", "text": user_profile.fill("[The screen in front of {User} right now, ") + note + "]"},
+                    image_block(jpeg)]
+        except Exception:
+            return []
+
     def ask_step(self, text: str):
         """Ask the model on this Mac for the one step that does all of these words (novakit/brain/decide/direct.py): early, when
         the sentence seems over, and again when it is heard, unless the words and the app in front are the same."""
@@ -288,7 +331,7 @@ class CommandsMixin:
         if got:
             self._picked = got
             learned = round(got["over"] + direct.SURE - got["sure"], 1)
-            log(f"  (one step: {got['what'] if got['do'] else 'no'}, sure {got['sure']}{f', learned {learned:+}' if learned else ''}, "
+            log(f"  (one step: {got['what'] if got['do'] else 'no'}{', to show' if got.get('show', 0) >= direct.SHOW_P else ''}, sure {got['sure']}{f', learned {learned:+}' if learned else ''}, "
                 f"{got['ms']} ms)")
         return got["do"] if got else None
 
@@ -296,6 +339,8 @@ class CommandsMixin:
         """Run what own_step picked. False: it did not work out and the model takes the request. beside: a task is running
         and stays the one that talks, so a step that needs a yes goes to it instead."""
         kind, what = do
+        if kind == "show":
+            return self.show_control(what, query)
         if kind == "step":
             if beside and safety_gate.instant_actions(*what[:2]) and self.brain.gate_instant(what, query):
                 self.brain.drop_approval("a task is running")
@@ -307,23 +352,40 @@ class CommandsMixin:
             return ok
         step = {"do": "click", "id": what} if kind == "click" else {"do": "menu_pick", "path": " > ".join(what)}
         t0 = time.perf_counter()
-        self.brain.turn_from_user = True
         try:
-            out = str(self.brain.run_tool("act", {"steps": [step], "app": self.brain.front_app_name()}))
-        except Exception as e:
-            out = f"Error: {type(e).__name__}"
-        head = out.split("\n", 1)[0]
-        if not head.startswith("Done: ") or _ACT_FAILED.search(head):
+            out = self.brain.run_tool("act", {"steps": [step], "app": self.brain.front_app_name()})
+        except Exception:
+            out = None
+        if not (isinstance(out, act_result.ActResult) and out.ok):
             log("  (the quick step did not finish; the model takes it)")
-            if head.startswith("Done: "):            # tried, and it did not work: not stopped, and not waiting for a yes
-                self._learn(self._picked, good=False)
+            if isinstance(out, act_result.ActResult) and out.status == "failed" and out.lead == act_result.DONE:
+                self._learn(self._picked, good=False)    # tried, and it did not work: not stopped, not waiting for a yes
             return False
-        log(f"  (done on this Mac in {(time.perf_counter() - t0) * 1000:.0f} ms: {head[6:120]})")
-        self._remember_instant(query, f"(Done instantly: {head[6:300]}.)")
+        said = out.body.split("\n", 1)[0]
+        log(f"  (done on this Mac in {(time.perf_counter() - t0) * 1000:.0f} ms: {said[:114]})")
+        self._remember_instant(query, f"(Done instantly: {said[:294]}.)")
         self._note_did(query, self._picked, own=True)
         self.last_active = time.time()
         self.awake_until = time.time() + self.follow_up_s()
         self.overlay.state("listening")
+        return True
+
+    def show_control(self, cid: str, query: str) -> bool:
+        """Point at a control instead of using it (they asked where it is or how): guide mode draws it, says its name
+        and waits for their click. Nothing is clicked. False: the model takes the request."""
+        name = str((self._picked or {}).get("what") or "").split(": ", 1)[-1]
+        try:
+            out = self.brain.run_guide({"action": "start", "done_say": "", "quiet": True,
+                                        "steps": [{"id": cid, "say": name or "Here.", "label": name, "expect": "click"}]})
+        except Exception:
+            out = "Error"
+        if str(out).startswith("Error"):
+            log(f"  (could not show it: {str(out)[:120]}; the model takes it)")
+            return False
+        log(f"  (shown on the screen, not done: {name[:80]})")
+        self._remember_instant(query, f"(Shown on the screen: {name[:200]}. Nothing was clicked.)")
+        self.last_active = time.time()
+        self.awake_until = time.time() + self.follow_up_s()
         return True
 
     # -------------------------------------------- learning what to do here and what to hand over (novakit/brain/decide/handover.py)
@@ -422,6 +484,10 @@ class CommandsMixin:
         if not got or got["road"] != "quick" or road_mod.config(self.brain.settings)["mode"] != "live" \
                 or providers.is_scripted((cfg.get("provider") or {}).get("name")):
             return None
+        why = runtime_errors.TRACKER.deferred(str(getattr(self.brain.keys, "vendor", "") or "anthropic"))
+        if why is not None:      # the paid model is out of credit or offline: no call that would fail; the turn
+            log(f"  (router skipped: {why.code})")      # goes on with the local steps and says the problem once
+            return None
         app = self.brain.front_app_name()
         actions = app_tips.actions_for(app, view)
         if not (actions or view):                                # nothing to act on
@@ -431,20 +497,18 @@ class CommandsMixin:
                               vendor_fn=lambda: getattr(self.brain.keys, "vendor", "anthropic")
                               ).route(query, app, view, actions)
         log(f"  (router: {r['route']} in {r['ms']:.0f} ms)")
-        self._decider_shadow(query, app, view, actions, r)
         if r["route"] == "think":
             return "think"
         if r["route"] != "act":
             return None
-        self.brain.turn_from_user = True
         try:
             out = self.brain.run_tool("act", {"steps": r["steps"], "app": app})
-        except Exception as e:
-            out = f"Error: {type(e).__name__}"
-        head = out.split("\n", 1)[0] if isinstance(out, str) else ""
-        if not head.startswith("Done: ") or _ACT_FAILED.search(head):   # a step broke off: never say it is done
+        except Exception:
+            out = None
+        if not (isinstance(out, act_result.ActResult) and out.ok):   # a step broke off: never say it is done
             log("  (router: the quick action did not finish; the model takes it)")
             return None
+        out = out.text()
         if _closes(r["steps"]) and _question_up(app):
             # Closing or quitting raised a question (terminate the running program? save changes?): the window
             # is still there, so the model answers it rather than "Closed" being said.
@@ -461,39 +525,9 @@ class CommandsMixin:
         self.overlay.state("listening")
         return "done"
 
-    def _decider_prepare(self, view):
-        """Speech began and the front app was read: the local decider reads the same view into its prefix cache,
-        so its shadow decision is quick once the request is heard. Off, unavailable or failing: nothing happens."""
-        d = getattr(self, "decider", None)
-        if d is None or not view or not d.enabled():
-            return
-        try:
-            app = self.brain.front_app_name()
-            d.prepare(app, view, app_tips.actions_for(app, view))
-        except Exception:
-            pass
-
-    def _decider_shadow(self, query, app, view, actions, r):
-        """The cloud router answered: the local decider makes the same decision on the same inputs, on its own
-        thread, and both go to the shadow log. It never changes what Nova does."""
-        d = getattr(self, "decider", None)
-        if d is None:
-            return
-        try:
-            d.shadow(query, app, view, actions, r)
-        except Exception:
-            pass
-
     def _remember_instant(self, query, said):
         """Keep the model informed, append-only: what was asked and what was done."""
         h = self.brain.history
         if not h or h[-1]["role"] == "assistant":
             h.append({"role": "user", "content": [{"type": "text", "text": query}]})
             h.append({"role": "assistant", "content": [{"type": "text", "text": said}]})
-
-    def _focused_frame(self):
-        try:
-            f = axread.focused_element()
-            return f.get("frame")
-        except Exception:
-            return None

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from novakit.brain.memory import history as history_mod
 from novakit.setup import doctor
-from novakit.ui import connections, meetings_api, setup_api
+from novakit.ui import connections, meetings_api
 from novakit.ui.api_errors import BadRequest, NotFound
 
 CONTROL_COMMANDS = {"brief_now", "pause_listening", "resume_listening", "status", "stop", "listen", "retry", "live"}
@@ -57,11 +57,11 @@ def _data(b, method, parts, q, body):
         case ("PATCH", ["schedules", n]):
             return b.change_schedule(_id(n), str(body.get("action") or ""))
         case ("GET", ["memory"]):
-            return {"sections": b.memory_view()}
-        case ("POST", ["memory", section]):
-            res = b.memory_action(section, body)
-            res["sections"] = b.memory_view()
-            return res
+            return {"items": b.memory_items(q.get("past") in ("1", "true"))}
+        case ("POST", ["memory"]):
+            return b.memory_add(body)
+        case ("POST", ["memory", mid]):
+            return b.memory_item_action(_id(mid), body)
         case ("GET", ["skills"]):
             return {"skills": b.skills_index()}
         case ("GET", ["skills", name]):
@@ -91,12 +91,7 @@ def _events_and_control(b, method, parts, q, body):
             cmd = body.get("cmd")
             if cmd not in CONTROL_COMMANDS:
                 raise BadRequest("Unknown command.")
-            if cmd in ("stop", "listen", "retry", "live"):
-                payload = {"cmd": cmd}
-                if isinstance(body.get("on"), bool):
-                    payload["on"] = body["on"]
-                return b.command(payload)
-            return b.control(cmd)
+            return b.command({"cmd": cmd, **({"on": body["on"]} if isinstance(body.get("on"), bool) else {})})
         case ("POST", ["publish"]):
             kind = body.get("kind")
             if not isinstance(kind, str) or not kind:
@@ -121,9 +116,9 @@ def _app(b, method, parts, _q, body):
         case ("POST", ["permissions", "open"]):
             return b.open_permission(str(body.get("name", "")))
         case ("GET", ["connections"]):
-            return connections.view(b, b.control)
+            return connections.view(b, b.command)
         case ("POST", ["connections"]):
-            return connections.view(b, b.control, str(body.get("do") or "status"))
+            return connections.view(b, b.command, str(body.get("do") or "status"))
         case ("PATCH", ["connections"]):
             if not isinstance(body.get("use"), bool) or not body.get("name"):
                 raise BadRequest("Say which service, and use true or false.")
@@ -174,10 +169,7 @@ def _handed_on(b, method, parts, q, body):
     """The first-run setup and meetings have their own routes (setup_api.py, meetings_api.py)."""
     match parts:
         case ["setup", *rest]:
-            try:
-                res = b.setup().route(method, rest, body)
-            except setup_api.BadRequest as exc:
-                raise BadRequest(str(exc)) from None
+            res = b.setup().route(method, rest, body)
         case ["meetings", *rest]:
             try:
                 res = meetings_api.route(b, method, rest, q, body)

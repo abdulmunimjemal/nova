@@ -13,14 +13,15 @@ from __future__ import annotations
 import fcntl
 import os
 import re
-import tempfile
 import threading
 from contextlib import contextmanager
 from datetime import date
 from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 
-from novakit.brain.memory.memory import threat_reason
+from novakit.core import atomic
+from novakit.brain.memory.threats import threat_reason
+from novakit.brain.memory.words import ScrubReport
 from novakit.safety import redact
 
 INDEX, LOG, WRITTEN = "index.md", "log.md", ".written"
@@ -94,14 +95,6 @@ class Wiki:
                 finally:
                     self._depth -= 1
 
-    @staticmethod
-    def _put(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".page_")
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(text)
-        os.replace(tmp, path)
-
     def _base(self, rel: str) -> Path:
         return self.dir / WRITTEN / rel
 
@@ -117,8 +110,8 @@ class Wiki:
             full = text
             if mine:
                 full, own = merge(before, mine, text)
-            self._put(path, full)
-            self._put(base, "\n".join(ln for ln in full.splitlines() if ln not in own) + "\n")
+            atomic.write_text(path, full)
+            atomic.write_text(base, "\n".join(ln for ln in full.splitlines() if ln not in own) + "\n")
             day = day or date.today().isoformat()
             title = next((ln[2:].strip() for ln in full.splitlines() if ln.startswith("# ")), path.stem)
             what = "" if threat_reason(what) else " ".join(what.split())
@@ -130,7 +123,7 @@ class Wiki:
         """A source, word for word; not in the index."""
         rel = f"raw/{name}.md"
         with self._locked():
-            self._put(self.path(rel), text)
+            atomic.write_text(self.path(rel), text)
         return rel
 
     def remove_raw(self, name: str) -> None:
@@ -147,7 +140,7 @@ class Wiki:
             if head not in lines:
                 lines += ["", head]
             lines.insert(lines.index(head) + 1, line)
-        self._put(self.dir / INDEX, "\n".join(lines).strip() + "\n")
+        atomic.write_text(self.dir / INDEX, "\n".join(lines).strip() + "\n")
 
     def _log(self, what: str) -> None:
         with open(self.dir / LOG, "a", encoding="utf-8") as fh:
@@ -162,12 +155,45 @@ class Wiki:
             self._index(rel, None)
             log = self.dir / LOG
             if log.exists():
-                self._put(log, "".join(ln for ln in log.read_text(encoding="utf-8").splitlines(True) if f"]({rel})" not in ln))
+                atomic.write_text(log, "".join(ln for ln in log.read_text(encoding="utf-8").splitlines(True) if f"]({rel})" not in ln))
             self._log("Removed a page")
             for other in self.pages():
                 left = [self._without(p, other, rel) for p in (self.path(other), self._base(other)) if p.exists()]
                 if left and not any(left[0]) and other.split("/")[0] != rel.split("/")[0]:
                     self.remove(other)
+
+    name = "wiki"
+
+    def scrub(self, req):
+        """Forgetting (words.WordsStore): a page named for what went goes; elsewhere, the lines that hold it go
+        (pages, sources, the index and the log)."""
+        return ScrubReport(self.name, self._forget(req.matches) if self.dir.exists() else 0)
+
+    def holds(self, matches) -> int:
+        if not self.dir.exists():
+            return 0
+        return sum(1 for p in self._files() for ln in p.read_text(encoding="utf-8").splitlines() if matches(ln))
+
+    def _files(self) -> list[Path]:
+        return [p for p in [*self.dir.glob("*/*.md"), *self.dir.glob(f"{WRITTEN}/*/*.md"), self.dir / INDEX,
+                            self.dir / LOG] if p.is_file()]
+
+    def _forget(self, touches) -> int:
+        n = 0
+        with self._locked():
+            for rel in self.pages():
+                text = self.read(rel)
+                title = next((ln[2:] for ln in text.splitlines() if ln.startswith("# ")), "")
+                if touches(f"{PurePosixPath(rel).stem.replace('-', ' ')} {title}"):
+                    self.remove(rel)
+                    n += 1
+            for p in self._files():
+                lines = p.read_text(encoding="utf-8").splitlines()
+                kept = [ln for ln in lines if not touches(ln)]
+                if len(kept) != len(lines):
+                    n += len(lines) - len(kept)
+                    atomic.write_text(p, "\n".join(kept).strip() + "\n")
+        return n
 
     def _without(self, path: Path, page: str, gone: str) -> list[str]:
         """Takes the facts of `gone` out of one file; returns the lines with something in them that are not headings."""
@@ -180,7 +206,7 @@ class Wiki:
                 line = _LINK.sub(lambda m: "" if self.targets(page, m[0]) == [gone] else m[0], line)
                 line = re.sub(r"\(\s*(?:,\s*)+", "(", re.sub(r"(?:,\s*)+(?=[,)])", "", line))      # the commas beside it
             out.append(line)
-        self._put(path, "\n".join(out).strip() + "\n")
+        atomic.write_text(path, "\n".join(out).strip() + "\n")
         return [ln for ln in out if ln.strip() and not ln.startswith("#")]
 
     def targets(self, page: str, line: str) -> list[str]:

@@ -5,7 +5,7 @@ tight box around the control with the companion overlay, says the line, and wait
 then moves on. Nothing here posts input, activates apps or changes a page: it only reads (Accessibility,
 page JavaScript, the HID idle counters in takeover.py and the pointer position).
 
-    g = Guide(hands, companion, say, on_done=report)
+    g = Guide(companion=companion, say=say, on_done=report)
     g.start([{"id": "w12", "say": "Click Settings", "expect": "click"}, ...])
     g.status(); g.stop()
 """
@@ -29,10 +29,26 @@ MAX_STEPS = 12
 HIGHLIGHT_SECONDS = 30.0  # the companion's cap; the box is redrawn before it fades
 REDRAW_EVERY = 25.0
 CLICK_SLACK = 4.0  # points around the frame that still count as "on it"
+ARROW_FROM = 90.0  # an arrow from the pointer to the control when the pointer is at least this far from it (points)
+ARROW_GAP = 16.0   # the arrow starts this far from the pointer, so it never hides it
+
+
+def arrow_to(box: dict, pointer) -> tuple[float, float, float, float] | None:
+    """An arrow from beside the pointer to the nearest edge of the box, or None when the pointer is near it or unknown."""
+    if not pointer:
+        return None
+    px, py = float(pointer[0]), float(pointer[1])
+    ex = min(max(px, box["x"]), box["x"] + box["w"])
+    ey = min(max(py, box["y"]), box["y"] + box["h"])
+    dist = ((ex - px) ** 2 + (ey - py) ** 2) ** 0.5
+    if dist < ARROW_FROM:
+        return None
+    k = ARROW_GAP / dist
+    return px + (ex - px) * k, py + (ey - py) * k, ex, ey
 
 
 _JS_PROBE = r"""
-(() => { const e = document.querySelector('[data-nova-id="%ID%"]'); if (!e) return 'null';
+(() => { const e = __novaById('%ID%'); if (!e) return 'null';
   const r = e.getBoundingClientRect(), t = (e.getAttribute('type') || '').toLowerCase();
   let v = null;
   if (e.isContentEditable) v = (e.innerText || '').slice(0, 2000);
@@ -50,13 +66,13 @@ class LiveReaders:
     {"frame": {x, y, w, h} or None when off screen, "focused": bool, "value": str, or None when unreadable
     (password fields), "location": page address or window title}; a probe of None means the element is gone."""
 
-    def __init__(self, hands=None):
-        self.hands, self.tk = hands, takeover
-        self.pointer, self.mark = takeover.pointer, takeover.mark
+    pointer = staticmethod(takeover.pointer)
+    mark = staticmethod(takeover.mark)
 
-    def active_since(self, t: float) -> bool:
+    @staticmethod
+    def active_since(t: float) -> bool:
         """A key, click, scroll, drag or modifier after t; plain pointer motion does not count."""
-        a = self.tk.activity(t)
+        a = takeover.activity(t)
         return a is not None and a["kind"] != "move"
 
     def resolve(self, i: str):
@@ -95,12 +111,13 @@ class LiveReaders:
         frame = webpage.web_to_screen(m["rect"], m, win) if m.get("rect") else None
         return {"frame": frame, "focused": bool(m.get("focused")), "value": m.get("value"), "location": m.get("url")}
 
-    def last_input(self, kind: str) -> float | None:
+    @staticmethod
+    def last_input(kind: str) -> float | None:
         """time.monotonic() of the user's last mouse button down ("click") or key down ("key")."""
-        if self.tk.Q is None:
+        types = takeover._INSTANT.get(kind)
+        if not types:
             return None
-        types = self.tk._INSTANT["click"] if kind == "click" else (self.tk.Q.kCGEventKeyDown,)
-        return time.monotonic() - min(self.tk._since(et) for et in types)
+        return time.monotonic() - min(takeover._since(et) for et in types)
 
 
 def _inside(f: dict, p, slack: float = CLICK_SLACK) -> bool:
@@ -119,9 +136,10 @@ class Guide:
     def __init__(self, hands=None, companion=None, say=None, readers=None, *, clock=time.monotonic, sleep=None,
                  poll=0.15, step_timeout=120.0, max_wait=300.0, type_settle=1.5, pad=0.0, between=0.4,
                  on_done=None):
-        self.hands, self.companion = hands, companion
+        # hands is not used: Guide only reads (the runtime still passes it first).
+        self.companion = companion
         self.say = say or (lambda text: None)
-        self.readers = readers or LiveReaders(hands)
+        self.readers = readers or LiveReaders()
         self.clock, self._sleep = clock, sleep
         self.poll, self.step_timeout, self.max_wait = poll, step_timeout, max_wait
         self.type_settle, self.between = type_settle, between
@@ -133,8 +151,9 @@ class Guide:
         self._state = {"running": False, "step": 0, "total": 0, "state": "idle", "say": "", "result": None}
 
     # ------------------------------------------------------------ public API
-    def start(self, steps, done_say: str = "That's it.") -> str:
+    def start(self, steps, done_say: str = "That's it.", quiet: bool = False) -> str:
         """Check the steps, resolve every element now (ids expire fast), then guide in the background.
+        quiet: only pointing at something; however it ends, nobody is told (no turn of the model's).
         Returns a short line for the model: "Guiding N steps..." or "Error: ..."."""
         if not isinstance(steps, list) or not steps:
             return "Error: steps must be a non-empty list."
@@ -162,6 +181,7 @@ class Guide:
             handles.append(h)
         ev = self._ev = threading.Event()
         self._set(ev, running=True, step=0, total=len(clean), state="starting", say="", result=None)
+        self._quiet = quiet
         self._thread = threading.Thread(target=self._run, args=(clean, handles, done_say, ev),
                                         name="nova-guide", daemon=True)
         self._thread.start()
@@ -225,7 +245,7 @@ class Guide:
         if not self._set(ev, running=False, state=status, result=result):
             return
         try:
-            self.on_done and self.on_done(result)
+            self.on_done and not getattr(self, "_quiet", False) and self.on_done(result)
         except Exception:
             pass
 
@@ -304,6 +324,10 @@ class Guide:
             else:
                 self.companion.highlight(f["x"] - p, f["y"] - p, f["w"] + 2 * p, f["h"] + 2 * p, s["label"],
                                          seconds=HIGHLIGHT_SECONDS)
+                line = arrow_to({"x": f["x"] - p, "y": f["y"] - p, "w": f["w"] + 2 * p, "h": f["h"] + 2 * p},
+                                self.readers.pointer())
+                if line:
+                    self.companion.arrow(*line, seconds=HIGHLIGHT_SECONDS)
         except Exception:
             pass
         return f
@@ -340,7 +364,7 @@ class Guide:
 GUIDE_REFUSAL = ("Refused: guide mode never acts. Show it with a draw line (point, box or arrow) and let the user "
                  "do it.")
 # point is the pointer lane (a grounding model clicks), not the draw tool's point line, which only shows.
-ACTING_TOOLS = {"act", "open_app", "open_url", "point", "hover", "copy_region"}
+ACTING_TOOLS = {"act", "open_app", "open_url", "point", "hover", "copy_region", "shell"}
 BROWSER_READS = {"list_tabs"}
 
 

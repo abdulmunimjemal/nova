@@ -4,51 +4,31 @@ What is kept is the kind of step, from facts the gate already has: the app or we
 quit), the control's role and name or the key combination, and why Nova asked. Never screen text, typed text or
 a message; a name that redaction would change is not kept at all.
 
-A yes is kept only when those facts say what will happen. They do for a submit button and for closing or
-quitting. For the rest they do not, so Nova keeps asking:
-- a send, a post or a reply: the gate cannot see who gets it, and someone new must not slip through;
-- a delete: it cannot tell the Trash from for good;
+A yes is kept only when those facts say what will happen: closing or quitting (a key chord or the quit command),
+or a control press that the judge model said does the same kind of thing every time (the same form, save or export,
+nothing deciding who or what it reaches). The judge reads that, not a word list. For the rest Nova keeps asking:
+- a send, a payment, a delete: what it reaches differs each time;
 - typed text and terminal commands: the text decides, and text is never kept;
 - what only the risk score asked about: nobody can say what the risk was.
-Paying, signing in, passwords, security settings and signatures always ask. A block never gets here.
+Passwords and signatures always ask. A block never gets here.
 """
 
 from __future__ import annotations
 
 import json
 import os
-import re
 import tempfile
 import threading
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
 
-from novakit.safety import redact, relaxed, rules
+from novakit.safety import appkind, redact, rules
+from novakit.safety import rules_elements as Relements
+from novakit.safety import rules_keys as Rkeys
 
 MAX_YESES = 300
 FACTS = ("place", "do", "role", "name", "keys", "why")     # what makes two steps the same kind
-_SUBMIT = re.compile(rf"\b(?:{relaxed.screen_words('submit')})\w*", re.I)
-
-
-def _only_submits(text: str, but_not: set[str]) -> bool:
-    """Apart from the word submit, nothing in `text` is risky or of the `but_not` families ("Submit payment" pays)."""
-    rest = _SUBMIT.sub(" ", text)
-    return not (rules.risky(rest) or rules.SECURITY_PAGE.search(rest) or relaxed.families(rest) & but_not)
-
-
-def _submit_control(el, place: str, title: str, ctx: dict) -> bool:
-    """`el` is a submit button whose name says all it does: no payment, sign-in or message around it."""
-    if not isinstance(el, dict) or not _SUBMIT.search(rules.own_name(el)) or rules.names_signature(el):
-        return False
-    focused, there = ctx.get("focused") or {}, {**ctx, "window_title": title}
-    secure = ctx.get("secure_input")
-    if rules._is_secure(focused) or (rules.secure_input_on() if secure is None else secure):
-        return False                            # a password is being filled in: this submits it
-    if rules._chat_context(there) or rules._message_box(focused, there) or rules.MAIL_APPS.search(place):
-        return False                            # it goes to someone, and the gate cannot see to whom
-    return all(_only_submits(n, set(relaxed.FAMILIES)) for n in rules.element_names(el)) and \
-        all(_only_submits(t, {"pay", "signin"}) for t in (place, title, rules.element_dialog(el)))
 
 
 def step_for(name: str, inp: dict, ctx: dict, verdict: dict, page_of=lambda app: ()) -> dict | None:
@@ -60,20 +40,28 @@ def step_for(name: str, inp: dict, ctx: dict, verdict: dict, page_of=lambda app:
     if name == "quit_app":
         return _kept({"place": text, "do": "quit", "why": "closes"})
     place, title = str(ctx.get("front_app") or "").strip(), str(ctx.get("window_title") or "")
-    if not place or rules.SETTINGS_APPS.match(place) or rules.platform_of(ctx) != "macos":
+    if not place or appkind.settings(ctx) or Rkeys.platform_of(ctx) != "macos":
         return None                             # inside a remote desktop the app in front is not the one acted on
-    if rules.BROWSERS.search(place):
+    if appkind.browser(ctx):
         place, title = page_of(place) or ("", "")
     if verdict.get("closes"):
-        keys = rules.keys_of(text) | rules.held_keys(ctx)
-        if name != "key" or keys not in rules.CLOSE_COMBOS:
+        keys = Rkeys.keys_of(text) | Rkeys.held_keys(ctx)
+        if name != "key" or keys not in Rkeys.CLOSE_COMBOS:
             return None                         # a wider chord does more: every window, or logging out
         return _kept({"place": place, "do": "key", "keys": "+".join(sorted(keys)), "why": "closes"})
     el = ctx.get("target") if name == "left_click" else ctx.get("focused") if name == "key" else None
-    if ctx.get("held") or not _submit_control(el, place, title, ctx):
-        return None
-    return _kept({"place": place, "do": "press", "role": str(el.get("role") or ""), "name": rules.own_name(el),
-                  "why": "submits"})
+    if ctx.get("held") or not verdict.get("repeatable") or not _plain_control(el, ctx):
+        return None                             # the judge says what the step reaches or costs may differ next time
+    return _kept({"place": place, "do": "press", "role": str(el.get("role") or ""), "name": Relements.own_name(el),
+                  "why": "repeats"})
+
+
+def _plain_control(el, ctx: dict) -> bool:
+    """`el` is a named control, not a signature box, and no password is being filled in."""
+    if not isinstance(el, dict) or not Relements.own_name(el) or rules.names_signature(el):
+        return False
+    secure = ctx.get("secure_input")
+    return not (rules._is_secure(ctx.get("focused") or {}) or (rules.secure_input_on() if secure is None else secure))
 
 
 def _kept(step: dict) -> dict | None:

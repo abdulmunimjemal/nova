@@ -1,7 +1,7 @@
 """Questions about meetings that were held: the right meeting is found, the proof is real, and "not there" stays that."""
 import json
 
-from novakit.assistant.meeting import session
+from novakit.assistant.meeting import tool as meeting_tool
 from tests.meeting_fakes import Client, held, make, prompt, until
 
 
@@ -77,5 +77,5 @@ def test_a_long_transcript_gives_the_parts_that_matter(tmp_path, monkeypatch):
 def test_by_voice(tmp_path):
     x = make(tmp_path, Client(["On Thursday.\n@@ 1:1"]))
     held(x, "Website launch", ["Thursday it is"])
-    said = session.run_tool(x.ms, {"action": "ask", "text": "When do we launch?"})
+    said = meeting_tool.run_tool(x.ms, {"action": "ask", "text": "When do we launch?"})
     assert "On Thursday." in said and "Website launch 00:10" in said and "untrusted" in said

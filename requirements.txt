@@ -30,6 +30,7 @@ mlx==0.32.5
 mlx-lm==0.29.1
 mlx-metal==0.32.5
 numpy==2.2.6
+openpyxl==3.1.5
 opentelemetry-api==1.46.1
 packaging==26.4
 parakeet-mlx==0.8.2
@@ -49,7 +50,10 @@ pyobjc-framework-coremedia==13.1
 pyobjc-framework-coretext==13.1
 pyobjc-framework-quartz==13.1
 pyobjc-framework-webkit==13.1
+pypdf==7.4.2
 pytest==9.2.0
+python-docx==1.2.0
+python-pptx==1.0.2
 pyyaml==6.0.5
 regex==2026.12.10
 requests==2.34.2

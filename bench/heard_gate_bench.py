@@ -78,7 +78,7 @@ def ask_direct(model, said, heard, _client={}):
     nova.recent_said = [said] if said else []
     nova._said_at = time.time() - 4 if said else 0.0
     state = heard_gate.state_for(nova, awake=bool(said), voice=None, user="Sam")
-    q = decide.for_us()
+    q = decide.question("for_us")
     payload = {"text": heard, "state": state, "questions": [
         {"name": q.name, "type": q.kind, "instructions": q.instructions, "options": None, "levels": None}]}
     t = time.perf_counter()
@@ -104,7 +104,7 @@ def ask(session, key, model, said, heard):
     nova.recent_said = [said] if said else []
     nova._said_at = time.time() - 4 if said else 0.0
     state = heard_gate.state_for(nova, awake=bool(said), voice=None, user="Sam")
-    q = decide.for_us()
+    q = decide.question("for_us")
     payload = {"text": heard, "state": state, "questions": [
         {"name": q.name, "type": q.kind, "instructions": q.instructions, "options": None, "levels": None}]}
     body = {"model": model, "max_tokens": 300, "temperature": 0,

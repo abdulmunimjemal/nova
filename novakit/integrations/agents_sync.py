@@ -20,15 +20,17 @@ import os
 import re
 import shutil
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from novakit.brain.memory.writer import Provenance
 from novakit.brain.memory import memory as memory_mod
 from novakit.brain.memory import skills as skills_mod
 from novakit.core.store import now_iso
 from novakit.settings import agents as agents_settings
-from novakit.integrations import agents_files
-from novakit.integrations.agents_files import LABELS, TAGS, Agent, key, strip_tag, tag_of
+from novakit.integrations import agents_base as AFbase
+from novakit.integrations.agents_base import Agent, LABELS, TAGS, key, strip_tag, tag_of
 
 MAX_ENTRY = 600                  # Nova's memory.MAX_ENTRY_CHARS
 CORRECTIONS_KEY = "__corrections__"
@@ -63,7 +65,7 @@ class SyncMixin:
 
     def _save(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
-        agents_files.atomic_write(self.state_path, json.dumps(self.state, indent=1, ensure_ascii=False), 0o600)
+        AFbase.atomic_write(self.state_path, json.dumps(self.state, indent=1, ensure_ascii=False), 0o600)
 
 
     # ---- privacy -------------------------------------------------------------------------------------------
@@ -86,7 +88,7 @@ class SyncMixin:
         """Never write a real agent's files from a test run: under pytest only folders outside the home count."""
         if os.environ.get("PYTEST_CURRENT_TEST"):
             try:
-                agent.root.resolve().relative_to(agents_files.REAL_HOME.resolve())
+                agent.root.resolve().relative_to(AFbase.REAL_HOME.resolve())
                 return False
             except (ValueError, OSError):
                 return True
@@ -197,14 +199,11 @@ class SyncMixin:
     def _nova_entries(self) -> dict[str, list[str]]:
         return {s: self.memory.entries(s) for s in memory_mod.SECTIONS}
 
-    def _nova_keys(self) -> set[str]:
-        return {key(e) for es in self._nova_entries().values() for e in es}
-
     # import ----------------------------------------------------------------------------------------------
     def _import(self, a: Agent, cfg: dict, kinds: list[str], res: dict, follow_removals: bool = True) -> None:
         imported = self.state["imported"]
         mode = str(cfg.get("import_notes") or "classify")
-        nova_keys = self._nova_keys()
+        nova_keys = {key(e) for es in self._nova_entries().values() for e in es}
         exported = self.state["exported"].setdefault(a.name, {})
         for store in a.stores:
             entries = a.read(store)
@@ -233,13 +232,14 @@ class SyncMixin:
                 if len(entry) > MAX_ENTRY:
                     res["skipped"].append(f"a {a.label} note is too long for Nova's memory")
                     continue
-                out = self.memory.add(section, entry, source=a.name)
+                with self.memory.by(Provenance("agent", source=a.name)):      # copied from another agent's notes
+                    out = self.memory.add(section, entry, source=a.name)
                 if out.startswith("Saved"):
                     imported[k] = {"agent": a.name, "store": store, "section": section, "nova_entry": entry,
                                    "state": "active", "ts": now_iso()}
                     nova_keys.add(k)
                     res["imported"] += 1
-                    res.setdefault("by_section", {})[section] = res.setdefault("by_section", {}).get(section, 0) + 1
+                    res["by_section"][section] = res["by_section"].get(section, 0) + 1
                 elif out.startswith("Already"):
                     imported[k] = {"agent": a.name, "store": store, "state": "present", "ts": now_iso()}
                 else:
@@ -254,7 +254,8 @@ class SyncMixin:
                     continue
                 nova_entry, section = rec.get("nova_entry") or "", rec.get("section") or ""
                 if section and nova_entry in self.memory.entries(section):
-                    self.memory.remove(section, nova_entry, source=a.name)
+                    with self.memory.by(Provenance("agent", source=a.name)):
+                        self.memory.remove(section, nova_entry, source=a.name)
                 rec["state"], rec["ts"] = "gone", now_iso()
 
     # export ------------------------------------------------------------------------------------------------
@@ -365,7 +366,8 @@ class SyncMixin:
                 if ex and ex.get("written"):
                     if rec["action"] == "remove" or not self.shareable(new, cfg):
                         st = self._write(a, store, [("remove", ex["written"])])
-                        ex["state"] = "removed"
+                        if st and st[0] in ("ok", "gone"):
+                            ex["state"] = "removed"
                     else:
                         text = f"{TAGS['nova']} {strip_tag(new)}"
                         st = self._write(a, store, [("replace", ex["written"], text)])
@@ -398,10 +400,10 @@ class SyncMixin:
             lk = f"{a.name}:{n}"
             rec = ledger.get(lk)
             try:
-                text = agents_files.read_text(path, a.root)
+                text = AFbase.read_text(path, a.root)
             except (OSError, UnicodeDecodeError):
                 continue
-            h = agents_files.text_hash(text)
+            h = AFbase.text_hash(text)
             if rec and rec.get("src_hash") == h:
                 continue
             fm, body = skills_mod.split_front_matter(text)
@@ -418,7 +420,7 @@ class SyncMixin:
             if exists and rec:
                 cur = self.skills.read(n) or ""
                 nova_file = Path(self.skills.dir) / n / "SKILL.md"
-                if agents_files.text_hash(cur) != rec.get("nova_hash") and nova_file.stat().st_mtime > path.stat().st_mtime:
+                if AFbase.text_hash(cur) != rec.get("nova_hash") and nova_file.stat().st_mtime > path.stat().st_mtime:
                     rec.update({"src_hash": h, "state": "Nova's copy is newer"})
                     continue
             rel = path.relative_to(a.root) if path.is_relative_to(a.root) else path.name
@@ -426,7 +428,7 @@ class SyncMixin:
                       f"Nova's tools instead.")
             out = self.skills.save(n, desc, body.strip() + footer, source=a.name)
             if out.startswith(("Saved", "Updated")):
-                ledger[lk] = {"state": "imported", "src_hash": h, "nova_hash": agents_files.text_hash(self.skills.read(n) or ""),
+                ledger[lk] = {"state": "imported", "src_hash": h, "nova_hash": AFbase.text_hash(self.skills.read(n) or ""),
                               "path": str(path), "ts": now_iso()}
                 res["skills"] += 1
             else:
@@ -446,21 +448,11 @@ class SyncMixin:
                 sig.append((str(p), 0, 0))
         return tuple(sig)
 
-    def changed(self) -> bool:
-        return self._signature() != self._sig
-
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
             return
         self._thread = threading.Thread(target=self._loop, name="agents-bridge", daemon=True)
         self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        self._wake.set()
-
-    def poke(self) -> None:
-        self._wake.set()
 
     def _loop(self) -> None:
         try:
@@ -473,19 +465,14 @@ class SyncMixin:
         except Exception as e:
             self.log(f"  (agents: start sync failed: {type(e).__name__})")
         day = datetime.now().date()
-        while not self._stop.is_set():
-            wait = max(10, int(self.cfg().get("poll_seconds") or 60))
-            self._wake.wait(wait)
-            poked = self._wake.is_set()
-            self._wake.clear()
-            if self._stop.is_set():
-                break
+        while True:
+            time.sleep(max(10, int(self.cfg().get("poll_seconds") or 60)))
             try:
                 new_day = datetime.now().date() != day
                 if new_day:
                     day = datetime.now().date()
                     self.detect(force=True)
-                if poked or new_day or self.changed():
+                if new_day or self._signature() != self._sig:
                     self.sync("change" if not new_day else "daily")
             except Exception as e:
                 self.log(f"  (agents: sync failed: {type(e).__name__})")

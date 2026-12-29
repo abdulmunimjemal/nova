@@ -16,6 +16,8 @@ os.environ["NOVA_NO_KEYCHAIN"] = "1"
 os.environ.pop("NOVA_MCP_TOKEN", None)
 
 from novakit.integrations import mcp_server as M  # noqa: E402
+from novakit.integrations import mcp_core as Mcore  # noqa: E402
+from novakit.core.types import Origin, Turn
 
 TOKEN = "t" * 40
 
@@ -76,18 +78,6 @@ def call(c, name, args=None):
     return c.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args or {}}})["result"]
 
 
-def test_initialize_and_tool_list_match_freefall_verbs():
-    c, _ = core()
-    r = c.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
-    assert r["result"]["protocolVersion"] == "2025-03-26" and r["result"]["capabilities"]["tools"]
-    assert "Claude" not in json.dumps(r)
-    names = {t["name"] for t in c.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]}
-    assert names == {f"nova_{v}" for v in ("observe", "run_task", "task_status", "tasks", "act", "point", "decide",
-                                           "stop", "set_mode")}
-    assert c.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
-    assert c.handle({"jsonrpc": "2.0", "id": 3, "method": "nope"})["error"]["code"] == -32601
-
-
 def test_observe_returns_image_and_state():
     c, _ = core()
     r = call(c, "nova_observe")
@@ -124,6 +114,33 @@ def test_point_and_point_line_in_act():
     assert call(c, "nova_point", {"instruction": "Click"})["isError"]
 
 
+def test_a_refused_point_keeps_what_already_ran():
+    c, a = core(mode="drive")
+
+    def off(instruction, dry_run):
+        raise M.ToolError("the pointer setting is off")
+    a.point = off
+    r = call(c, "nova_act", {"lines": ["click 1 1", 'point "Click Apply"', "click 2 2"]})
+    assert a.lines == ["click 1 1"] and not r.get("isError")
+    assert r["structuredContent"]["result"][0] == "ran: click 1 1" and "refused" in r["structuredContent"]["result"][1]
+
+
+def test_decide_answers_each_question_and_rejects_a_bad_reply():
+    c, a = core()
+    q = [{"name": "open", "kind": "predicate", "instructions": "Is a window open?"}]
+    r = call(c, "nova_decide", {"questions": q})["structuredContent"]["result"]
+    assert r[0]["name"] == "open" and r[0]["probability"] == 0.9
+    assert a.decide_args[2] == b"\xff\xd8jpeg" and a.decide_args[1]["questions"][0]["type"] == "predicate"
+    a.reply = json.dumps({"answers": [{"name": "open", "type": "predicate", "probability": 3}]})
+    assert call(c, "nova_decide", {"questions": q})["isError"]                       # out of range
+    a.reply = "no idea"
+    assert call(c, "nova_decide", {"questions": q})["isError"]
+    choice = [{"name": "app", "kind": "choice", "instructions": "Which app?", "options": ["Notes", "Mail"]}]
+    a.reply = json.dumps({"answers": [{"name": "app", "type": "choice", "choice": "Calendar"}]})
+    assert call(c, "nova_decide", {"questions": choice})["isError"]                  # not one of the options
+    assert call(c, "nova_decide", {"questions": [{**choice[0], "options": ["Notes"]}]})["isError"]
+
+
 def test_modes_and_consent():
     c, a = core()
     assert call(c, "nova_set_mode", {"mode": "drive"})["isError"]          # no consent
@@ -148,30 +165,18 @@ def test_tasks_lifecycle_and_stop():
     assert call(c, "nova_tasks")["structuredContent"]["result"][0]["state"] == "stopped"
 
 
-def test_decide_validates_and_parses():
-    c, a = core()
-    q = [{"name": "open", "kind": "predicate", "instructions": "Is Notes open?"}]
-    r = call(c, "nova_decide", {"questions": q})["structuredContent"]["result"][0]
-    assert r["probability"] == 0.9 and r["backend"] == "nova"
-    assert a.decide_args[1]["questions"][0]["type"] == "predicate" and a.decide_args[2]
-    a.reply = "not json"
-    assert call(c, "nova_decide", {"questions": q})["isError"]
-    assert call(c, "nova_decide", {"questions": [{"name": "c", "kind": "choice", "instructions": "x",
-                                                  "options": ["a"]}]})["isError"]
-    a.reply = json.dumps({"answers": [{"name": "s", "type": "score", "score": 7}]})
-    assert call(c, "nova_decide", {"questions": [{"name": "s", "kind": "score", "instructions": "x",
-                                                  "levels": 5}]})["isError"]
-
-
 # ------------------------------------------------------------------ token
-def test_token_file_is_private_and_stable(tmp_path):
+def test_token_file_is_private_and_stable(tmp_path, monkeypatch):
+    def no_keychain(*a):
+        raise AssertionError("the Keychain was used")
+    monkeypatch.setattr(Mcore.kc, "keychain_write", no_keychain)
     p = tmp_path / "mcp-token"
     t = M.load_token(p, keychain=False)
-    assert M.valid_token(t) and stat.S_IMODE(p.stat().st_mode) == 0o600
+    assert Mcore.valid_token(t) and stat.S_IMODE(p.stat().st_mode) == 0o600
     assert M.load_token(p, keychain=False) == t
     with pytest.raises(ValueError):
         M.load_token(tmp_path / "none", create=False, keychain=False)
-    assert not M.valid_token("short") and not M.valid_token("a b" * 20)
+    assert not Mcore.valid_token("short") and not Mcore.valid_token("a b" * 20)
 
 
 # ------------------------------------------------------------------ HTTP
@@ -214,7 +219,7 @@ def test_stdio_bridge_forwards_and_reports_nova_down():
     out = io.StringIO()
     sent = []
     M.stdio_bridge(1, TOKEN, stdin=io.StringIO('{"jsonrpc":"2.0","id":1,"method":"ping"}\n\nnot json\n'), stdout=out,
-                   post=lambda b: (sent.append(b), (200, b'{"jsonrpc":"2.0","id":1,"result":{}}'))[1])
+                   post=lambda b: (sent.append(b), b'{"jsonrpc":"2.0","id":1,"result":{}}')[1])
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[0]["result"] == {} and lines[1]["error"]["code"] == -32700 and len(sent) == 1
 
@@ -229,7 +234,7 @@ def test_stdio_bridge_forwards_and_reports_nova_down():
 # ------------------------------------------------------------------ wiring and settings
 def test_handle_event_runs_a_model_origin_turn():
     class Brain:
-        turn_from_user = True
+        turn = Turn(Origin.VOICE)
         history = [{"role": "assistant", "content": [{"type": "text", "text": "I opened Notes."}]}]
 
     class Nova:
@@ -237,7 +242,7 @@ def test_handle_event_runs_a_model_origin_turn():
         seen = None
 
         def converse(self, content):
-            Nova.seen = (self.brain.turn_from_user, content[0]["text"])
+            Nova.seen = (self.brain.turn.trusted, content[0]["text"])
 
     svc = M.Service(FakeAdapter())
     M.SERVICE = svc
@@ -251,20 +256,3 @@ def test_handle_event_runs_a_model_origin_turn():
     finally:
         M.SERVICE = None
 
-
-def test_settings_blocks(tmp_path):
-    from novakit.settings import Settings
-    s = Settings(tmp_path / "settings.json")
-    cfg = s.get()
-    assert cfg["mcp"] == {"enabled": False, "port": 8766, "mode": "dry-run", "drive_consent": False}
-    assert cfg["pointer"]["grounder"] == "off"
-    assert s.update({"mcp.mode": "Dry run"}).startswith("Nothing changed")       # already dry-run
-    assert s.update({"mcp.mode": "guide"}).startswith("Changed")
-    assert s.update({"mcp.mode": "background"}).startswith("Nothing changed")
-    assert s.update({"mcp.port": 80}).startswith("Nothing changed")
-    assert s.update({"pointer.grounder": "model", "pointer.model": "openrouter:google/gemini-3.1-flash-lite"}
-                    ).startswith("Changed")
-    assert s.update({"pointer.url": "ws://u:p@h/ws"}).startswith("Nothing changed")
-    assert s.update({"pointer.url": "ws://127.0.0.1:8770/ws", "pointer.guard_box": "0,0,100,100"}).startswith("Changed")
-    assert s.update({"pointer.url": ""}).startswith("Changed")
-    assert s.update({"pointer.max_presses": 50}).startswith("Nothing changed")

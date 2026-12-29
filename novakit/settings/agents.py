@@ -40,86 +40,24 @@ import re
 import tempfile
 from pathlib import Path
 from typing import Any
-from novakit.settings.values import on_off
+from novakit.settings import schema, values
+from novakit.settings.schema import S, section
 
 KINDS = ("user", "people", "projects", "corrections", "nova")
 NEVER_SHARE = ["password", "passcode", "api key", "token", "secret", "screen", "screenshot", "typed"]
 
-DEFAULTS: dict[str, Any] = {
-    "agents": {
-        "hermes": {"enabled": True, "home": "", "mode": "keep_updated"},
-        "openclaw": {"enabled": True, "home": "", "agent_id": "main", "mode": "keep_updated"},
-        "share": "import",
-        "share_kinds": ["user", "people", "projects", "corrections"],
-        "import_notes": "classify",
-        "import_skills": "own",
-        "poll_seconds": 60,
-        "never_share": list(NEVER_SHARE),
-        "ask": {"enabled": True, "max_minutes": 20, "max_turns": 60},
-        "delegate": True,
-        "delegate_prefer": "auto",
-        "delegate_timeout_s": 3600,
-        "delegate_can_edit": False,
-        "build_jobs": True,
-        "work_dir": "",
-        "max_parallel_jobs": 4,
-        "review_rounds": 1,
-        "actions": True,
-    },
-}
-
-_CHOICES = {
-    "agents.share": ("both", "import", "off"),
-    "agents.import_notes": ("classify", "all", "off"),
-    "agents.import_skills": ("own", "all", "off"),
-}
 MODES = ("ask", "keep_updated", "once", "separate")
-_MODE_ALIASES = {"keep updated": "keep_updated", "keep-updated": "keep_updated", "import and keep updated": "keep_updated",
-                 "updated": "keep_updated", "sync": "keep_updated", "auto": "keep_updated", "import once": "once",
-                 "one time": "once", "keep separate": "separate", "no": "separate", "never": "separate",
-                 "off": "separate", "not asked": "ask", "later": "ask", "reset": "ask"}
 DELEGATE_PREFER = ("auto", "claude", "codex")
-_PREFER_ALIASES = {"claude code": "claude", "claude-code": "claude", "anthropic": "claude", "openai codex": "codex",
-                   "chatgpt": "codex", "openai": "codex", "any": "auto", "either": "auto", "automatic": "auto",
-                   "default": "auto", "": "auto"}
-_ALIASES = {"two-way": "both", "two way": "both", "both ways": "both", "on": "both", "read": "import",
-            "read only": "import", "read-only": "import", "import only": "import", "none": "off", "no": "off"}
-
-
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] == "agents"
-
-
-def _int(key, value, lo, hi):
-    try:
-        n = int(float(str(value).split()[0]))
-    except (TypeError, ValueError, IndexError):
-        return None, f"{key} must be a whole number."
-    return (n, None) if lo <= n <= hi else (None, f"{key} must be between {lo} and {hi}.")
-
-
-def _words(value) -> list[str]:
-    items = value if isinstance(value, list) else re.split(r"\s*[,;]\s*|\s+and\s+", str(value or ""))
-    out = []
-    for v in items:
-        w = " ".join(str(v or "").split()).lower()
-        if w and w not in out:
-            out.append(w)
-    return out
-
-
 _SYSTEM = ("/System", "/Library", "/usr", "/bin", "/sbin", "/etc", "/private", "/var", "/opt", "/Applications",
            "/Volumes", "/cores", "/dev")
 
 
-def _work_dir(key, value):
+def _work_dir(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
     """Empty (the default folder), or a folder path that is not the disk root, the home folder itself or a system
     folder (inside the home or temp folder is fine). The folder is made when the first build job needs it."""
-    s = str(value if value is not None else "").strip()
-    if s.lower() in ("", "auto", "default", "none"):
-        return "", None
-    if not s.startswith(("/", "~")) or len(s) > 500 or any(ord(c) < 32 for c in s):
-        return None, f"{key} must be a folder like ~/Documents/Nova Work, or empty for that default."
+    s, err = values.path("~/Documents/Nova Work")(key, value)
+    if err or not s:
+        return s, err
     p = s.rstrip("/") or "/"
     if p in ("/", "~") or p == str(Path.home()):
         return None, f"{key} cannot be the whole disk or the home folder itself; name a folder inside it."
@@ -131,56 +69,59 @@ def _work_dir(key, value):
     return s, None
 
 
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    if key in ("agents.hermes.enabled", "agents.openclaw.enabled", "agents.ask.enabled", "agents.delegate",
-               "agents.delegate_can_edit", "agents.actions", "agents.build_jobs"):
-        return on_off(key, value)
-    if key in ("agents.hermes.home", "agents.openclaw.home"):
-        s = str(value if value is not None else "").strip()
-        if s.lower() in ("", "auto", "default", "none"):
-            return "", None
-        if not s.startswith(("/", "~")) or len(s) > 500 or any(ord(c) < 32 for c in s):
-            return None, f"{key} must be a folder like ~/.hermes, or empty to find it automatically."
-        return s, None
-    if key in ("agents.hermes.mode", "agents.openclaw.mode"):
-        s = " ".join(str(value or "").strip().lower().replace("_", " ").split())
-        s = _MODE_ALIASES.get(s, s.replace(" ", "_"))
-        return (s, None) if s in MODES else (None, f"{key} must be keep_updated, once, separate or ask.")
-    if key == "agents.openclaw.agent_id":
-        s = str(value or "").strip().lower() or "main"
-        return (s, None) if re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", s) else (None, f"'{s}' is not an agent id.")
-    if key in _CHOICES:
-        s = " ".join(str(value or "").strip().lower().split())
-        s = _ALIASES.get(s, s)
-        ok = _CHOICES[key]
-        return (s, None) if s in ok else (None, f"{key} must be {', '.join(ok[:-1])} or {ok[-1]}.")
-    if key == "agents.share_kinds":
-        kinds = _words(value)
-        bad = [k for k in kinds if k not in KINDS]
-        if bad:
-            return None, f"Unknown kind '{bad[0]}'. Use: {', '.join(KINDS)}."
-        return kinds, None
-    if key == "agents.never_share":
-        words = _words(value)
-        if any(len(w) > 60 for w in words) or len(words) > 100:
-            return None, "agents.never_share takes up to 100 short words."
-        return words, None
-    if key == "agents.poll_seconds":
-        return _int(key, value, 10, 3600)
-    if key == "agents.ask.max_minutes":
-        return _int(key, value, 1, 240)
-    if key == "agents.ask.max_turns":
-        return _int(key, value, 5, 500)
-    if key == "agents.delegate_prefer":
-        s = " ".join(str(value or "").strip().lower().split())
-        s = _PREFER_ALIASES.get(s, s)
-        return (s, None) if s in DELEGATE_PREFER else (None, f"{key} must be auto, claude or codex.")
-    if key == "agents.delegate_timeout_s":
-        return _int(key, value, 30, 4 * 3600)
-    if key == "agents.max_parallel_jobs":
-        return _int(key, value, 1, 8)
-    if key == "agents.review_rounds":
-        return _int(key, value, 0, 3)
-    if key == "agents.work_dir":
-        return _work_dir(key, value)
-    return None, f"{key} cannot be changed this way."
+def _kinds(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
+    kinds = [k.lower() for k in values.items(value)]
+    bad = [k for k in kinds if k not in KINDS]
+    return (None, f"Unknown kind '{bad[0]}'. Use: {', '.join(KINDS)}.") if bad else (kinds, None)
+
+
+def _never_share(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
+    words = [w.lower() for w in values.items(value)]
+    if any(len(w) > 60 for w in words) or len(words) > 100:
+        return None, "agents.never_share takes up to 100 short words."
+    return words, None
+
+
+def _agent_id(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
+    s = str(value or "").strip().lower() or "main"
+    return (s, None) if re.match(r"^[a-z0-9][a-z0-9._-]{0,63}$", s) else (None, f"'{s}' is not an agent id.")
+
+
+SETTINGS = section(
+    "Accounts, agents and calls",
+    S("agents.hermes.enabled", True, values.on_off, "Bridge to Hermes Agent."),
+    S("agents.hermes.home", "", values.path("~/.hermes"), "Hermes's home folder; empty is found on its own (HERMES_HOME or ~/.hermes)."),
+    S("agents.hermes.mode", "keep_updated", values.choice(*MODES),
+      "How Nova uses what Hermes knows: keep_updated (import, then re-read new knowledge, read-only), once, separate (nothing) or ask."),
+    S("agents.openclaw.enabled", True, values.on_off, "Bridge to OpenClaw."),
+    S("agents.openclaw.home", "", values.path("~/.openclaw"), "OpenClaw's home folder; empty is found on its own."),
+    S("agents.openclaw.agent_id", "main", _agent_id, "Which OpenClaw agent a handed-over job goes to."),
+    S("agents.openclaw.mode", "keep_updated", values.choice(*MODES), "The same choices as for Hermes."),
+    S("agents.share", "import", values.choice("both", "import", "off"),
+      "import: Nova only reads them; both: Nova also writes what it learns into their memory files; off."),
+    S("agents.share_kinds", ["user", "people", "projects", "corrections"], _kinds,
+      "What is shared: user, people, projects, corrections (name spellings), nova (Nova's own lessons)."),
+    S("agents.import_notes", "classify", values.choice("classify", "all", "off"),
+      "The other agent's own notes file: classify (only lines about you, your people or projects), all, or off."),
+    S("agents.import_skills", "own", values.choice("own", "all", "off"),
+      "Skills to import: own (that agent's or yours, not the ones it ships with), all, or off."),
+    S("agents.poll_seconds", 60, values.number(10, 3600, int), "How often Nova looks for changes in their files (a cheap file-date check)."),
+    S("agents.never_share", list(NEVER_SHARE), _never_share, "Words that keep an entry from being shared."),
+    S("agents.ask.enabled", True, values.on_off, "Hand a long job to another agent."),
+    S("agents.ask.max_minutes", 20, values.number(1, 240, int), "Time limit of such a job, in minutes."),
+    S("agents.ask.max_turns", 60, values.number(5, 500, int), "Step limit of such a job."),
+    S("agents.delegate", True, values.on_off,
+      "ask_agent: hand what Nova's own tools cannot do (code, scripts, shell and file jobs) to your Claude Code or Codex."),
+    S("agents.delegate_prefer", "auto", values.choice(*DELEGATE_PREFER), "auto (Claude Code, then Codex), claude or codex."),
+    S("agents.delegate_timeout_s", 3600, values.number(30, 4 * 3600, int), "Time limit of one job in seconds, review included (an hour by default)."),
+    S("agents.delegate_can_edit", False, values.on_off, "A handed-over job may edit files."),
+    S("agents.build_jobs", True, values.on_off,
+      "Build jobs: the agent makes something (a deck, a document, a script, a small app) in a fresh work folder, then a review checks it."),
+    S("agents.work_dir", "", _work_dir, "Where build jobs get their folders; empty is ~/Documents/Nova Work."),
+    S("agents.max_parallel_jobs", 4, values.number(1, 8, int), "How many agent jobs run at once; more wait in a queue."),
+    S("agents.review_rounds", 1, values.number(0, 3, int), "Review and fix rounds after a build job; 0 is no review."),
+    S("agents.actions", True, values.on_off,
+      "agent_action: do things in the services you connected to Claude Code through MCP (needs agents.delegate)."),
+)
+DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
+validate = schema.validator(SETTINGS)

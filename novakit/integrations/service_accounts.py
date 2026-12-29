@@ -27,7 +27,7 @@ HOME_ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}        # how e
 NORMAL = {"claude": ".claude", "codex": ".codex"}
 SIGNED = {"claude": ".claude.json", "codex": "auth.json"}                 # in an account's folder once it was used
 PROGRAM = {"claude": "Claude Code", "codex": "Codex"}
-DIRECT = ("codex", "mcp")                # the places whose tools Nova calls by itself (service_links.py), with no agent in between
+DIRECT = ("codex", "mcp", "google")                # the places whose tools Nova calls by itself (service_links.py), with no agent in between
 SHELL_FILES = (".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile", ".aliases",
                ".config/fish/config.fish")
 ALIAS = re.compile(r"""^\s*alias\s+([\w.+-]+)(?:=|\s+)(.+?)\s*$""")
@@ -181,8 +181,8 @@ def keep(place: dict, record: dict | None) -> None:
 
 def places(home: Path | None = None) -> list[dict]:
     """The accounts that are there, then the other programs as the last scan found them (no search for files here)."""
-    other = [{"id": k, "name": r.get("name") or k, "agent": "mcp", "dir": "", "of": r.get("of") or ""}
-             for k, r in sorted(load().items()) if k.startswith("mcp:")]
+    other = [{"id": k, "name": r.get("name") or k, "agent": "google" if k.startswith("google:") else "mcp", "dir": "", "of": r.get("of") or ""}
+             for k, r in sorted(load().items()) if k.startswith(("mcp:", "google:"))]
     return accounts("claude", home) + accounts("codex", home) + other
 
 
@@ -267,7 +267,7 @@ def left_alone(s: dict, skip: list[str]) -> bool:
 
 
 def _by_tools(word: str, some: list[dict]) -> list[dict]:
-    """The one service whose tools are about this: people say "Jira" where the connection bears its maker's name."""
+    """The one service whose tools are about this: people name a product where the connection bears its maker's name."""
     count = [sum(word in mcp_find.key(t) for t in r.get("tools") or []) for r in some]
     most = max(count, default=0)
     return [some[count.index(most)]] if most > 1 and count.count(most) == 1 and len(word) > 2 else []
@@ -276,7 +276,7 @@ def _by_tools(word: str, some: list[dict]) -> list[dict]:
 def pick(services, some: list[dict]) -> tuple[list[dict], list[str]]:
     """(the rows of ONE place that the user's words mean, the words that fit none)."""
     if isinstance(services, str):
-        services = re.split(r"\s*[,;]\s*|\s+and\s+", services)
+        services = re.split(r"\s*[,;]\s*", services)
     key = mcp_find.key
     picked, unknown = [], []
     for s in services or []:

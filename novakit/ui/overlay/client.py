@@ -1,31 +1,17 @@
-"""Small client the assistant uses to drive the Nova overlay process.
+"""The clients Nova drives its overlay processes with: Child (any helper process spoken to in JSON lines) and Overlay
+(the mascot, nova_overlay.py or the native app). The companion's client is companion_client.py.
 
     from novakit.ui.overlay.client import Overlay
-    ov = Overlay()
+    ov = Overlay(on_event=handle)   # the mascot's events (double-click, drag, snooze): see nova_overlay.py
     ov.state("listening")
-    ov.level(0.4)            # call as often as you like, never blocks
-    ov.caption("Opening Safari")
-    ov.mode("active")        # listening to everything: a steady ring
+    ov.level(0.4)                   # call as often as you like, never blocks
+    ov.caption("Opening your notes")
+    ov.mode("active")               # listening to everything: a steady ring
     ov.close()
 
-Nothing here ever raises into the caller. If the overlay cannot start or
-crashes, every method quietly becomes a no-op.
-
-The user can drag Nova around (the position is remembered), double-click it,
-or right-click it for a small menu. Those actions arrive as events: pass
-on_event=callback and it is called with one dict per event, on a background
-thread (hop to your own thread or loop if you need to):
-
-    {"event": "open_window"}                 double-click on Nova
-    {"event": "snooze", "minutes": 60}       "Hide for an hour" (the overlay
-                                             already hid itself; ov.show()
-                                             brings it back early)
-    {"event": "moved", "x": 754, "y": 33, "screen": "Built-in Retina Display"}
-                                             drag ended, top-left in global
-                                             screen points
-    {"event": "reset_position"}              "Move back to top"
-
-Exceptions raised by the callback are swallowed.
+Nothing here ever raises into the caller. If a process cannot start or crashes, every method quietly becomes a
+no-op. on_event is called with one dict per event on a background thread (hop to your own thread or loop if you need
+to); exceptions it raises are swallowed.
 """
 
 from __future__ import annotations
@@ -40,74 +26,176 @@ import time
 from collections import deque
 from typing import Callable, Optional
 
+import numpy as np
+
 from novakit.core import paths
 from novakit.ui import native
+from novakit.ui.overlay.drawkit_cards import fit
 
-try:
-    from novakit.ui.overlay.drawkit import fit as _drawkit_fit
-except ImportError:  # run from inside novakit/ui/overlay/
-    from drawkit import fit as _drawkit_fit
-
-
-def _fit(text, limit: int) -> str:
-    """One line of at most `limit` characters, cut at a word with an ellipsis (Freefall CompanionNotice.fit)."""
-    return _drawkit_fit(str(text), limit) if str(text).strip() else ""
-
-STATES = ("sleeping", "waking", "listening", "thinking", "speaking", "acting", "error")
 MODES = ("passive", "active")
 _SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "nova_overlay.py")
 
 
-class Overlay:
-    LEVEL_INTERVAL = 1.0 / 30.0
 
-    def __init__(self, enabled: bool = True, debug_capturable: bool = False,
-                 python: str | None = None,
-                 on_event: Optional[Callable[[dict], None]] = None,
-                 state_file: str | None = None):
+MOUTH_EVERY = 0.04            # how often the mouth moves with Nova's voice: 25 times a second
+
+
+def loudness(samples, every: float = MOUTH_EVERY, rate: int = 48000) -> list[float]:
+    """The loudness 0..1 of each `every` seconds of a 48 kHz sound, on the scale the mascot has always used."""
+    a = np.asarray(samples, dtype=np.float32).ravel()
+    if not len(a):
+        return []
+    step = max(1, int(rate * every))
+    n = -(-len(a) // step)
+    a = np.pad(a, (0, n * step - len(a)))
+    return [round(min(1.0, float(v) * 8), 3) for v in np.sqrt(np.mean(a.reshape(n, step) ** 2, axis=1))]
+
+class Child:
+    """A helper process: commands go to its stdin as JSON lines from one writer thread, so callers never wait on the
+    pipe; events come back on its stdout and go to on_event."""
+    QUIT: dict                 # the command that asks the process to quit (each client sets it)
+    QUEUE = 64
+
+    def __init__(self, cmd: list[str] | None, debug: bool = False,
+                 on_event: Optional[Callable[[dict], None]] = None):
+        self.on_event = on_event
         self._proc = None
         self._alive = False
-        self._cv = threading.Condition()
-        self._queue: deque = deque(maxlen=64)   # state / caption / quit messages
-        self._level = None                     # latest level not yet sent
-        self._last_level_sent = None
-        self._last_level_time = 0.0
         self._closing = False
-        self._on_event = on_event
-        if not enabled or sys.platform != "darwin":
+        self._cv = threading.Condition()
+        self._queue: deque = deque(maxlen=self.QUEUE)
+        if cmd is None:
             return
         try:
-            app = native.binary()            # the native app speaks the same lines (novakit/ui/native.py)
-            cmd = [str(app), "--pipe"] if app else [python or paths.python(), _SCRIPT]
-            if debug_capturable:
-                cmd.append("--debug-capturable")
-            if state_file and not app:
-                cmd += ["--state-file", state_file]
-            debug = bool(os.environ.get("NOVA_OVERLAY_DEBUG"))
-            if debug:
-                cmd.append("--debug")
-            self._proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=None if debug else subprocess.DEVNULL,
-                close_fds=True,
-            )
-            self._alive = True
-            threading.Thread(target=self._writer, name="nova-overlay-writer", daemon=True).start()
-            threading.Thread(target=self._reader, name="nova-overlay-events", daemon=True).start()
-            atexit.register(self.close)
+            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                          stderr=None if debug else subprocess.DEVNULL, close_fds=True)
         except Exception:
             self._proc = None
-            self._alive = False
+            return
+        self._alive = True
+        threading.Thread(target=self._writer, name=f"{type(self).__name__}-writer", daemon=True).start()
+        threading.Thread(target=self._reader, name=f"{type(self).__name__}-events", daemon=True).start()
+        atexit.register(self.close)
 
-    # ---- public API -----------------------------------------------------------
     @property
     def alive(self) -> bool:
         try:
             return bool(self._alive and self._proc is not None and self._proc.poll() is None)
         except Exception:
             return False
+
+    def close(self, timeout: float = 1.5) -> None:
+        """Ask the process to quit, then make sure it is gone."""
+        proc = self._proc
+        if proc is None:
+            return
+        self._push(dict(self.QUIT))
+        with self._cv:
+            self._closing = True
+            self._cv.notify()
+        try:
+            proc.wait(timeout=timeout)
+        except Exception:
+            try:
+                proc.terminate()
+                proc.wait(timeout=1.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        self._alive = False
+        try:
+            if proc.stdin:
+                proc.stdin.close()
+        except Exception:
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+    # ---- the pipe -------------------------------------------------------------------------------------------
+    def _push(self, msg: dict) -> None:
+        if not self._alive:
+            return
+        with self._cv:
+            self._queue.append(msg)
+            self._cv.notify()
+
+    def _take(self) -> list[dict]:
+        """What to write now (called with the lock held): everything queued."""
+        msgs = list(self._queue)
+        self._queue.clear()
+        return msgs
+
+    def _wait_time(self) -> float:
+        """How long the writer sleeps when there is nothing to write (it also wakes on every push)."""
+        return 0.5
+
+    def _reader(self) -> None:
+        try:
+            for raw in self._proc.stdout:
+                try:
+                    evt = json.loads(raw)
+                except Exception:
+                    continue
+                cb = self.on_event
+                if isinstance(evt, dict) and "event" in evt and cb is not None:
+                    try:
+                        cb(evt)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def _writer(self) -> None:
+        proc = self._proc
+        try:
+            while True:
+                with self._cv:
+                    msgs = self._take()
+                    while not msgs:
+                        if self._closing:
+                            return
+                        self._cv.wait(self._wait_time())
+                        if proc.poll() is not None:
+                            self._alive = False
+                            return
+                        msgs = self._take()
+                proc.stdin.write("".join(json.dumps(m, separators=(",", ":")) + "\n" for m in msgs).encode("utf-8"))
+                proc.stdin.flush()
+                if self.QUIT in msgs:
+                    return
+        except Exception:
+            self._alive = False   # broken pipe or the process died: quiet for good
+
+
+class Overlay(Child):
+    """The mascot near the top of the screen."""
+    QUIT = {"quit": True}
+    LEVEL_INTERVAL = 1.0 / 30.0
+
+    def __init__(self, enabled: bool = True, debug_capturable: bool = False, python: str | None = None,
+                 on_event: Optional[Callable[[dict], None]] = None, state_file: str | None = None):
+        self._level = None                     # latest level not yet sent
+        self._last_level_sent = None
+        self._last_level_time = 0.0
+        debug = bool(os.environ.get("NOVA_OVERLAY_DEBUG"))
+        cmd = None
+        if enabled and sys.platform == "darwin":
+            app = native.binary()            # the native app speaks the same lines (novakit/ui/native.py)
+            cmd = [str(app), "--pipe"] if app else [python or paths.python(), _SCRIPT]
+            if debug_capturable:
+                cmd.append("--debug-capturable")
+            if state_file and not app:
+                cmd += ["--state-file", state_file]
+            if debug:
+                cmd.append("--debug")
+        super().__init__(cmd, debug, on_event)
 
     def state(self, name: str) -> None:
         """Set the mascot state: sleeping, waking, listening, thinking, speaking, acting, error."""
@@ -131,130 +219,41 @@ class Overlay:
             self._level = v
             self._cv.notify()
 
+    def voice(self, samples, starts_in: float) -> None:
+        """A sound Nova plays `starts_in` seconds from now (48 kHz): the mouth follows its loudness."""
+        levels = loudness(samples)
+        if levels and max(levels) > 0:
+            self._push({"talk": {"in": round(float(starts_in), 3), "every": MOUTH_EVERY, "levels": levels}})
+
+    def feel(self, name: str) -> None:
+        """The feeling on the mascot's face (happy, sad, ...); "" for none."""
+        self._push({"feel": str(name or "")})
+
     def caption(self, text: str) -> None:
         """Short line under the mascot (auto-hides). Empty string hides it."""
-        try:
-            self._push({"caption": "" if text is None else _fit(text, 60)})
-        except Exception:
-            pass
+        self._push({"caption": fit(text, 60)})
 
     def alarm(self, text: str) -> None:
         """Something is wrong: Nova turns red with a short reason until alarm("") clears it."""
-        try:
-            self._push({"alarm": "" if text is None else _fit(text, 120)})
-        except Exception:
-            pass
+        self._push({"alarm": fit(text, 120)})
 
     def show(self) -> None:
         """Bring Nova back early after the user chose "Hide for an hour"."""
         self._push({"show": True})
 
-    def close(self, timeout: float = 1.5) -> None:
-        """Ask the overlay to quit, then make sure it is gone."""
-        proc = self._proc
-        if proc is None:
-            return
-        try:
-            self._push({"quit": True})
-            with self._cv:
-                self._closing = True
-                self._cv.notify()
-            try:
-                proc.wait(timeout=timeout)
-            except Exception:
-                try:
-                    proc.terminate()
-                    proc.wait(timeout=1.0)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-        finally:
-            self._alive = False
-            try:
-                if proc.stdin:
-                    proc.stdin.close()
-            except Exception:
-                pass
+    def _take(self) -> list[dict]:
+        """The queue, plus the latest level once a frame (and only when it changed)."""
+        msgs = super()._take()
+        lvl = self._level
+        if lvl is not None and time.monotonic() - self._last_level_time >= self.LEVEL_INTERVAL:
+            self._level = None
+            if self._last_level_sent is None or abs(lvl - self._last_level_sent) > 0.004:
+                msgs.append({"level": round(lvl, 3)})
+                self._last_level_sent = lvl
+            self._last_level_time = time.monotonic()
+        return msgs
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-        return False
-
-    # ---- internals --------------------------------------------------------------
-    def _push(self, msg: dict) -> None:
-        if not self._alive:
-            return
-        try:
-            with self._cv:
-                self._queue.append(msg)
-                self._cv.notify()
-        except Exception:
-            pass
-
-    def _reader(self) -> None:
-        """Read user events from the overlay's stdout and hand them to on_event."""
-        proc = self._proc
-        try:
-            for raw in proc.stdout:
-                try:
-                    evt = json.loads(raw)
-                except Exception:
-                    continue
-                if not isinstance(evt, dict) or "event" not in evt:
-                    continue
-                cb = self._on_event
-                if cb is not None:
-                    try:
-                        cb(evt)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
-
-    def _writer(self) -> None:
-        """Only this thread touches the pipe, so callers never block on it."""
-        proc = self._proc
-        try:
-            while True:
-                with self._cv:
-                    while True:
-                        if self._queue:
-                            break
-                        if self._closing:
-                            return
-                        if self._level is not None:
-                            wait = self.LEVEL_INTERVAL - (time.monotonic() - self._last_level_time)
-                            if wait <= 0:
-                                break
-                            self._cv.wait(wait)
-                        else:
-                            self._cv.wait(0.5)
-                            if proc.poll() is not None:
-                                self._alive = False
-                                return
-                    msgs = list(self._queue)
-                    self._queue.clear()
-                    lvl = self._level
-                    if lvl is not None and time.monotonic() - self._last_level_time >= self.LEVEL_INTERVAL:
-                        self._level = None
-                        if self._last_level_sent is None or abs(lvl - self._last_level_sent) > 0.004:
-                            msgs.append({"level": round(lvl, 3)})
-                            self._last_level_sent = lvl
-                        self._last_level_time = time.monotonic()
-                if not msgs:
-                    continue
-                data = "".join(json.dumps(m, separators=(",", ":")) + "\n" for m in msgs)
-                proc.stdin.write(data.encode("utf-8"))
-                proc.stdin.flush()
-                if any(m.get("quit") for m in msgs):
-                    return
-        except Exception:
-            # Broken pipe or the overlay died: go quiet for good.
-            self._alive = False
+    def _wait_time(self) -> float:
+        if self._level is None:
+            return 0.5
+        return max(0.001, self.LEVEL_INTERVAL - (time.monotonic() - self._last_level_time))

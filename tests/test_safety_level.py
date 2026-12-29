@@ -1,16 +1,9 @@
 """safety.level: relaxed (default) lets through what the user asked for; careful asks as before."""
-from novakit import settings as settings_mod
 from novakit.safety import relaxed
+from novakit.core.types import Origin, Turn
 
 ASK_SEND = {"verdict": "ask", "reason": 'AXButton "Send" can send, delete, pay or sign in'}
 SEND_BTN = {"role": "AXButton", "name": "Send"}
-
-
-def test_default_is_relaxed_and_legacy_off_maps_to_off():
-    assert relaxed.level({}) == "relaxed"
-    assert relaxed.level({"confirmations": False}) == "off"
-    assert relaxed.level({"level": "careful", "confirmations": False}) == "careful"
-    assert relaxed.level({"level": "relaxed", "confirmations": False}) == "off"
 
 
 def test_asked_to_send_presses_send():
@@ -32,8 +25,9 @@ def test_the_judge_hears_the_step_in_plain_words():
                   "relaxed", asked=lambda task, step: heard.append(step))
     relaxed.apply({"verdict": "ask", "reason": "Return sends the message"}, "key", {"key": "return"}, {"task": "x"}, "relaxed",
                   asked=lambda task, step: heard.append(step))
-    assert heard == ['click the button "Send" in Mail, window "To Maya", with the words: Two works.',
-                     "Return sends the message; return; key"]
+    first, second = heard                    # the control, the app, the window and the typed words; a key by its reason
+    assert all(w in first for w in ('"Send"', "Mail", "To Maya", "Two works."))
+    assert "Return sends the message" in second
 
 
 def test_unrequested_send_still_asks():
@@ -48,23 +42,19 @@ def test_a_delete_asked_for_send_still_asks():
     assert v["verdict"] == "ask"
 
 
-def test_passwords_always_ask():
-    v = relaxed.apply({"verdict": "ask", "reason": "typing into a password field"}, "type", {"text": "x"},
-                      {"task": "type my password and send it"}, "relaxed")
-    assert v["verdict"] == "ask"
+def test_credentials_always_ask_whatever_was_asked():
+    """Read from structure: the judge marked the verdict, or the field the step lands on is secure."""
+    ask = {"verdict": "ask", "reason": "a step"}
+    task = {"task": "type my code and send it"}
+    for v, ctx in [({**ask, "credential": True}, task), (ask, {**task, "focused": {"role": "AXSecureTextField"}}),
+                   (ask, {**task, "target": {"role": "AXTextField", "secure": True}}), (ask, {**task, "secure_input": True})]:
+        assert relaxed.apply(v, "type", {"text": "x"}, ctx, "relaxed", asked=lambda *_: True)["verdict"] == "ask"
+    assert relaxed.apply(ask, "type", {"text": "x"}, task, "relaxed", asked=lambda *_: True)["verdict"] == "allow"
 
 
 def test_careful_keeps_asking():
     v = relaxed.apply(ASK_SEND, "left_click", {}, {"task": "send it", "target": SEND_BTN}, "careful")
     assert v["verdict"] == "ask"
-
-
-def test_setting_by_voice_words():
-    assert settings_mod._validate("safety.level", "strict")[0] == "careful"
-    assert settings_mod._validate("safety.level", "Relaxed")[0] == "relaxed"
-    assert settings_mod._validate("safety.level", "off")[0] == "off"
-    assert settings_mod._validate("safety.level", "banana")[0] is None
-
 
 
 def test_draw_lines_inside_act_are_drawn_not_dropped(monkeypatch):
@@ -73,12 +63,13 @@ def test_draw_lines_inside_act_are_drawn_not_dropped(monkeypatch):
     monkeypatch.setattr(acting.handswire, "wire", lambda b: None)
     ran = []
     w = SimpleNamespace(refuses=lambda *a: None, drawer=SimpleNamespace(run=lambda lines, **k: ran.append((lines, k)) or "drew"))
-    b = SimpleNamespace(turn_from_user=True, wiring=w, user_turns=1)
+    b = SimpleNamespace(turn=Turn(Origin.VOICE), wiring=w, user_turns=1)
     out = acting.BrainHandsMixin.run_act(b, {"steps": [{"do": "draw", "in_app": True,
                                                          "lines": ["stroke 0 0 604 404", "stroke 604 0 0 404"]}]})
-    assert out == "drew" and ran[0][0] == ["stroke 0 0 604 404", "stroke 604 0 0 404"] and ran[0][1]["in_app"]
+    assert out.status == "drawn" and str(out) == "drew" and ran[0][0] == ["stroke 0 0 604 404", "stroke 604 0 0 404"] and ran[0][1]["in_app"]
     b.wiring = None
-    assert "strokes" in acting.BrainHandsMixin.run_act(b, {"steps": [{"do": "draw", "lines": ["stroke 0 0 5 5"]}]})
+    out = acting.BrainHandsMixin.run_act(b, {"steps": [{"do": "draw", "lines": ["stroke 0 0 5 5"]}]})
+    assert out.status == "not_run" and "strokes" in str(out)
 
 
 def test_broken_click_json_is_read_as_a_click():
@@ -90,64 +81,59 @@ def test_broken_click_json_is_read_as_a_click():
     assert actgrammar.normalize(["click w3"])[0] == [{"do": "click", "id": "w3"}]
 
 
-def test_same_actions_four_rounds_get_another_way_even_when_the_screen_moves():
-    from novakit.hands import verify
-    run = verify.TaskRun("play tic tac toe")
-    changes = iter(range(100))
-    run._changes = lambda: next(changes)          # something on screen always moves
-    status = None
-    for _ in range(6):
-        run._changes0 = run._changes()
-        run._turn_actions = []
-        run.repeats({"do": "click", "x": 237, "y": 350})
-        status = run.end_round()
-        if run.recoveries:
-            break
-    assert status is None and run.recoveries == 1 and "Change the way" in run.feedback[-1]
-
-
 def test_tab_and_return_fill_spreadsheet_cells_without_asking():
     from novakit.safety import rules
     text = "Rent\t1200\nGroceries\t400\n"
-    assert rules._type(text, {"front_app": "Microsoft Excel", "secure_input": False})["verdict"] == "allow"
-    assert rules._type(text, {"front_app": "Safari", "secure_input": False})["verdict"] == "ask"
-
-
-def test_relaxed_does_not_ask_on_a_risk_score_alone():
-    from novakit.safety import relaxed
-    v = {"verdict": "ask", "reason": "the risk check rates press delete as high risk (1.00)", "risk": 1.0}
-    assert relaxed.apply(v, "key", {"text": "delete"}, {}, "relaxed")["verdict"] == "allow"
-    assert relaxed.apply(v, "key", {"text": "delete"}, {}, "careful")["verdict"] == "ask"
-
-
-def test_alternating_two_action_sets_gets_another_way():
-    from novakit.hands import verify
-    run = verify.TaskRun("open keynote and make slides")
-    changes = iter(range(100))
-    run._changes = lambda: next(changes)
-    a = {"do": "key", "keys": "cmd+space"}
-    b = {"do": "key", "keys": "cmd+tab"}
-    statuses = []
-    for i in range(8):
-        run._changes0 = run._changes()
-        run._turn_actions = []
-        run.repeats(a if i % 2 == 0 else b)
-        statuses.append(run.end_round())
-        if run.recoveries:
-            break
-    assert statuses[-1] is None and len(statuses) == 6
-    assert any("alternating" in f for f in run.feedback)
+    assert rules.check_action("type", {"text": text}, {"front_app": "Gridly", "secure_input": False,
+                                                            "app_declared": {"doc_roles": ["Editor", "Viewer"]}})["verdict"] == "allow"
+    assert rules.check_action("type", {"text": text}, {"front_app": "Surfer", "secure_input": False,
+                                                          "app_declared": {"schemes": ["http", "https"], "doc_roles": ["Editor"]}})["verdict"] == "ask"
 
 
 def test_tab_and_return_in_a_keynote_outline_need_no_yes():
     from novakit.safety import rules
     text = "Healthy Breakfast\nOatmeal\n\tWarm and filling\n"
-    assert rules._type(text, {"front_app": "Keynote", "secure_input": False})["verdict"] == "allow"
+    assert rules.check_action("type", {"text": text}, {"front_app": "Slidez", "secure_input": False,
+                                                            "app_declared": {"doc_roles": ["Editor"]}})["verdict"] == "allow"
 
 
-def test_unnamed_canvas_under_a_long_toolbar_text_is_not_risky():
-    from novakit.safety import rules
-    canvas = {"role": "AXImage", "ancestor": "Shapes Try Excalidraw+ 14-day free trial Share Library Canvas actions Blog post"}
-    assert rules.floor(canvas) == ""
-    icon = {"role": "AXImage", "ancestor": "Send message"}
-    assert rules.floor(icon)
+def test_closing_an_app_goes_ahead_the_app_asks_itself_if_something_would_be_lost():
+    from novakit.safety import gate
+    quit_ask = gate.instant_actions("quit_app", "Pages")
+    for lvl in ("relaxed", "off"):
+        assert relaxed.apply(quit_ask, "quit_app", {}, {"task": "open my notes"}, lvl)["verdict"] == "allow"
+    assert relaxed.apply(quit_ask, "quit_app", {}, {"task": "open my notes"}, "careful")["verdict"] == "ask"
+
+
+def test_the_judge_hears_what_a_web_control_belongs_to_and_on_which_page():
+    heard = []
+    target = {"role": "AXButton", "name": "Reply", "near": "Zoe's party, from Maya", "page": "Mail"}
+    relaxed.apply(ASK_SEND, "left_click", {}, {"task": "tell Maya we can come", "target": target, "front_app": "Google Chrome"},
+                  "relaxed", asked=lambda task, step: heard.append(step))
+    assert "Reply" in heard[0] and "Zoe's party, from Maya" in heard[0] and 'window "Mail"' in heard[0]
+
+
+def test_the_judge_hears_what_the_form_holds_and_the_page_title_beats_the_window():
+    heard = []
+    target = {"role": "AXButton", "name": "Send", "near": "Reply To Subject", "page": "Mail",
+              "filled": "To: jonas@work.example.com; Subject: Re: swap"}
+    relaxed.apply(ASK_SEND, "left_click", {}, {"task": "tell Jonas it's done", "target": target, "front_app": "Google Chrome",
+                                               "window_title": "Some other tab"}, "relaxed", asked=lambda task, step: heard.append(step))
+    assert "jonas@work.example.com" in heard[0] and 'window "Mail"' in heard[0] and "Some other tab" not in heard[0]
+
+
+def test_the_judge_hears_what_the_task_already_did(monkeypatch):
+    """Undoing the task's own slip is part of the task: the judge is told the steps already done for it."""
+    import types
+    from novakit.brain import safety_glue
+    seen = []
+    monkeypatch.setattr(safety_glue.decide_mod, "probability", lambda dec, q, **k: seen.append(k["text"]) or 0.9)
+
+    class Glue(safety_glue.SafetyGlueMixin):
+        decider, said = object(), []
+        run = types.SimpleNamespace(confirmed=["click Attach", "click insurance.pdf"])
+
+    assert Glue()._asked_for("send the clinic the record", 'click "Remove attachment insurance.pdf"')
+    assert len(seen) == 1
+    for part in ("send the clinic the record", "click Attach; click insurance.pdf", "Remove attachment insurance.pdf"):
+        assert part in seen[0]

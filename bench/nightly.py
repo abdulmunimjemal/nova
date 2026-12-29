@@ -12,9 +12,12 @@ Started by launchd at 03:30 (or at the next wake if the Mac was asleep).
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -23,13 +26,26 @@ OUT = Path.home() / "Library/Application Support/Nova/nightly"
 PY = str(ROOT / ".venv/bin/python")
 
 
-def run(cmd, timeout):
+def run(cmd, timeout, env=None):
+    """(exit code, output, seconds). On a timeout the whole process group is killed: the web bench's headless Chrome
+    would otherwise keep the output pipe open and hold this call far past its limit. Output goes to a file so what a
+    killed run printed is still there."""
     t = time.time()
-    try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        return p.returncode, p.stdout + p.stderr, time.time() - t
-    except subprocess.TimeoutExpired:
-        return -1, "timed out", time.time() - t
+    with tempfile.TemporaryFile("w+") as log:
+        p = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+                             env={**os.environ, **(env or {})})
+        try:
+            code = p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            code = -1
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+        log.seek(0)
+        out = log.read()
+    return code, ("timed out\n" if code == -1 else "") + out, time.time() - t
 
 
 def tests():
@@ -39,12 +55,24 @@ def tests():
     return {"ok": code == 0, "summary": last[0].strip("= "), "failed": failed, "seconds": round(secs, 1)}
 
 
+def bench_tasks(results_file):
+    """{task name: {ok, total, first}} from the JSON the bench writes after every task; {} if it never wrote any."""
+    try:
+        results = json.loads(Path(results_file).read_text())["results"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {r["name"]: {"ok": bool(r.get("ok")), "total": float(r.get("total") or 0), "first": float(r.get("first_action") or 0)}
+            for r in results if r.get("name")}
+
+
 def bench():
-    code, out, secs = run([PY, "-I", "bench/web_bench.py"], 1500)
-    tasks = {}
-    for m in re.finditer(r"^(PASS|FAIL)\s+(\S+)\s+total\s+([\d.]+)s\s+first action\s+([\d.]+)s", out, re.M):
-        tasks[m.group(2)] = {"ok": m.group(1) == "PASS", "total": float(m.group(3)), "first": float(m.group(4))}
-    return {"ok": bool(tasks) and all(t["ok"] for t in tasks.values()), "tasks": tasks, "seconds": round(secs, 1)}
+    with tempfile.TemporaryDirectory(prefix="nova-nightly-") as tmp:
+        results = os.path.join(tmp, "web-bench.json")
+        code, out, secs = run([PY, "-I", "bench/web_bench.py"], 1500, env={"NOVA_BENCH_JSON": results})
+        tasks = bench_tasks(results)
+    why = "" if tasks else " ".join(out.strip().splitlines()[-2:])[:200]
+    return {"ok": bool(tasks) and all(t["ok"] for t in tasks.values()), "tasks": tasks, "seconds": round(secs, 1),
+            **({"why": why} if why else {})}
 
 
 def learn():
@@ -75,7 +103,7 @@ def compare(now, prev):
         elif t["ok"] and p and p["ok"] and t["total"] > p["total"] * 1.4 and t["total"] - p["total"] > 1.5:
             problems.append(f"web task {name} got slower: {p['total']:.1f}s to {t['total']:.1f}s")
     if not now["bench"]["tasks"]:
-        problems.append("the web bench did not run")
+        problems.append("the web bench did not run" + (f": {now['bench']['why']}" if now["bench"].get("why") else ""))
     return problems
 
 

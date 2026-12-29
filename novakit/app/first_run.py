@@ -7,6 +7,7 @@ from collections import deque
 
 import numpy as np
 from novakit.assistant import first_talk
+from novakit.core.types import Origin, Turn
 from novakit.brain.decide import heard_gate
 from novakit.brain.providers import runtime_errors
 from novakit.core import user as user_profile
@@ -109,7 +110,7 @@ class FirstRunMixin:
     def start_first_talk(self) -> None:
         """Nova speaks first. Runs on the main loop."""
         self.brain.begin_session()
-        self.brain.turn_source, self.brain.turn_from_user = "voice", False
+        self.brain.turn = Turn(Origin.SELF)
         self.no_name = False
         self.listener.show_level = True
         log("  (first talk)")

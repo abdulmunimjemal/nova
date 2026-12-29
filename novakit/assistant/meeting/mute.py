@@ -5,14 +5,14 @@ when that control says something new. In between only that control is read, whic
 in the code."""
 from __future__ import annotations
 
+from novakit.assistant.meeting.model import BOOL, INT, obj
 from novakit.hands import axread
 from novakit.safety import redact
 
 FIND = """You see the controls in the window of a video or voice call. Which one shows or switches the user's own microphone?
 A control that offers to unmute means the user is muted now; one that offers to mute means they are not.
 index: the number of that control, or -1 when none of them is it. muted: is the user muted now?"""
-SCHEMA = {"type": "object", "properties": {"index": {"type": "integer"}, "muted": {"type": "boolean"}},
-          "required": ["index", "muted"], "additionalProperties": False}
+SCHEMA = obj(index=INT, muted=BOOL)
 PRESSABLE = ("Button", "CheckBox", "MenuButton", "PopUpButton", "RadioButton")
 ASKS = 8                      # questions to the model at most in one call
 AGAIN_S = 15.0                # between two searches through the whole window

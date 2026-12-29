@@ -30,16 +30,19 @@ import json
 import os
 import sqlite3
 from pathlib import Path
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
+from novakit.safety import redact  # noqa: F401  (gives the log its redactor: this module can start a process)
 from novakit import settings as settings_mod
 from novakit.brain import providers         # the default model per provider
+from novakit.setup import models
 
 STEPS = ("name", "download", "provider", "key", "model", "connections", "permissions", "voice", "ready")
 NAMES = {"name": "Hello", "download": "Download", "provider": "Provider", "key": "API key", "model": "Model",
          "connections": "Your services", "permissions": "Permissions", "voice": "Your voice", "ready": "Ready"}
 SKIPPABLE = {"download", "key", "connections", "permissions", "voice"}
 GATE = "model"                       # "Agree and continue": nothing is sent before this yes
-PROVIDERS = ("openrouter", "anthropic", "openai", "gemini")                  # the four big cards
-MORE = ("chatgpt", "openai-compatible")                                      # "More providers"
+PROVIDERS = tuple(models.PROVIDERS)                  # the four big cards
+MORE = tuple(models.MORE_PROVIDERS)                  # "More providers"
 
 
 # ------------------------------------------------------------------------------------------- the flow

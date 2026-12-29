@@ -15,6 +15,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
+from novakit.safety.redact import redact
+
 log = logging.getLogger("nova.connectors")
 
 CONFIG_DIR = Path(os.path.expanduser("~/.config/voice-assistant"))
@@ -24,10 +26,6 @@ CONFIG_FILE = CONFIG_DIR / "connectors.json"
 
 USER_AGENT = "Nova-assistant/1.0"
 HTTP_TIMEOUT = 15
-
-_SECRET_RE = re.compile(
-    r"(ya29\.[\w\-.]+|1//[\w\-]+|xox[abpre]-[\w\-]+|secret_[\w]+|ntn_[\w]+|Bearer\s+\S+)"
-)
 
 # For the model, when nothing is connected for what it wants.
 ON_SCREEN = ("That says nothing about what they have. Do it in the app or page where they have it instead: if it is on the screen now, "
@@ -40,11 +38,6 @@ class Lookup(NamedTuple):
     label: str                                   # for the user
     about: str                                   # for the model: what is there, and how to write the words
     find: Callable[[str], list[dict]]            # words -> [{id, title, who, when, text, link}]; raises when it cannot be read
-
-
-def redact(text: str) -> str:
-    """Remove anything that looks like a token from a message before it is shown or logged."""
-    return _SECRET_RE.sub("<hidden>", text or "")
 
 
 def load_config() -> dict:
@@ -86,8 +79,12 @@ def to_epoch(value) -> float:
     return parse_iso(value).timestamp()
 
 
-def iso_from_epoch(seconds: float) -> str:
-    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
+def iso_from_epoch(seconds) -> str:
+    """Seconds since 1970 (a number or its text) as an ISO time in UTC, "" when it is not one."""
+    try:
+        return dt.datetime.fromtimestamp(float(seconds), dt.timezone.utc).isoformat()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ""
 
 
 def short(text: str, limit: int = 200) -> str:

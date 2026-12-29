@@ -10,6 +10,7 @@ from Foundation import NSMakeRect
 
 from novakit.ui.overlay import accessibility, companion_io, paint
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 from novakit.ui.overlay.paint import TEXT, TEXT2, now, ns, styled, tap
 
 PILL_GAP = 34.0        # pills sit this far below the cursor's tip
@@ -196,7 +197,7 @@ class Chrome:
 
     def show_confirm(self, msg):
         self.drop_confirm()
-        total = K.confirm_wait(msg.get("seconds"), self.cfg["confirm_seconds"])
+        total = KC.confirm_wait(msg.get("seconds"), self.cfg["confirm_seconds"])
         self.confirm = {"id": msg["id"], "summary": msg["summary"], "total": total, "start": now(),
                         "paused_for": 0.0, "hover_start": None, "view": None}
         self.cursor.hold_until = None
@@ -293,8 +294,8 @@ class Chrome:
         view = c["view"]
         rect = self._put(view, v, x, y)
         inside = K.contains(rect, pointer)
-        K.confirm_hover(c, inside, t)
-        view.remaining = K.confirm_remaining(c, t)
+        KC.confirm_hover(c, inside, t)
+        view.remaining = KC.confirm_remaining(c, t)
         view.hovering = inside
         view.setNeedsDisplay_(True)
         if view.remaining <= 0:
@@ -320,7 +321,7 @@ class Chrome:
 
     def _place_bubble(self, v, anchor, t):
         text, style, start = self.bubble["text"], self.bubble["style"], self.bubble["start"]
-        if K.bubble_expired(text, style, start, t) or self.cursor.opacity < 0.05:
+        if KC.bubble_expired(text, style, start, t) or self.cursor.opacity < 0.05:
             self.drop_bubble()
             return
         if self.bubble["view"] is None:
@@ -330,7 +331,7 @@ class Chrome:
         sx, _sy, sw, _sh = v.rect
         right_fits = anchor[0] + 30 + w <= sx + sw - 6
         view.tail_left = right_fits           # beside the cursor: on its right when it fits, else on its left
-        view.shown = text[:K.bubble_visible(text, style, start, t)]
-        view.alpha = K.bubble_opacity(text, style, start, t)
+        view.shown = text[:KC.bubble_visible(text, style, start, t)]
+        view.alpha = KC.bubble_opacity(text, style, start, t)
         view.setNeedsDisplay_(True)
         self._put(view, v, anchor[0] + 30 if right_fits else anchor[0] - 12 - w, anchor[1] - 6)

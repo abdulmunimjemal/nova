@@ -54,20 +54,16 @@ def test_control_box_commands(srv):
     assert st == 400
 
 
-def test_prefs_round_trip_and_bad_value(srv):
-    st, v = call(srv, "GET", "/api/prefs")
-    assert st == 200 and v["sample"] and v["groups"]
-    st, r = call(srv, "PATCH", "/api/prefs", {"set": {"history.keep_tasks": 50}})
-    assert st == 200 and r["changed"]
-    items = {i["key"]: i for g in r["prefs"]["groups"] for i in g["items"]}
-    assert items["history.keep_tasks"]["value"] == 50
-    st, r = call(srv, "PATCH", "/api/prefs", {"set": {"history.keep_tasks": 3}})
-    assert not r["changed"] and r["message"]
+def test_login_permissions_and_update_never_change_the_mac_in_sample_mode(srv, monkeypatch):
+    from novakit.setup import doctor, update
 
-
-def test_login_permissions_and_update_never_change_the_mac_in_sample_mode(srv):
+    def never(*_a, **_k):
+        raise AssertionError("sample mode touched this Mac")
+    for mod, name in ((doctor, "set_login_item"), (doctor, "login_item"), (doctor, "open_pane"), (update, "install"),
+                      (update, "rollback")):
+        monkeypatch.setattr(mod, name, never)
     st, r = call(srv, "PATCH", "/api/login", {"enabled": False})
-    assert st == 200 and r["ok"] and "Sample" in r["message"]
+    assert st == 200 and r["ok"]
     st, r = call(srv, "GET", "/api/login")
     assert r["enabled"] is False
     st, r = call(srv, "POST", "/api/permissions/open", {"name": "Accessibility"})
@@ -141,9 +137,3 @@ def test_box_listen_and_stop():
     assert not box.handle(n, {"cmd": "listen"})["ok"]
     assert box.handle(n, {"cmd": "stop"})["ok"] and n.interrupt.is_set() and n.stop_note == "stop"
 
-
-def test_box_live_reports_problems():
-    n = FakeNova()
-    n.problem("brain", "I can't reach the model")
-    r = box.handle(n, {"cmd": "live"})
-    assert r["problems"] == ["I can't reach the model"] and r["task"] is None

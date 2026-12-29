@@ -4,6 +4,7 @@ import threading
 import time
 
 import numpy as np
+from novakit.core import infer
 from novakit.core.log import log
 from novakit.voice.listen import engines
 from novakit.voice.listen import utterance
@@ -68,7 +69,7 @@ class Ears:
     def transcribe(self, audio: np.ndarray) -> str:
         if self.engine is None:
             raise engines.SpeechError(self.problem or "My speech model is still downloading.")
-        with _LOCK:              # the call transcript transcribes on its own thread; one model run at a time
+        with _LOCK, infer.run(infer.SPEECH):    # the call transcript transcribes on its own thread; one model run at a time, speech first
             t0 = time.perf_counter()
             try:
                 return utterance.clean_transcript(self.engine.transcribe(audio))

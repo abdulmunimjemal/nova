@@ -5,17 +5,24 @@ from __future__ import annotations
 import time
 
 from novakit.hands import act_app
+from novakit.hands import act_expect
+from novakit.hands import act_state
 from novakit.hands import act_keys
 from novakit.hands import act_pixels
+from novakit.hands import act_result
 from novakit.hands import act_web
 from novakit.hands import apps
 from novakit.hands import ax
 from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.hands import computer
+from novakit.hands import reflex
+from novakit.hands import reflex_choose
 from novakit.hands import inputs
+from novakit.hands import saved
+from novakit.hands import stepclock
 from novakit.hands import webpage
-from novakit.hands.act_state import CLICK_STEPS, NEXT, STOP, ActRun, Step
+from novakit.hands.act_state import CLICK_STEPS, MUTATING, NEXT, STOP, ActRun, Step
 
 STEP_PAUSE_S = 0.03                                    # after a step that did something, before the next one
 TO_FOCUS = {"key", "type", "insert", "paste_text"}     # without a target these go to whatever has the focus
@@ -32,7 +39,7 @@ NEED_FRONT = NEED_ELEMENT | {"key", "insert", "hold", "release"}
 
 # Steps that name their own target, and steps on one control, the focus or a window.
 OWN_TARGET = {"copy": act_pixels.copy, "inspect": act_pixels.inspect, "menu_pick": act_app.menu_pick,
-              "open": act_app.open_target}
+              "open": act_app.open_target, "react": lambda run, step: (reflex_choose.react_choose if step.get("choose") else reflex.react)(run, step, _one_step)}
 APP_STEPS = {"click": act_app.click, "focus": act_app.focus, "scroll": act_app.scroll, "menu": act_app.menu,
              "drag": act_app.drag, "move": act_app.move, "double_click": act_app.other_click,
              "right_click": act_app.other_click, "middle_click": act_app.other_click,
@@ -42,13 +49,16 @@ APP_STEPS = {"click": act_app.click, "focus": act_app.focus, "scroll": act_app.s
              "release": act_keys.release, "hold_mouse": act_keys.hold_mouse, "release_mouse": act_keys.release_mouse}
 
 
-def run_batch(run: ActRun, steps: list) -> str:
+def run_batch(run: ActRun, steps: list) -> act_result.ActResult:
     """Run the steps and return what happened plus a fresh view of the app. Raises inputs.Stopped when the user or
     Esc stops it, NeedsApproval when a step waits for a spoken yes."""
     refused = _get_ready(run, steps)
     if refused:
-        return refused
+        return act_result.note("not_run", refused)
     hands = run.hands
+    folder = getattr(hands, "downloads", None)
+    files = saved.snapshot(folder)
+    began = time.monotonic()
     try:
         _run_steps(run, steps)
     finally:
@@ -58,21 +68,24 @@ def run_batch(run: ActRun, steps: list) -> str:
             run.log.append("let go of " + ", ".join(released))
     run.flush_web()
     hands.barrier()
-    run.log.extend(run.clobbered())              # nothing typed earlier in the batch got overwritten later
+    clobbered = run.clobbered()                  # nothing typed earlier in the batch got overwritten later
+    if clobbered:
+        run.log.extend(clobbered)
+        run.broke = True
     stop = hands._stop_reason(run.t_mark)
     if stop and not run.dry:
         raise inputs.Stopped(stop)
-    hands.settle(run.url0)                       # let the app update (and a page load finish), then read it again
-    head = ("Dry run, nothing was sent: " if run.dry else "Done: ") + ("; ".join(run.log) or "nothing")
-    return head + "\n\nNow:\n" + (hands.see() if hands.web_only else hands.see(_app_to_read(run)))
-
-
-def _app_to_read(run: ActRun) -> str:
-    """The app act() was given, or the one the steps went to when another is in front ("" is the front app)."""
-    if not run.app and run.work_pid and run.work_pid != apps.front_app().get("pid"):
-        a = apps.running(run.work_pid)
-        return apps.clean_name(a.localizedName()) if a else ""
-    return run.app
+    hands.settle(run.url0, began)                # let the app update (and a page load finish), then read it again
+    stepclock.mark(hands, "page_wait")
+    came = saved.arrived(folder, files)
+    stepclock.mark(hands, "downloads")
+    if came:
+        run.log.append(came)
+    view = hands.see() if hands.web_only else hands.see(act_state.app_to_read(run))
+    stepclock.mark(hands, "view")
+    status = "failed" if run.broke else "dry" if run.dry else "done"
+    return act_result.ActResult(status, "; ".join(run.log) or "nothing", act_result.DRY if run.dry else act_result.DONE,
+                                view, broke_at=run.broke_at, why=run.why)
 
 
 def _get_ready(run: ActRun, steps: list) -> str | None:
@@ -87,6 +100,8 @@ def _get_ready(run: ActRun, steps: list) -> str | None:
     wrong = hands._wrong_front(steps, run.named)
     if wrong:
         return wrong
+    if not any(s.get("do") == "open" for s in steps if isinstance(s, dict)):
+        run.expect_pid = run.work_pid            # another app coming forward during the batch stops its keys too
     run.pixel_ok = not (hands.stopped_at and hands.stopped_at > hands.last_look_at)
     if hands.companion and not hands.web_only:   # Nova's own cursor shows where each web step happens
         run.web_frames = webpage.web_frames([str(x.get("id") or "") for x in steps
@@ -105,10 +120,20 @@ def _get_ready(run: ActRun, steps: list) -> str | None:
 def _run_steps(run: ActRun, steps: list):
     """The steps in order, until one stops the batch. Counts the click steps that ran and the one that failed."""
     hands = run.hands
-    for s in steps:
+    for i, s in enumerate(steps):
         hands.clicks[0] += run.clicking              # the click step before this one ran
-        out = _one_step(run, Step(s, str(s.get("do") or ""), str(s.get("id") or "")))
+        last = i == len(steps) - 1
+        act_expect.before(run, i, s, last)
+        step = Step(s, str(s.get("do") or ""), str(s.get("id") or ""))
+        out = _one_step(run, step)
         if out == STOP:
+            run.broke = True
+            run.broke_at, run.why = i, run.why or "step_failed"
+            break
+        if s.get("do") in MUTATING:
+            run.stepped(time.monotonic())            # a page step is noted again when it is really sent
+        if act_expect.after(run, i, step, last):
+            run.broke_at = i
             break
         if out != NEXT:
             time.sleep(STEP_PAUSE_S)
@@ -117,6 +142,15 @@ def _run_steps(run: ActRun, steps: list):
         run.clicking = False
     if run.clicking:                                 # the batch ended at a click step that failed
         hands.clicks = [n + 1 for n in hands.clicks]
+
+
+LOCATORS = ("id", "target", "x", "y")
+
+
+def at_focus(step: Step) -> Step:
+    """The same step aimed at whatever has the focus: nothing in it points at an element any more, so it cannot find the
+    button it was aimed at again."""
+    return Step({k: v for k, v in step.fields.items() if k not in LOCATORS}, step.do, "")
 
 
 def _one_step(run: ActRun, step: Step) -> str | None:
@@ -134,6 +168,11 @@ def _one_step(run: ActRun, step: Step) -> str | None:
     if hands.web_only and not step.target.startswith("w"):
         return act_web.bench_step(run, step)         # the headless bench: page only
     if step.target.startswith("w"):
+        opened = act_web.opens_field(run, step) if step.do == "type" else False
+        if opened == STOP:
+            return STOP
+        if opened:                                   # clicked; the text goes to the field that has the focus now
+            return _one_step(run, at_focus(step))
         return act_web.page_step(run, step)
     run.flush_web()
     if "_global" in step.fields and step.do in CLICK_AT_POINT:
@@ -184,7 +223,8 @@ def _find_described(run: ActRun, step: Step) -> str | None:
     fallbacks). Steps with an id or pixels pass through."""
     hands = run.hands
     if step.get("target") and not step.target and step.do in DESCRIBED and "x" not in step.fields:
-        r = hands.resolve_target(step.get("target"), run.work_pid or apps.front_app().get("pid"))
+        run.until_still()                            # a control on the screen an earlier step brings up
+        r = hands.resolve_target(step.get("target"), run.work_pid or apps.front_app().get("pid"), typing=step.do == "type")
         if r.get("ask"):
             run.flush_web()
             options = "; ".join(f"{i}. {c['id']} {(c.get('role') or '')[2:]} {c.get('title')!r}"

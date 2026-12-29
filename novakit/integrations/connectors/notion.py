@@ -23,6 +23,7 @@ MAX_PAGES_SCANNED = 100     # recently edited pages looked at per digest
 MAX_BODY_SCANS = 10         # pages whose first blocks are checked for @mentions
 MAX_ITEMS = 30
 MAX_CHANGED = 10            # plain "recently changed" pages kept (assigned and mentions always kept)
+MAX_FIELDS = 6              # status, select and date properties shown per page
 
 SETUP_STEPS = (
     "Notion is not connected yet. To connect it:\n"
@@ -122,6 +123,11 @@ def _plain(rich: list) -> str:
     return "".join((r or {}).get("plain_text", "") for r in rich or [])
 
 
+def _block_text(block: dict) -> list:
+    """The rich text of one block, whatever its type."""
+    return (block.get(block.get("type", "")) or {}).get("rich_text") or []
+
+
 def _title(page: dict) -> str:
     for prop in (page.get("properties") or {}).values():
         if prop.get("type") == "title":
@@ -139,8 +145,8 @@ def _mentions_in(rich: list, ids: set[str]) -> bool:
 
 
 def _classify(page: dict, ids: set[str]) -> tuple[str | None, dict]:
-    """('assigned' | 'mentioned' | None, small summary of useful properties)."""
-    reason, info = None, {}
+    """('assigned' | 'mentioned' | None, {property name: value} of its status, select and date properties)."""
+    reason, fields = None, {}
     for name, prop in (page.get("properties") or {}).items():
         t = prop.get("type")
         if t == "people":
@@ -149,13 +155,11 @@ def _classify(page: dict, ids: set[str]) -> tuple[str | None, dict]:
         elif t in ("rich_text", "title"):
             if reason is None and _mentions_in(prop.get(t), ids):
                 reason = "mentioned"
-        elif t == "status" and prop.get("status"):
-            info["status"] = prop["status"].get("name", "")
-        elif t == "select" and prop.get("select") and name.lower() in ("status", "priority", "stage"):
-            info[name.lower()] = prop["select"].get("name", "")
-        elif t == "date" and prop.get("date") and ("due" in name.lower() or "deadline" in name.lower()):
-            info["due"] = prop["date"].get("start", "")
-    return reason, info
+        elif t in ("status", "select") and prop.get(t):
+            fields[name] = prop[t].get("name", "")
+        elif t == "date" and prop.get("date"):
+            fields[name] = prop["date"].get("start", "")
+    return reason, dict(list(fields.items())[:MAX_FIELDS])
 
 
 def _body_mentions(token: str, page_id: str, ids: set[str]) -> bool:
@@ -163,11 +167,7 @@ def _body_mentions(token: str, page_id: str, ids: set[str]) -> bool:
         res = _call(token, "GET", f"blocks/{page_id}/children?page_size=100")
     except NotionError:
         return False
-    for b in res.get("results") or []:
-        content = b.get(b.get("type", ""), {}) or {}
-        if _mentions_in(content.get("rich_text"), ids):
-            return True
-    return False
+    return any(_mentions_in(_block_text(b), ids) for b in res.get("results") or [])
 
 
 def search(words: str, limit: int = 3) -> list[dict]:
@@ -177,7 +177,7 @@ def search(words: str, limit: int = 3) -> list[dict]:
     out = []
     for p in (found.get("results") or [])[:limit]:
         blocks = _call(token, "GET", f"blocks/{p['id']}/children?page_size=60").get("results") or []
-        text = "\n".join(_plain((b.get(b.get("type", "")) or {}).get("rich_text") or []) for b in blocks)
+        text = "\n".join(_plain(_block_text(b)) for b in blocks)
         out.append({"id": p["id"], "title": _title(p), "who": "", "when": p.get("last_edited_time", ""), "text": text,
                     "link": p.get("url", "")})
     return out
@@ -222,7 +222,7 @@ def digest_since(since_iso) -> list[dict]:
     for p in pages[:MAX_PAGES_SCANNED]:
         if p.get("archived") or p.get("in_trash"):
             continue
-        reason, info = _classify(p, ids) if ids else (None, {})
+        reason, fields = _classify(p, ids) if ids else (None, {})
         editor = (p.get("last_edited_by") or {}).get("id")
         if reason is None and ids and editor not in ids and body_scans < MAX_BODY_SCANS:
             body_scans += 1
@@ -237,9 +237,9 @@ def digest_since(since_iso) -> list[dict]:
             "edited": p.get("last_edited_time", ""),
             "edited_by_me": bool(ids) and editor in ids,
             "link": p.get("url", ""),
-            **info,
+            "fields": fields,
         }
-        bits = [item["title"]] + [f"{k}: {v}" for k, v in info.items() if v]
+        bits = [item["title"]] + [f"{k}: {v}" for k, v in fields.items() if v]
         item["text"] = short(" | ".join(bits), 240)
         if reason:
             items.append(item)

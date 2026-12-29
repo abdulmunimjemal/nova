@@ -1,18 +1,22 @@
-"""In-memory stand-ins for Store, Memory, Skills and Settings (see ARCHITECTURE.md).
+"""Sample data for the window: in-memory stand-ins for Store and Skills, and a real Memory and real Settings in throwaway
+folders, filled with invented examples (see ARCHITECTURE.md).
 
-Used by the UI server for development, screenshots and tests when the real
-modules are not importable (or when started with --fake). Same method names and
-return shapes as the documented interfaces. Nothing here touches disk.
+Used by the UI server for development, screenshots and tests when started with --fake. The stand-ins have the same method
+names and return shapes as the real modules. Nothing here touches the user's own data.
 """
 
 from __future__ import annotations
 
-import copy
+import json
+import tempfile
 import threading
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
+from novakit.brain.memory.memory import Memory
 from novakit.core.store import Store
+from novakit.settings import Settings
 from novakit.ui import dev_meeting
 
 _DAY = 86400
@@ -146,16 +150,15 @@ class FakeStore:
     def add_notice(self, kind, title, body, urgency="normal", meta=None, ts: float | None = None) -> int:
         with self.lock:
             nid = self._next("n")
-            self.notices[nid] = {"id": nid, "kind": kind, "title": title, "body": body,
-                                 "urgency": urgency, "meta": meta or {}, "created_at": ts or time.time(),
-                                 "delivered_via": None, "read": False}
+            self.notices[nid] = {"id": nid, "kind": kind, "title": title, "body": body, "urgency": urgency,
+                                 "meta": meta or {}, "ts": ts or time.time(), "delivered_via": None, "read_at": None}
         self.notifier.changed("notices")
         return nid
 
     def list_notices(self, limit=50, unread_only=False):
         with self.lock:
-            rows = [dict(n) for n in self.notices.values() if not (unread_only and n["read"])]
-        rows.sort(key=lambda n: n["created_at"], reverse=True)
+            rows = [dict(n) for n in self.notices.values() if not (unread_only and n["read_at"])]
+        rows.sort(key=lambda n: n["ts"], reverse=True)
         return rows[:limit]
 
     def mark_notice(self, nid, delivered_via=None, read=False):
@@ -164,7 +167,7 @@ class FakeStore:
             if delivered_via:
                 n["delivered_via"] = delivered_via
             if read:
-                n["read"] = True
+                n["read_at"] = time.time()
         self.notifier.changed("notices")
 
     # misc
@@ -183,7 +186,13 @@ class FakeStore:
 
 def _seed_store(st: FakeStore):
     now = time.time()
+    _seed_sessions(st, now)
+    _seed_schedules(st, now)
+    _seed_tasks(st, now)
+    _seed_notices(st, now)
 
+
+def _seed_sessions(st: FakeStore, now: float):
     def session(days, hh, mm, title, summary, lines):
         t0 = _at(days, hh, mm, now)
         if t0 > now:
@@ -255,6 +264,8 @@ def _seed_store(st: FakeStore):
              ("tool", "Checked the weather for Lisbon", {"tool": "weather"}),
              ("nova", "Clear and 27 degrees this afternoon, dropping to 21 tonight. Good evening for a walk.")])
 
+
+def _seed_schedules(st: FakeStore, now: float):
     made = datetime.fromtimestamp(now - 86400).isoformat(timespec="seconds")
     st.set_state("schedules", [
         {"id": 1, "title": "Read me my day", "do": "Open the calendar and read me today.", "times": ["08:30"],
@@ -265,6 +276,8 @@ def _seed_store(st: FakeStore):
         {"id": 3, "title": "Call mom", "say": "Time to call your mom.", "times": ["10:00"], "days": ["sat", "sun"],
          "paused": True, "made": made, "last": made, "done": []}])
 
+
+def _seed_tasks(st: FakeStore, now: float):
     def task(title, details, status, source, due_days=None, age_h=5):
         tid = st.add_task(title, details, status, source, _at(-due_days, 17, 0, now) if due_days is not None else None)
         st.tasks[tid]["created_at"] = st.tasks[tid]["updated_at"] = now - age_h * 3600
@@ -286,6 +299,8 @@ def _seed_store(st: FakeStore):
     task("Export the app icons", "Six PNG files in Downloads.", "done", "user", None, 14)
     task("Block Thursday afternoon for deep work", "", "done", "user", None, 50)
 
+
+def _seed_notices(st: FakeStore, now: float):
     brief = ("Good morning, Sam. Here's your Wednesday.\n\n"
              "Today\n"
              "- 10:00 Stand-up (work), 15 minutes\n"
@@ -315,92 +330,30 @@ def _seed_store(st: FakeStore):
 
 
 # -------------------------------------------------------------------------- Memory
-SECTION_LIMIT = 2500
+SAMPLE_MEMORY = [   # (text, kind, about, importance, days ago, pinned)
+    ("Sam is a software engineer based in Lisbon.", "fact", [], 4, 200, True),
+    ("Sam likes short spoken answers, with the details on screen.", "preference", [], 4, 120, False),
+    ("Sam keeps mornings for deep work and avoids meetings before 10.", "preference", [], 3, 90, False),
+    ("Alex is Sam's co-founder and CTO; quick things go over chat.", "fact",
+     [{"name": "Alex", "type": "person", "relation": "co-founder"}], 4, 150, False),
+    ("Maya, the client contact for the contract, prefers email and a formal tone.", "preference",
+     [{"name": "Maya", "type": "person", "relation": "client"}], 3, 60, False),
+    ("Sam thinks the new office coffee is too bitter.", "opinion", [], 1, 40, False),
+    ("To export from Figma, select the frame first.", "procedure", [], 3, 30, False),
+    ("Sam's sister Petra runs her first half marathon on Sun 16 May.", "event",
+     [{"name": "Petra", "type": "person", "relation": "sister"}], 4, 5, False),
+]
 
 
-class FakeMemory:
-    SECTIONS = ("user", "people", "projects", "tools", "nova")
-
-    def __init__(self, notifier: _Notifier | None = None):
-        self.lock = threading.RLock()
-        self.notifier = notifier or _Notifier()
-        self.data = {
-            "user": [
-                "Sam. Software engineer, based in Lisbon (Western European Time).",
-                "Likes short spoken answers; put the details on screen.",
-                "Mornings are for deep work. Avoid meetings before 10 when possible.",
-                "Never use long dashes in anything written for them.",
-                "Morning brief at 8:30 when the laptop is open.",
-            ],
-            "people": [
-                "Alex: co-founder and CTO. Quick things go over chat.",
-                "Priya and Jordan: team leads at work. Milestones need their approval.",
-                "Maya: client contact for the contract. Prefers email, formal tone.",
-            ],
-            "projects": [
-                "Nova: this assistant. Voice first, runs locally on the Mac.",
-                "Contoso: client project. Review every Wednesday at 2 PM.",
-                "Onboarding milestone: moved to Friday 18 December.",
-            ],
-            "tools": [
-                "Claude Code: the work account has the ticket tracker, the normal one has the mail.",
-            ],
-            "nova": [
-                "When they say \"later\" they usually mean after 5 PM.",
-                "Newsletters are never urgent. Skip them in checks.",
-                "Ask before opening apps that play sound while they are on a call.",
-                "Exporting from Figma works best with the frame selected first.",
-            ],
-        }
-
-    def prompt_block(self):
-        return "\n".join(f"[{k}]\n" + "\n".join(f"- {e}" for e in v) for k, v in self.data.items())
-
-    def _check(self, section):
-        if section not in self.data:
-            raise ValueError(f"Unknown section {section!r}")
-
-    def add(self, section, entry):
-        with self.lock:
-            self._check(section)
-            entry = entry.strip()
-            if not entry:
-                return "Nothing to add."
-            used = sum(len(e) for e in self.data[section])
-            if used + len(entry) > SECTION_LIMIT:
-                return f"Section {section} is full ({used}/{SECTION_LIMIT} chars). Merge or replace entries first."
-            self.data[section].append(entry)
-        self.notifier.changed("memory")
-        return f"Added to {section}."
-
-    def replace(self, section, old_substring, new_entry):
-        with self.lock:
-            self._check(section)
-            matches = [i for i, e in enumerate(self.data[section]) if old_substring in e]
-            if not matches:
-                return f"No entry in {section} contains that text."
-            if len(matches) > 1:
-                return "More than one entry matches. Use a longer piece of text."
-            self.data[section][matches[0]] = new_entry.strip()
-        self.notifier.changed("memory")
-        return f"Updated an entry in {section}."
-
-    def remove(self, section, old_substring):
-        with self.lock:
-            self._check(section)
-            matches = [i for i, e in enumerate(self.data[section]) if old_substring in e]
-            if not matches:
-                return f"No entry in {section} contains that text."
-            if len(matches) > 1:
-                return "More than one entry matches. Use a longer piece of text."
-            del self.data[section][matches[0]]
-        self.notifier.changed("memory")
-        return f"Removed an entry from {section}."
-
-    def as_dict(self):
-        with self.lock:
-            return {k: {"entries": list(v), "chars": sum(len(e) for e in v), "limit": SECTION_LIMIT}
-                    for k, v in self.data.items()}
+def make_memory():
+    """A real memory in a throwaway folder and an in-memory database, filled with invented examples."""
+    mem = Memory(Path(tempfile.mkdtemp(prefix="nova-ui-sample-")) / "memory", store=Store(":memory:"))
+    for text, kind, about, imp, ago, pinned in SAMPLE_MEMORY:
+        mid = mem.remember(text, kind=kind, about=about or None, importance=imp, pinned=pinned, source="reflect")
+        when = (datetime.now() - timedelta(days=ago)).astimezone().isoformat(timespec="seconds")
+        mem.store._exec("UPDATE memories SET created_at = ?, updated_at = ?, last_used_at = ? WHERE id = ?",
+                        (when, when, when, mid))
+    return mem
 
 
 # -------------------------------------------------------------------------- Skills
@@ -477,100 +430,36 @@ class FakeSkills:
 
 
 # ------------------------------------------------------------------------ Settings
-DEFAULT_SETTINGS = {
-    "brief": {
-        "enabled": True,
-        "time": "08:30",
-        "rule": "At brief time if the laptop is open and in use, otherwise the first time the laptop "
-                "is used after that time. At most once a day.",
-    },
-    "quiet_hours": ["22:00", "07:00"],
-    "urgent_breaks_quiet_hours": True,
-    "checks": {
-        "enabled": True,
-        "busy_days": ["Mon", "Tue", "Wed", "Thu", "Fri"],
-        "busy_start": "09:00",
-        "busy_end": "19:00",
-        "busy_every_min": 30,
-        "other_every_min": 120,
-    },
+SAMPLE_SETTINGS = {
+    "brief": {"rule": "At brief time if the laptop is open and in use, otherwise the first time the laptop is used after "
+                      "that time. At most once a day."},
     "speak_policy": "Speak only if urgent. Never during a call or meeting. Otherwise a notification and the mascot.",
-    "accounts": {
-        "google": {"enabled": True, "config_dir": "~/.config/gws"},
-        "slack": {"enabled": False, "token_file": "~/.config/voice-assistant/keys/slack"},
-        "notion": {"enabled": False, "token_file": "~/.config/voice-assistant/keys/notion"},
-    },
-    "rules": [
-        "Never bother me about newsletters.",
-        "Anything from Alex counts as important.",
-        "During focus time, no speech. A notification is fine.",
-    ],
-    "model": "claude-opus-5-5",
-    "background_model": "claude-opus-5-5",
+    "rules": ["Never bother me about newsletters.", "Anything from Alex counts as important.",
+              "During focus time, no speech. A notification is fine."],
 }
+SAMPLE_CHANGES = [   # (days ago, change), oldest first
+    (5, {"key": "brief.time", "old": "08:00", "new": "08:30"}),
+    (4, {"key": "checks.busy_every_min", "old": 60, "new": 30}),
+    (2, {"key": "rules", "added": "During focus time, no speech. A notification is fine."}),
+]
 
 
-class FakeSettings:
-    def __init__(self, notifier: _Notifier | None = None):
-        self.lock = threading.RLock()
-        self.notifier = notifier or _Notifier()
-        self.data = copy.deepcopy(DEFAULT_SETTINGS)
-        now = time.time()
-        self._history = [
-            {"ts": now - 2 * _DAY, "source": "nova", "key": "rules",
-             "added": "During focus time, no speech. A notification is fine."},
-            {"ts": now - 4 * _DAY, "source": "nova", "key": "checks.busy_every_min", "old": 60, "new": 30},
-            {"ts": now - 5 * _DAY, "source": "nova", "key": "brief.time", "old": "08:00", "new": "08:30"},
-        ]
-
-    def get(self):
-        with self.lock:
-            return copy.deepcopy(self.data)
-
-    def update(self, patch, source="nova"):
-        if not isinstance(patch, dict) or not patch:
-            return "Nothing changed: no settings were given."
-        with self.lock:
-            for k in patch:
-                if k not in self.data:
-                    return f"Nothing changed: '{k}' is not a setting."
-            before = copy.deepcopy(self.data)
-            for k, v in patch.items():
-                if isinstance(v, dict) and isinstance(self.data.get(k), dict):
-                    _deep_merge(self.data[k], v)
-                else:
-                    self.data[k] = copy.deepcopy(v)
-            if self.data == before:
-                return "Nothing changed: those settings already had those values."
-            for k in patch:
-                if before[k] != self.data[k]:
-                    self._history.insert(0, {"ts": time.time(), "source": source, "key": k,
-                                             "old": before[k], "new": self.data[k]})
-        self.notifier.changed("settings")
-        return "Changed " + ", ".join(patch) + "."
-
-    def history(self, limit=50):
-        with self.lock:
-            return list(self._history[:limit])
-
-    def describe(self):
-        d = self.data
-        return (f"Morning brief at {d['brief']['time']}. Quiet hours {d['quiet_hours'][0]} to {d['quiet_hours'][1]}. "
-                f"{len(d['rules'])} rules.")
-
-
-def _deep_merge(dst, src):
-    for k, v in src.items():
-        if isinstance(v, dict) and isinstance(dst.get(k), dict):
-            _deep_merge(dst[k], v)
-        else:
-            dst[k] = copy.deepcopy(v)
+def make_settings() -> Settings:
+    """The real settings in a throwaway folder, with sample rules and a short change history."""
+    path = Path(tempfile.mkdtemp(prefix="nova-ui-sample-")) / "settings.json"
+    path.write_text(json.dumps(SAMPLE_SETTINGS))
+    now = datetime.now().astimezone()
+    with open(path.with_name("settings-changes.jsonl"), "w", encoding="utf-8") as fh:
+        for ago, change in SAMPLE_CHANGES:
+            ts = (now - timedelta(days=ago)).isoformat(timespec="seconds")
+            fh.write(json.dumps({"ts": ts, "source": "nova", **change}) + "\n")
+    return Settings(path)
 
 
 def make_fake():
-    """Return (store, memory, skills, settings, notifier) sharing one change notifier."""
+    """Return (store, memory, skills, settings, notifier); the store and the skills share one change notifier."""
     n = _Notifier()
-    return FakeStore(n), FakeMemory(n), FakeSkills(n), FakeSettings(n), n
+    return FakeStore(n), make_memory(), FakeSkills(n), make_settings(), n
 
 
 # ---- the menu bar box and History -------------------------------------------------------------------

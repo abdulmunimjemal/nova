@@ -11,6 +11,7 @@ import time
 from datetime import date, datetime
 
 from novakit.assistant.meeting.context import clock, render
+from novakit.assistant.meeting.model import BOOL, IDS, TEXT, arr, obj
 from novakit.safety import redact
 from novakit.settings import meetings as meetings_settings
 from novakit.voice.listen.own_voice import own_share, word_count
@@ -49,20 +50,10 @@ MERGE = "These are notes of the parts of one long meeting, in order. Make one se
         "they are."
 
 
-def _obj(**props) -> dict:
-    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-
-
-_TEXT, _BOOL = {"type": "string"}, {"type": "boolean"}
-_IDS = {"type": "array", "items": {"type": "integer"}}
-_POINT = _obj(text=_TEXT, lines=_IDS, quote=_TEXT)
-_POINTS = {"type": "array", "items": _POINT}
-SCHEMA = _obj(
-    title=_TEXT, summary_line=_TEXT, summary=_TEXT,
-    topics={"type": "array", "items": _obj(title=_TEXT, points=_POINTS)}, decisions=_POINTS,
-    actions={"type": "array", "items": _obj(text=_TEXT, owner=_TEXT, mine=_BOOL, due=_TEXT, stated=_BOOL, lines=_IDS,
-                                            quote=_TEXT)},
-    questions=_POINTS, still_open=_IDS)
+_POINTS = arr(obj(text=TEXT, lines=IDS, quote=TEXT))
+SCHEMA = obj(title=TEXT, summary_line=TEXT, summary=TEXT, topics=arr(obj(title=TEXT, points=_POINTS)), decisions=_POINTS,
+             actions=arr(obj(text=TEXT, owner=TEXT, mine=BOOL, due=TEXT, stated=BOOL, lines=IDS, quote=TEXT)),
+             questions=_POINTS, still_open=IDS)
 
 
 def proven(point: dict, lines: list[dict]) -> dict | None:
@@ -161,8 +152,7 @@ class Notes:
                 self.p.log(f"  (meeting notes: {type(e).__name__}: {str(e)[:120]})")
                 return self._later(mid, job, e)
             finally:
-                if (m := self.p.store.get(mid)) and model.usd:
-                    self.p.store.update(mid, cost_usd=round(m["cost_usd"] + model.usd, 4))
+                model.charge(self.p.store, mid)
             with self._lock:
                 self.jobs.pop(mid, None)
             if done and self.pages is not None:
@@ -262,5 +252,9 @@ class Notes:
     def wait_idle(self, seconds: float = 30.0) -> None:
         """Until nothing is being written (tests, the bench)."""
         end = time.monotonic() + seconds
-        while time.monotonic() < end and (self._turn.locked() or any(not j["at"] for j in self.jobs.values())):
+        while time.monotonic() < end:
+            with self._lock:                                    # the jobs change on other threads
+                busy = self._turn.locked() or any(not j["at"] for j in self.jobs.values())
+            if not busy:
+                return
             time.sleep(0.01)

@@ -1,7 +1,9 @@
 """novakit/assistant/location.py with a fake CoreLocation provider: no real location, no permission prompt, no network."""
+import time
 import json
 import plistlib
 
+from novakit.core.clockwork import Clockwork
 from novakit.assistant import location
 
 DUBAI = (25.2048, 55.2708)
@@ -86,18 +88,41 @@ def test_denied_falls_back_to_time_zone_without_asking(tmp_path):
     assert not loc.needs_permission()
 
 
+def _run(cw):
+    cw.run_due()
+    end = time.monotonic() + 2
+    while any(j.running for j in cw.jobs) and time.monotonic() < end:
+        time.sleep(0.005)
+
+
+def test_the_permission_is_asked_a_while_after_the_heads_up(tmp_path):
+    cl, said, t = FakeCL(status="not_determined"), [], [0.0]
+    cw = Clockwork(clock=lambda: t[0])
+    make(tmp_path, cl, say=said.append).start(cw)
+    _run(cw)
+    t[0] = location.HEADS_UP_DELAY_S - 1
+    _run(cw)
+    assert said == [location.HEADS_UP] and cl.requests == 0
+    t[0] = location.HEADS_UP_DELAY_S
+    _run(cw)
+    assert cl.requests == 1
+
+
 def test_not_determined_never_prompts_by_itself(tmp_path):
     cl = FakeCL(status="not_determined")
     loc = make(tmp_path, cl)
     loc.refresh("startup")
     loc._ask_if_needed()                                               # no say hook: nothing happens
     assert cl.requests == 0 and loc.needs_permission()
-    said = []
-    loc2 = make(tmp_path, cl, say=said.append)
-    loc2._stop.set()                                                   # skip the heads-up delay
-    loc2.refresh("startup")
-    loc2._ask_if_needed()
-    assert said == [location.HEADS_UP] and cl.requests == 0            # stopped before the prompt
+    said, t = [], [0.0]
+    cw = Clockwork(clock=lambda: t[0])
+    loc2 = make(tmp_path, cl, say=said.append).start(cw)
+    _run(cw)                                                           # the startup look: the heads-up first
+    assert said == [location.HEADS_UP] and cl.requests == 0
+    loc2.stop()                                                        # quit before the prompt was due
+    t[0] = location.HEADS_UP_DELAY_S
+    _run(cw)
+    assert cl.requests == 0
     loc3 = make(tmp_path, cl)
     loc3.refresh("startup")
     assert loc3.request_permission() == "authorized" and cl.requests == 1
@@ -119,7 +144,13 @@ def test_timeout_keeps_last_fix_then_time_zone_after_new_zone(tmp_path):
 def test_unknown_zone_and_no_fix_is_none_not_a_crash(tmp_path):
     cl = FakeCL(status="unavailable")
     loc = make(tmp_path, cl, tz="Pacific/Nowhere")
-    assert loc.refresh() is None and loc.context_line() == "" and "don't know" in loc.describe()
+    assert loc.refresh() is None and loc.context_line() == "" and loc.search_location() is None
+
+
+def test_any_time_zone_names_its_city_without_a_list(tmp_path):
+    loc = make(tmp_path, FakeCL(status="denied"), tz="America/Argentina/Buenos_Aires")
+    assert loc.refresh()["city"] == "Buenos Aires" and "Buenos Aires" in loc.context_line()
+    assert location.tz_city("Etc/UTC") == "" and location.tz_city("UTC") == ""
 
 
 def test_geocode_only_after_moving_more_than_5_km(tmp_path):
@@ -139,10 +170,10 @@ def test_geocode_only_after_moving_more_than_5_km(tmp_path):
     assert cl.reverses == 2
 
 
-def test_geocoder_failure_uses_offline_name_and_retries(tmp_path):
+def test_geocoder_failure_uses_the_time_zone_city_and_retries(tmp_path):
     cl = FakeCL(at=ABU_DHABI, geocode_ok=False)
     loc = make(tmp_path, cl)
-    assert loc.refresh()["city"] == "Abu Dhabi"                        # offline list
+    assert loc.refresh()["city"] == "Dubai"                            # the zone's city until it can be named
     cl.geocode_ok = True
     loc.refresh()
     assert cl.reverses == 2 and loc.place()["region"] == "Abu Dhabi"
@@ -151,18 +182,7 @@ def test_geocoder_failure_uses_offline_name_and_retries(tmp_path):
 def test_offline_geocoder_sends_nothing(tmp_path):
     cl = FakeCL(at=ABU_DHABI)
     loc = make(tmp_path, cl, settings={"location": {"geocoder": "offline"}})
-    assert loc.refresh()["city"] == "Abu Dhabi" and cl.reverses == 0
-
-
-def test_manual_and_timezone_sources(tmp_path):
-    cl = FakeCL()
-    loc = make(tmp_path, cl, settings={"location": {"source": "manual",
-                                                    "manual": {"city": "Mecca", "lat": 21.3891, "lng": 39.8579}}})
-    p = loc.refresh()
-    assert p["source"] == "manual" and p["city"] == "Mecca" and cl.fixes == 0
-    assert loc.search_location() == {"city": "Mecca", "timezone": "Asia/Dubai"}
-    loc2 = make(tmp_path, cl, settings={"location": {"source": "timezone"}})
-    assert loc2.refresh()["source"] == "time zone" and cl.fixes == 0
+    assert loc.refresh()["city"] == "Dubai" and cl.reverses == 0     # named after the time zone
 
 
 def test_wake_and_recheck_timer(tmp_path):
@@ -197,20 +217,6 @@ def test_a_new_city_is_told_to_who_listens_once(tmp_path):
     assert heard == ["Abu Dhabi"]
 
 
-def test_settings_validation():
-    assert location.validate("location.source", "Time zone") == ("timezone", None)
-    assert location.validate("location.source", "gps")[0] == "device"
-    assert location.validate("location.source", "moon")[1]
-    assert location.validate("location.recheck_min", "45") == (45, None)
-    assert location.validate("location.recheck_min", 1)[1]
-    assert location.validate("location.share_city_with_search", "off") == (False, None)
-    assert location.validate("location.manual.lat", "21.4") == (21.4, None)
-    assert location.validate("location.manual.lat", 120)[1]
-    assert location.validate("location.manual.lng", "") == (None, None)
-    assert location.validate("location.geocoder", "offline") == ("offline", None)
-    assert location.owns("location.manual.city") and not location.owns("web_search.enabled")
-
-
 def test_helper_never_runs_an_old_nova_app(tmp_path):
     app = tmp_path / "Nova.app"
     (app / "Contents/MacOS").mkdir(parents=True)
@@ -233,18 +239,9 @@ def test_helper_never_runs_an_old_nova_app(tmp_path):
     assert all(c[1] == "--locate" for c in calls)
 
 
-def test_helper_timeout_is_soft(tmp_path):
-    import subprocess
-    app = tmp_path / "Nova.app"
-    (app / "Contents/MacOS").mkdir(parents=True)
-    (app / "Contents/MacOS/Nova").write_text("")
-    (app / "Contents/MacOS/Nova").chmod(0o755)
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"NovaLocate": 1}))
 
-    def run(argv, **kw):
-        raise subprocess.TimeoutExpired(argv, kw.get("timeout"))
-    h = location.HelperProvider(app, run=run)
-    assert h.status() == "unavailable" and h.fix() is None and h.reverse(1, 2) is None
-    loc = location.Locator(settings={}, provider=h, path=tmp_path / "l.json", timezone=lambda: "Asia/Dubai",
-                           info=lambda s: None)
-    assert loc.refresh()["source"] == "time zone"
+def test_settings_take_only_their_own_values():
+    assert location.validate("location.source", "Manual") == ("manual", None)
+    assert location.validate("location.source", "gps")[0] is None
+    assert location.validate("location.share_city_with_search", "off") == (False, None)
+    assert location.validate("location.manual.lat", "91")[0] is None

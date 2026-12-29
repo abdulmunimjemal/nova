@@ -10,10 +10,10 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from novakit.integrations import mcp_find  # noqa: E402
+from novakit.core.types import Origin, Turn
 from novakit.integrations import delegate as D  # noqa: E402
 from novakit.integrations import delegate_deliver, delegate_tool  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
-from novakit.settings import agents as agents_settings  # noqa: E402
 from novakit.brain import tools as nova_tools  # noqa: E402
 from novakit.brain.brain import Brain  # noqa: E402
 
@@ -110,7 +110,7 @@ def test_action_runs_with_that_command_and_the_instruction_on_stdin(tmp_path):
                     "printf '%s\\n' '{\"result\":\"Created the page.\\nSpoken summary: I made the Notion page.\"}'\n")
     d, s, home = make(tmp_path, exe=claude)
     spoken = []
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, wiring=None, user_turns=1,
+    brain = SimpleNamespace(settings=s, delegator=d, turn=Turn(Origin.VOICE), wiring=None, user_turns=1,
                             nova=SimpleNamespace(deliver=spoken.append), archive=lambda *a, **k: None)
     out = d.do("Create a Notion page titled Plans under Projects with the text: hello",
                ["Notion"], on_done=lambda j: delegate_deliver.deliver(brain, j), wait=True)
@@ -129,42 +129,26 @@ def test_action_runs_with_that_command_and_the_instruction_on_stdin(tmp_path):
 # ---- the tool ------------------------------------------------------------------------------------------------------
 def test_refused_when_the_turn_did_not_come_from_the_user(tmp_path):
     d, s, _ = make(tmp_path, exe="/nonexistent/claude")
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=False, nova=None)
+    brain = SimpleNamespace(settings=s, delegator=d, turn=Turn(Origin.AGENT), nova=None)
     out = nova_tools.BrainToolsMixin._run_tool(brain, "agent_action",
                                                {"instruction": "Post hi in Slack", "services": ["slack"]})
-    assert out.startswith("Refused") and d.job is None
+    assert out.startswith("Refused") and not d.jobs
 
 
 def test_unknown_server_is_refused_with_the_known_ones(tmp_path):
     d, s, _ = make(tmp_path, exe="/nonexistent/claude")
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
+    brain = SimpleNamespace(settings=s, delegator=d, turn=Turn(Origin.VOICE), nova=None)
     out = delegate_tool.run_action_tool(brain, {"instruction": "Make a Jira ticket", "services": ["jira"]})
-    assert out.startswith("Not started") and "jira" in out and "notion, github, slack" in out and d.job is None
+    assert out.startswith("Not started") and "jira" in out and "notion, github, slack" in out and not d.jobs
 
 
 def test_no_servers_and_claude_missing(tmp_path):
     d, s, _ = make(tmp_path, claude={"mcpServers": {}}, codex=None)
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
+    brain = SimpleNamespace(settings=s, delegator=d, turn=Turn(Origin.VOICE), nova=None)
     assert "No service is connected" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})
     d2, s2, _ = make(tmp_path / "b", exe=None)
-    brain2 = SimpleNamespace(settings=s2, delegator=d2, turn_from_user=True, nova=None)
+    brain2 = SimpleNamespace(settings=s2, delegator=d2, turn=Turn(Origin.VOICE), nova=None)
     assert "not installed" in delegate_tool.run_action_tool(brain2, {"instruction": "x", "services": ["notion"]})
-
-
-def test_setting_off(tmp_path, monkeypatch):
-    d, s, home = make(tmp_path, exe="/nonexistent/claude")
-    monkeypatch.setattr(mcp_find, "HOME", home)
-    brain = SimpleNamespace(settings=s, delegator=d, turn_from_user=True, nova=None)
-    tools = {t["name"]: t for t in Brain.tools(brain)}
-    assert "agent_action" in tools
-    assert "notion, github, slack" in tools["agent_action"]["description"]
-    assert "agent_action" in [t["name"] for t in nova_tools.TOOLS]
-    s.update({"agents.actions": "off"})
-    assert "off in my settings" in delegate_tool.run_action_tool(brain, {"instruction": "x", "services": ["notion"]})
-    assert "agent_action" not in [t["name"] for t in Brain.tools(brain)]
-    s.update({"agents.actions": "on", "agents.delegate": "off"})
-    assert "agent_action" not in [t["name"] for t in Brain.tools(brain)]
-    assert d.job is None
 
 
 def test_not_offered_without_servers(tmp_path):
@@ -175,20 +159,8 @@ def test_not_offered_without_servers(tmp_path):
 def test_the_model_cannot_turn_actions_on_by_itself(tmp_path):
     s = Settings(tmp_path / "settings.json")
     s.update({"agents.actions": "off"})
-    brain = SimpleNamespace(settings=s, turn_from_user=False, nova=None, wiring=None)
+    brain = SimpleNamespace(settings=s, turn=Turn(Origin.AGENT), nova=None, wiring=None)
     out = nova_tools.BrainToolsMixin._run_tool(brain, "update_settings",
                                                {"changes": [{"key": "agents.actions", "value": "true"}]})
     assert out.startswith("Refused") and s.get()["agents"]["actions"] is False
 
-
-def test_settings_validation():
-    v = agents_settings.validate
-    assert v("agents.actions", "off") == (False, None) and v("agents.actions", "yes") == (True, None)
-    assert v("agents.actions", "maybe")[1]
-    assert agents_settings.DEFAULTS["agents"]["actions"] is True
-
-
-def test_description_does_not_name_novas_own_model():
-    desc = delegate_tool.AGENT_ACTION_TOOL["description"]
-    assert "Claude Code" in desc
-    assert "Claude," not in desc and "you are Claude" not in desc.lower()

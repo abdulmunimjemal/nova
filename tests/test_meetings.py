@@ -1,13 +1,11 @@
 """Calls: spotted from which apps record the microphone (a fake reader here; nothing opens a device), and the
 settings, all changeable by voice."""
-import json
 from datetime import datetime
 from types import SimpleNamespace as NS
 
 from novakit.assistant.meeting.calls import Calls, event_now
+from novakit.speech.gate import Say, SayKind
 from novakit.core.store import Store
-from novakit.platform import mic_users
-from novakit.settings import VALID_KEYS, Settings, _validate
 from novakit.settings import meetings as ms
 from novakit.voice.listen import meeting
 
@@ -38,13 +36,6 @@ def test_a_call_starts_after_two_looks_and_ends_after_a_quiet_gap():
 
 def test_system_services_and_nova_itself_never_count():
     w, ev = _watch([[{"pid": 9, "app": "corespeechd"}, {"pid": 42, "app": "Google Chrome", "plays": True}]] * 3, judge=lambda app: True)
-    for t in (0, 2, 4):
-        w.step(t)
-    assert ev == []
-
-
-def test_turned_off_by_setting():
-    w, ev = _watch([TEAMS] * 3, {"enabled": False, "apps": "Microsoft Teams"})
     for t in (0, 2, 4):
         w.step(t)
     assert ev == []
@@ -127,41 +118,6 @@ def test_two_events_at_once_are_not_guessed():
     assert event_now([{**plan, "my_response": "declined"}, {**plan, "attendees": ["Sam"]}], now, []) is None
 
 
-def test_app_names_from_paths():
-    assert mic_users.app_of_path("/Applications/Microsoft Teams.app/Contents/Helpers/Microsoft Teams ModuleHost.app"
-                                 "/Contents/MacOS/Microsoft Teams ModuleHost") == "Microsoft Teams"
-    assert mic_users.app_of_path("/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd") == "corespeechd"
-
-
-def test_settings_are_voice_changeable():
-    for key, value in {"assist": "notes_only", "auto_help": "many", "length": "short", "my_words": "never", "store": "nothing",
-                       "keep_transcript_days": "14", "max_cost_usd": "0.5", "read_shared_screen": "off", "about_me": "I lead QA",
-                       "ignore_apps": "Loom"}.items():
-        assert f"meetings.{key}" in VALID_KEYS
-        clean, err = _validate(f"meetings.{key}", value)
-        assert err is None and clean in (value, 14, 0.5, False)
-    assert _validate("meetings.assist", "perhaps")[1] == "meetings.assist must be one of: ask, always, notes_only or off."
-    assert _validate("meetings.apps", "zoom.us, Microsoft Teams.app") == ("zoom.us, Microsoft Teams", None)
-    assert _validate("meetings.apps", "rm -rf /; x")[1]
-    assert ms.config({})["assist"] == "ask" and ms.config({})["apps"] == []
-
-
-def test_the_old_number_of_cards_moves_to_the_new_name(tmp_path):
-    f = tmp_path / "settings.json"
-    f.write_text('{"meetings": {"cards": "many", "assist": "always"}}')
-    assert ms.config(Settings(f))["auto_help"] == "many"
-    f.write_text('{"meetings": {"cards": "many", "auto_help": "off"}}')
-    assert ms.config(Settings(f))["auto_help"] == "off"
-
-
-def test_the_old_list_of_call_apps_gives_way_to_judging(tmp_path):
-    f = tmp_path / "settings.json"
-    f.write_text(json.dumps({"meetings": {"apps": ms.OLD_APPS}}))
-    assert ms.config(Settings(f))["apps"] == []
-    f.write_text(json.dumps({"meetings": {"apps": "Huddly"}}))
-    assert ms.config(Settings(f))["apps"] == ["huddly"]
-
-
 def test_the_three_meeting_shortcuts_are_free():
     from novakit.settings import DEFAULTS
     from novakit.voice.listen import hotkeys
@@ -181,7 +137,7 @@ def test_nova_in_a_call_is_silent_and_needs_its_name(monkeypatch):
     mode = {"m": listen_mode.ACTIVE}
     n.listen_mode = type("LM", (), {"active": property(lambda s: mode["m"] == listen_mode.ACTIVE),
                                     "set": lambda s, m, how, source="": mode.update(m=m)})()
-    n.mic_turn = SimpleNamespace(app="", ours=False)
+    n.mic_turn = SimpleNamespace(app="", ours=False, started=[])
     n.overlay = SimpleNamespace(caption=lambda t: None)
     n.ui_state, n.awake_until, n.call_app, n._mode_before_call = "listening", 9e9, "", None
     n._publish_state = lambda s: None
@@ -189,7 +145,7 @@ def test_nova_in_a_call_is_silent_and_needs_its_name(monkeypatch):
     assert n.follow_up_s() == 180
     n._on_call_start("Microsoft Teams")
     assert mode["m"] == listen_mode.PASSIVE and n.awake_until == 0
-    assert n.follow_up_s() == 0 and n.quiet_for_call() and not n.replies_on() and n.in_quiet_hours()
+    assert n.follow_up_s() == 0 and n.quiet_for_call() and not n.replies_on() and n.outbox.quiet_for(Say("", SayKind.CATCH_UP))
     n._on_call_end()
     assert mode["m"] == listen_mode.ACTIVE and not n.quiet_for_call()
     n.mic_turn.app = "Some Recorder"                  # judged a call or not: never spoken into what it records

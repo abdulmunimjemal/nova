@@ -1,6 +1,5 @@
 """think_hard and the smart model setting (no model is called)."""
 from novakit.brain import think
-from novakit import settings
 
 
 class Client:
@@ -20,6 +19,27 @@ def test_think_hard_uses_the_smart_model_mapped_for_openrouter():
     assert c.kw["model"] == "anthropic/claude-opus-5.5" and "78" in out
 
 
-def test_smart_model_setting_validates():
-    assert settings.DEFAULTS["smart_model"]["model"] == think.SMART_MODEL
-    assert think.validate("smart_model.model", "two words")[0] is None
+
+def _brain(vendor, smart="", talking="claude-haiku-5-5", client=None):
+    cfg = {"smart_model": {"model": smart}} if smart else {}
+    return type("B", (), {"keys": type("K", (), {"vendor": vendor, "client": client})(),
+                          "settings": type("S", (), {"get": lambda self: cfg})(),
+                          "model_in_use": lambda self: talking})()
+
+
+def test_a_hard_request_moves_only_to_a_model_the_provider_has_and_that_is_not_already_talking():
+    assert think.stronger_model(_brain("anthropic")) == think.SMART_MODEL
+    assert think.stronger_model(_brain("anthropic", talking=think.SMART_MODEL)) == ""
+    assert think.stronger_model(_brain("gemini")) == ""                     # the default name is not on this provider
+    assert think.stronger_model(_brain("gemini", smart="gemini-pro-3")) == "gemini-pro-3"
+
+
+def test_a_failed_smart_model_never_breaks_the_turn():
+    class Down:
+        messages = property(lambda self: self)
+
+        def create(self, **kw):
+            raise TimeoutError
+
+    out = think.think_hard(_brain("anthropic", client=Down()), {"question": "plan my week"})
+    assert "could not answer" in out and think.think_hard(_brain("anthropic"), {"question": " "}) == "Give the question."

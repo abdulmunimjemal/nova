@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 
+from novakit import settings as settings_mod
 from novakit.settings import _flatten
 from novakit.ui.overlay.drawkit import intersects
 from novakit.voice.listen import hotkeys
@@ -123,10 +124,12 @@ LABELS = {
                       "menu command, is done on this Mac with no cloud call. off: the bigger model does it all."),
     "decider.learn": ("Learn what to hand over", "When a simple step was not what you wanted, the bigger model gets it next "
                       "time; what goes well is done on this Mac sooner. Off: the same limit for every step."),
+    "safety.block_remote_scripts": ("Block downloaded scripts", "On: Nova never runs a script fetched from the network "
+                                    "or a file macOS marked as downloaded, in any safety level. Only you can turn it off here."),
     "safety.remember_yes": ("Remember my yes", "A routine step you said yes to once runs next time without asking. "
                             "Say: ask me again before you submit that."),
     "user.name": ("Your name", "What Nova calls you. You can also say: call me Sam."),
-    "chat.style": ("Chat style", "How Nova talks when you are just chatting. Say it in your own words."),
+    "chat.style": ("Personality", "Who Nova is, how she feels and how she talks. Say it in your own words."),
     "web_search.enabled": ("Web search", "The model looks up current facts (news, weather, prices) and answers "
                            "by voice, without opening the browser."),
     "speech.act_early": ("Begin before I finish", "work: do each part of my request as I say it; what cannot be undone, "
@@ -207,22 +210,20 @@ LABELS = {
     "meetings.ignore_apps": ("Never a call", "Apps, separated by commas."),
     "meetings.max_cost_usd": ("Most a meeting may cost", "Dollars. 0: no limit."),
 }
-CHOICES = {   # known pickers; novakit/settings may add its own CHOICES dict, which wins
-    "updates.channel": ["stable", "beta"],
-    "decider.steps": ["off", "live"],
+RANGES = {    # (min, max, step) of a number's control; novakit/settings accepts all of each range
+    "stay_awake_min": (0.25, 30, 0.25),
+    "listening.active_idle_min": (0, 240, 1),
+    "hotkeys.tap_ms": (150, 1000, 10),
+    "meetings.keep_transcript_days": (0, 3650, 1),
+    "meetings.max_cost_usd": (0, 100, 0.25),
+    "meetings.brief_minutes": (1, 60, 1),
+    "history.keep_tasks": (10, 2000, 10),
+    "checks.busy_every_min": (5, 1440, 5),
+    "checks.other_every_min": (5, 1440, 5),
+    "checks.services_every_min": (5, 1440, 5),
 }
-RANGES = {    # (min, max, step, slider ends)
-    "stay_awake_min": (0.25, 30, 0.25, None),
-    "listening.active_idle_min": (0, 240, 1, None),
-    "hotkeys.tap_ms": (150, 1000, 10, None),
-    "meetings.keep_transcript_days": (0, 3650, 1, None),
-    "meetings.max_cost_usd": (0, 100, 0.25, None),
-    "meetings.brief_minutes": (1, 60, 1, None),
-    "history.keep_tasks": (10, 2000, 10, None),
-    "checks.busy_every_min": (5, 1440, 5, None),
-    "checks.other_every_min": (5, 1440, 5, None),
-    "checks.services_every_min": (5, 1440, 5, None),
-}
+
+
 def group_of(key: str) -> str:
     low = key.lower()
     for g, rx in GROUP_RULES:
@@ -259,16 +260,13 @@ def kind_of(key: str, default, choices) -> str:
 _TOKEN = re.compile(r"^[a-z0-9][a-z0-9_.+:-]*$")
 
 
-def probe_choices(settings_module, key: str, default) -> list | None:
+def probe_choices(key: str, default) -> list | None:
     """The allowed values of a text setting, read from its own validation message ("must be one of: a, b or c"),
     so pickers follow novakit/settings as it grows. None when the setting is free text."""
     if not isinstance(default, str):
         return None
-    fn = getattr(settings_module, "_validate", None)
-    if fn is None:
-        return None
     try:
-        _clean, err = fn(key, "zzq-not-a-choice")
+        _clean, err = settings_mod._validate(key, "zzq-not-a-choice")
     except Exception:
         return None
     m = re.search(r"must be (?:one of:? )?(.+?)\.?$", str(err or ""))
@@ -284,40 +282,22 @@ def probe_choices(settings_module, key: str, default) -> list | None:
     return items
 
 
-def prefs_schema(settings_module, values: dict) -> dict:
+def prefs_schema(values: dict) -> dict:
     """The settings with a plain name, as {key, group, label, help, kind, value, default, choices, min, max, step}, grouped."""
-    defaults = _flatten(getattr(settings_module, "DEFAULTS", {}) or {})
-    flat_values = _flatten(values or {})
-    extra_choices = getattr(settings_module, "CHOICES", {}) or {}
-    extra_ranges = getattr(settings_module, "RANGES", {}) or {}
-    extra_labels = getattr(settings_module, "LABELS", {}) or {}
+    flat_values = _flatten(values)
     by_group: dict[str, list] = {}
-    for key, default in defaults.items():
-        named = extra_labels.get(key) or LABELS.get(key)
-        if not named:
+    for key, default in _flatten(settings_mod.DEFAULTS).items():
+        if key not in LABELS:
             continue
-        choices = extra_choices.get(key) or CHOICES.get(key) or probe_choices(settings_module, key, default)
-        label, help_ = (named, "") if isinstance(named, str) else named
+        choices = probe_choices(key, default)
+        label, help_ = LABELS[key]
         item = {"key": key, "group": group_of(key), "label": label, "help": help_,
                 "kind": kind_of(key, default, choices), "value": flat_values.get(key, default),
                 "default": default, "choices": list(choices) if choices else None}
-        rng = extra_ranges.get(key) or RANGES.get(key)
-        if rng:
-            item["min"], item["max"] = rng[0], rng[1]
-            item["step"] = rng[2] if len(rng) > 2 else None
+        if key in RANGES:
+            item["min"], item["max"], item["step"] = RANGES[key]
         elif item["kind"] == "slider":
             item["min"], item["max"], item["step"] = 0, 1, 0.5
         by_group.setdefault(item["group"], []).append(item)
     groups = [{"id": g, "title": t, "about": a, "items": by_group[g]} for g, t, a in GROUPS if by_group.get(g)]
     return {"groups": groups}
-
-
-def nested_patch(key: str, value) -> dict:
-    """'brief.time' -> {'brief': {'time': value}} (what Settings.update and the sample settings both take)."""
-    parts = key.split(".")
-    out: dict = {}
-    node = out
-    for p in parts[:-1]:
-        node = node.setdefault(p, {})
-    node[parts[-1]] = value
-    return out

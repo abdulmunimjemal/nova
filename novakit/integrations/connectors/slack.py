@@ -14,7 +14,7 @@ import datetime as dt
 import logging
 import urllib.parse
 
-from ._common import HttpError, Lookup, http_json, load_config, read_token, short, to_epoch
+from ._common import HttpError, Lookup, http_json, iso_from_epoch, load_config, read_token, short, to_epoch
 
 log = logging.getLogger("nova.connectors.slack")
 
@@ -39,7 +39,9 @@ SETUP_STEPS = (
 
 
 class SlackError(Exception):
-    pass
+    def __init__(self, message: str, slow_down: bool = False):
+        super().__init__(message)
+        self.slow_down = slow_down               # Slack's rate limit: further calls now fail too
 
 
 def _call(token: str, method: str, **params) -> dict:
@@ -49,7 +51,7 @@ def _call(token: str, method: str, **params) -> dict:
         res = http_json("GET", url, headers={"Authorization": f"Bearer {token}"})
     except HttpError as e:
         if e.status == 429:
-            raise SlackError("Slack asked me to slow down; I'll try again on the next check.")
+            raise SlackError("Slack asked me to slow down; I'll try again on the next check.", slow_down=True)
         raise SlackError(f"Couldn't reach Slack ({e.message}).")
     if not res.get("ok"):
         err = res.get("error", "unknown_error")
@@ -63,11 +65,6 @@ def _call(token: str, method: str, **params) -> dict:
             raise SlackError("That Slack token is a bot token. Nova needs the User OAuth Token (xoxp-).")
         raise SlackError(f"Slack said: {err}")
     return res
-
-
-def _limits() -> dict:
-    cfg = load_config().get("slack") or {}
-    return {"max_dm_channels": int(cfg.get("max_dm_channels", MAX_DM_CHANNELS))}
 
 
 def configured() -> bool:
@@ -89,11 +86,8 @@ def status() -> str:
     return "ok"
 
 
-def _ts_iso(ts: str) -> str:
-    try:
-        return dt.datetime.fromtimestamp(float(ts), dt.timezone.utc).isoformat()
-    except (TypeError, ValueError):
-        return ""
+def _channel(ch: dict) -> str:
+    return f"#{ch['name']}" if ch.get("name") and not ch.get("is_im") else "DM"
 
 
 class _Names:
@@ -124,8 +118,8 @@ def search(words: str, limit: int = 8) -> list[dict]:
     for m in ((res.get("messages") or {}).get("matches") or [])[:limit]:
         ch = m.get("channel") or {}
         out.append({"id": f"{ch.get('id', '')}:{m.get('ts', '')}",
-                    "title": f"#{ch['name']}" if ch.get("name") and not ch.get("is_im") else "Direct message",
-                    "who": m.get("username") or "", "when": _ts_iso(m.get("ts", "")), "text": m.get("text", ""),
+                    "title": _channel(ch),
+                    "who": m.get("username") or "", "when": iso_from_epoch(m.get("ts", "")), "text": m.get("text", ""),
                     "link": m.get("permalink", "")})
     return out
 
@@ -162,9 +156,9 @@ def digest_since(since_iso) -> list[dict]:
             key = f"{ch.get('id', '')}:{ts}"
             items[key] = {
                 "source": "slack", "account": team, "id": key, "kind": "mention",
-                "channel": ("#" + ch["name"]) if ch.get("name") and not ch.get("is_im") else "DM",
+                "channel": _channel(ch),
                 "from": m.get("username") or names(m.get("user", "")),
-                "text": short(m.get("text", ""), 300), "ts": _ts_iso(ts), "link": m.get("permalink", ""),
+                "text": short(m.get("text", ""), 300), "ts": iso_from_epoch(ts), "link": m.get("permalink", ""),
             }
     except SlackError as e:
         log.warning("slack mentions failed: %s", e)
@@ -174,13 +168,14 @@ def digest_since(since_iso) -> list[dict]:
         convs = _call(token, "conversations.list", types="im,mpim", exclude_archived="true",
                       limit=200).get("channels") or []
         convs.sort(key=lambda c: c.get("updated") or c.get("created") or 0, reverse=True)
-        for c in convs[: _limits()["max_dm_channels"]]:
+        most = int((load_config().get("slack") or {}).get("max_dm_channels", MAX_DM_CHANNELS))
+        for c in convs[:most]:
             try:
                 hist = _call(token, "conversations.history", channel=c["id"], oldest=f"{since:.6f}",
                              limit=MAX_PER_CHANNEL)
             except SlackError as e:
                 log.warning("slack history failed for one DM: %s", e)
-                if "slow down" in str(e):
+                if e.slow_down:
                     break
                 continue
             for m in hist.get("messages") or []:
@@ -193,7 +188,7 @@ def digest_since(since_iso) -> list[dict]:
                 items[key] = {
                     "source": "slack", "account": team, "id": key, "kind": "dm",
                     "channel": label, "from": m.get("username") or names(m.get("user", "")),
-                    "text": short(m.get("text", ""), 300), "ts": _ts_iso(ts), "link": "",
+                    "text": short(m.get("text", ""), 300), "ts": iso_from_epoch(ts), "link": "",
                 }
     except SlackError as e:
         log.warning("slack DMs failed: %s", e)

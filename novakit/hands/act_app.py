@@ -6,17 +6,17 @@ import re
 import time
 
 from novakit.hands import act_pixels
+from novakit.hands import actgrammar
 from novakit.hands import apps
 from novakit.hands import axact
 from novakit.hands import axmenu
 from novakit.hands import axpost
 from novakit.hands import axread
 from novakit.hands import axtable
-from novakit.hands import inputs
 from novakit.hands import opener
 from novakit.hands import webpage
 from novakit.hands import windows
-from novakit.hands.act_state import NEXT, ActRun, Step, centre
+from novakit.hands.act_state import NEXT, SHORT_WAIT_S, ActRun, Step, centre
 
 
 # ------------------------------------------------------------------ steps that name their own target
@@ -172,7 +172,7 @@ def focus(run: ActRun, step: Step) -> str | None:
     run.hands.barrier()
     if run.dry:
         return run.next(f"would focus {step.target}")
-    run.log.append(f"focused {step.target}" if axact.focus(step.target) else f"could not focus {step.target}")
+    run.log.append(f"focused {step.target}") if axact.focus(step.target) else run.miss(f"could not focus {step.target}")
     return None
 
 
@@ -181,7 +181,7 @@ def menu(run: ActRun, step: Step) -> str | None:
     run.hands.barrier()
     if run.dry:
         return run.next(f"would open the menu of {step.target}")
-    run.log.append("menu opened" if axact.show_menu(step.target) else f"no menu on {step.target}")
+    run.log.append("menu opened") if axact.show_menu(step.target) else run.miss(f"no menu on {step.target}")
     return None
 
 
@@ -190,7 +190,7 @@ def scroll(run: ActRun, step: Step) -> str | None:
     target, direction, amount = step.target, step.get("direction", "down"), int(step.get("amount") or 3)
     if run.dry:
         return run.next(f"would scroll {direction}")
-    if not target and apps.is_browser(apps.front_app().get("name", "")) and webpage.web_js_allowed():
+    if not target and webpage.in_front() and webpage.web_js_allowed():
         run.log.extend(webpage.web_act([{"do": "scroll", "direction": direction, "amount": amount}]))   # says if it moved
         return NEXT
     if not (target and axact.scroll_element(target, direction, amount)):
@@ -211,10 +211,17 @@ def window(run: ActRun, step: Step) -> str | None:
     pid = (apps.app_pid(run.app) if run.app else None) or run.work_pid or apps.front_app().get("pid")
     if run.dry:
         return run.next(f"would place the window: {step.get('how') or 'move'}")
-    run.log.append(windows.window_place(pid, str(step.get("how") or ""), step.get("x"), step.get("y"), step.get("w"),
-                                        step.get("h"), str(step.get("display") or "")))
+    ok, said = windows.place(pid, str(step.get("how") or ""), step.get("x"), step.get("y"), step.get("w"),
+                             step.get("h"), str(step.get("display") or ""))
+    run.log.append(said) if ok else run.miss(said)
     return None
 
 
 def wait(run: ActRun, step: Step) -> None:
-    run.hands._sleep(min(float(step.get("ms") or 500), inputs.MAX_WAIT_MS) / 1000, run.t_mark)
+    """Up to the time asked. After a step that changed something, it ends as soon as the screen has answered and gone
+    still; a long wait (a download, a timer), or one where nothing can watch the screen, is waited out in full."""
+    s = min(float(step.get("ms") or 500), actgrammar.MAX_WAIT_MS) / 1000
+    if run.acted_at is not None and s <= SHORT_WAIT_S:
+        run.until_still(react_s=s, cap_s=s, blind_s=s)
+    else:
+        run.hands._sleep(s, run.t_mark)

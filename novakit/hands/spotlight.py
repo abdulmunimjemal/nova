@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import subprocess
 
 HOME = os.path.expanduser("~")
@@ -21,6 +22,13 @@ def _kind(p: str) -> str:
     return "folder" if os.path.isdir(p) else "file"
 
 
+def _hidden(p: str) -> bool:
+    try:
+        return bool(os.lstat(p).st_flags & stat.UF_HIDDEN)
+    except (OSError, AttributeError):
+        return False
+
+
 def find(query: str, limit: int = 8) -> list[dict]:
     q = " ".join(str(query).split())
     if not q:
@@ -34,9 +42,9 @@ def find(query: str, limit: int = 8) -> list[dict]:
     for p in out.splitlines()[:3000]:
         if _SKIP.search(p) or "/." in p.replace(HOME, ""):
             continue
-        name = os.path.basename(p)
-        if name.startswith("~$"):            # Office's lock file next to an open document, never the document
+        if _hidden(p):                       # what the Finder hides (an app's lock file next to an open document)
             continue
+        name = os.path.basename(p)
         stem = re.sub(r"\.(app|appex|prefPane)$", "", name).lower()
         k = _kind(p)
         score = (100 if stem == ql else 60 if stem.startswith(ql) else 30)

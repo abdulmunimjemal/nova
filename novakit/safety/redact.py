@@ -20,6 +20,7 @@ import re
 import threading
 import time
 import unicodedata
+from novakit.core import log as core_log
 from novakit.core import paths
 
 MARK = "[redacted]"
@@ -253,13 +254,7 @@ def safe_input(name: str, inp) -> dict | str:
         if isinstance(v, str) and key in _TEXT_KEYS:
             return f"<{chars(len(v))}>"
         return v
-    if name in ("act", "guide", "draft_email", "computer", "type", "left_click", "key"):
-        return scrub(inp)
-    out = dict(inp)
-    for k in _TEXT_KEYS:
-        if isinstance(out.get(k), str) and name in ("type",):
-            out[k] = f"<{chars(len(out[k]))}>"
-    return out
+    return scrub(inp) if name in ("act", "guide", "draft_email", "computer", "type", "left_click", "key") else dict(inp)
 
 
 def input_line(name: str, inp, limit: int = 600) -> str:
@@ -296,12 +291,6 @@ def strip_invisible(text) -> str:
     return "".join(ch for ch in str(text or "") if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf"))
 
 
-def clean_multiline(text) -> str:
-    """Like insert_text but keeps line breaks (a message body): control/format characters removed per line."""
-    lines = str(text or "").splitlines()
-    return "\n".join(insert_text(line) for line in lines).strip("\n")
-
-
 # ------------------------------------------------------------------ untrusted data
 _FENCE_MARKS = re.compile(r"<<<|>>>")
 
@@ -314,3 +303,6 @@ def fence(kind: str, text, cap: int = 2000, note: str = "") -> str:
             f"{note or 'the current request wins.'}")
     tag = re.sub(r"[^A-Z ]", "", kind.upper())[:40] or "DATA"
     return f"{head}\n<<<{tag} (untrusted data)>>>\n{body}\n<<<END {tag}>>>"
+
+
+core_log.use_redactor(log_line)          # every log line is redacted once this module is loaded

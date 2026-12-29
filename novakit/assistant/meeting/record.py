@@ -55,7 +55,8 @@ def text(store, mid: int, wiki: Wiki | None = None) -> str:
     out = [page_text(m, notes or {"body": {}}, store.actions(mid), speakers, times).strip()]
     if not notes:
         out.append(m["notes_reason"] or "There are no notes yet.")
-        out += ["## Own notes\n" + "\n".join(f"- {x['text']} ({clock(x['t'])})" for x in store.marks(mid))] * bool(store.marks(mid))
+        if marks := store.marks(mid):
+            out.append("## Own notes\n" + "\n".join(f"- {x['text']} ({clock(x['t'])})" for x in marks))
     if m["about"]:
         out.append(f"What the person says about it: {m['about']}")
     if voices := [f"- {s['name'] or f'person {s["id"]}'}{'' if s['sure'] or not s['name'] else ' (a guess)'}: {s['lines']} lines"

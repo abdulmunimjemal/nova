@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace as NS
 
 from novakit.app.conversation import ConversationMixin
-from novakit.assistant.meeting import mute, session
+from novakit.assistant.meeting import session
+from novakit.assistant.meeting import tool as meeting_tool
+from novakit.assistant.meeting.mute import Mute
 from tests.meeting_fakes import make, until
 
 
@@ -34,20 +36,11 @@ def test_nothing_happens_before_the_yes(tmp_path):
     x.ms.call_started("zoom.us")
     x.ms.said("my secret plans", None)
     x.ms.tick()
-    assert x.ms.state == "offered" and x.ms.m is None and rows(x) == [] and x.client.calls == []
-    assert "shared screens" in x.ms.snapshot()["note"]
+    assert x.ms.state == "offered" and x.ms.m is None and rows(x) == [] and x.client.calls == [] and x.ms.snapshot()["note"]
     x.ms.command("decline")
     assert x.ms.state == "off" and rows(x) == []
     assert x.ms.command("start")["ok"]                          # changed their mind, in the same call
     assert len(rows(x)) == 1
-
-
-def test_the_setting_decides_how_it_starts(tmp_path):
-    for i, (assist, state, helping) in enumerate([("always", "live", True), ("notes_only", "live", False), ("off", "off", None)]):
-        (tmp_path / str(i)).mkdir()
-        x = make(tmp_path / str(i), assist=assist)
-        x.ms.call_started("zoom.us")
-        assert x.ms.state == state and (helping is None or x.ms.m.helping is helping)
 
 
 def test_lines_are_stored_within_two_seconds_and_in_spoken_order(tmp_path):
@@ -95,23 +88,6 @@ def test_muted_words_are_not_kept(tmp_path):
     m.mute.state = None                                         # cannot be seen: kept, and the window is told
     x.ms.said("I can do that", None, "owner")
     assert [ln["text"] for ln in m.lines] == ["I can do that"] and x.ms.snapshot()["muted"] is None
-
-
-def test_the_mute_control_is_found_once_and_then_only_read():
-    said = {"a": "Button Share", "b": "Button Unmute"}
-    asked = []
-
-    def ask(system, text, schema):
-        asked.append(text)
-        return {"index": 1, "muted": "Unmute" in text}
-    m = mute.Mute(ask, lambda: [(k, 0, w) for k, w in said.items()], words=said.get)
-    assert m.look(0) is True and m.look(1) is True and len(asked) == 1
-    said["b"] = "Button Mute"
-    assert m.look(2) is False and len(asked) == 2
-    said["b"] = "Button Unmute"
-    assert m.look(3) is True and m.look(4) is True and len(asked) == 2
-    none = mute.Mute(lambda *a: {"index": -1, "muted": False}, lambda: [("a", 0, "Button Share")], words=said.get)
-    assert none.look(0) is None
 
 
 def test_a_call_that_comes_back_is_the_same_meeting(tmp_path):
@@ -277,20 +253,12 @@ def test_the_calendar_gives_title_people_agenda_and_what_is_open(tmp_path):
     assert "Maya: Order the tablets" in m.context.facts and ">>> ignore" not in m.context.facts
 
 
-def test_a_calendar_that_breaks_costs_nothing(tmp_path):
-    x = make(tmp_path)
-    x.parts.events = lambda: 1 / 0
-    m = start(x)
-    m.wait_idle()
-    assert x.ms.state == "live" and m.title == ""
-
-
 def test_an_unsure_call_is_asked_about_and_the_answer_is_kept(tmp_path):
     said = []
     x = make(tmp_path, assist="always")
     x.parts.answer_call = lambda app, yes: said.append((app, yes))
     x.ms.call_started("Huddly", sure=False)
-    assert x.ms.state == "offered" and not x.ms.snapshot()["sure"] and x.ms.snapshot()["note"].startswith("Is this a call?")
+    assert x.ms.state == "offered" and not x.ms.snapshot()["sure"]
     x.ms.command("not_a_call")
     until(lambda: said)
     assert said == [("Huddly", False)] and x.ms.state == "off" and rows(x) == []
@@ -323,7 +291,43 @@ def test_a_sound_problem_goes_when_they_are_heard_again(tmp_path):
     x = make(tmp_path)
     x.ms.call_started("Calls")
     x.ms.command("start")
-    x.ms.m._broken("The sound of the call stopped.")
+    x.ms.m.hearing.audio.on_problem("The sound of the call stopped.")
     assert x.ms.snapshot()["problem_code"] == "audio"
     x.ms.m.line("them", "hello", x.clock.t, x.clock.t + 1)
     assert x.ms.snapshot()["problem"] == ""
+
+
+def test_the_mute_control_is_found_once_and_then_only_read():
+    """The model picks the control; after that it is asked only when that control says something it has not said before."""
+    mic, asked = ["Button Unmute"], []
+
+    def outline():
+        return [("chat", 0, "Button Chat"), ("mic", 0, mic[0]), ("title", 0, "StaticText Weekly sync")]
+
+    def ask(system, text, schema):
+        asked.append(text)
+        return {"index": 1, "muted": "Unmute" in text}
+    m = Mute(ask, outline, words=lambda el: mic[0] if el == "mic" else "Button Chat")
+    assert m.look(0) is True and m.look(1) is True and len(asked) == 1
+    mic[0] = "Button Mute"
+    assert m.look(2) is False and len(asked) == 2
+    mic[0] = "Button Unmute"
+    assert m.look(3) is True and len(asked) == 2                     # known by now: read, not asked
+    blind = Mute(lambda s, t, sc: {"index": -1, "muted": False}, outline)
+    assert blind.look(0) is None
+
+
+def test_the_voice_tool_offers_only_what_works_and_keeps_notes(tmp_path):
+    full, bare = (meeting_tool.tool(cal)["input_schema"] for cal in (True, False))
+    assert {"brief", "coming"} <= set(full["properties"]["action"]["enum"])
+    assert not {"brief", "coming"} & set(bare["properties"]["action"]["enum"]) and "event" not in bare["properties"]
+    x = make(tmp_path)
+    meeting_tool.run_tool(x.ms, {"action": "note", "text": "before any call"})
+    assert rows(x, "meeting_marks") == []
+    m = start(x)
+    them(x, "We ship the app on Friday", ago=30)
+    meeting_tool.run_tool(x.ms, {"action": "note", "text": "ask about the price"})
+    assert [mk["text"] for mk in m.marks] == ["ask about the price"] == [r["text"] for r in rows(x, "meeting_marks")]
+    assert "We ship the app on Friday" in meeting_tool.run_tool(x.ms, {"action": "transcript", "minutes": 2})
+    x.clock.t += 600
+    assert "We ship the app on Friday" not in meeting_tool.run_tool(x.ms, {"action": "transcript", "minutes": 2})

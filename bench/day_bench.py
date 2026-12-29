@@ -77,11 +77,11 @@ if __name__ == "__main__":
     TASKS = [(n, u.replace(P, base), t, c, e, m) for n, u, t, c, e, m in TASKS]
     orig = web_bench.run_task
 
-    def run_task(brain, cdp, name, url, task, check, mr=12, extra=None):
+    def run_task(brain, cdp, name, url, task, check, mr=12, extra=None, **kw):
         if name == "read-page":
             cdp.goto(url)
             _hn_top["t"] = cdp.js("document.querySelector('.titleline a').textContent")
-        return orig(brain, cdp, name, url, task, check, mr, extra)
+        return orig(brain, cdp, name, url, task, check, mr, extra, **kw)
     web_bench.run_task = run_task
     out = os.environ.get("BENCH_OUT") or os.path.join(HERE, "results",
                                                       f"day-{os.environ.get('NOVA_MODEL', 'claude-opus-5-5')}.json")

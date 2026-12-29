@@ -3,7 +3,7 @@
 Ported from Freefall (FreefallCore/OpenTarget.swift and FreefallClient/Executor.swift open(),
 MIT, github.com/walidboulanouar/freefall):
 
-- a name resolves to a well-known folder ("downloads", "desktop"), an existing plain folder
+- a name resolves to a folder in the home folder or at the top of the disk ("downloads", "applications"), an existing plain folder
   path, an .app in the usual application folders (case ignored), a running app, or an
   installed app by a translated name (appnames.py). Never a file, a package or a program path.
 - links: only http, https and mailto; any other scheme is refused, never looked up as an app.
@@ -27,9 +27,6 @@ from novakit.hands import apps
 
 TIMEOUT = 5.0
 MAX_CHARS = 200
-FOLDERS = {"home": "", "home folder": "", "desktop": "Desktop", "documents": "Documents", "downloads": "Downloads",
-           "pictures": "Pictures", "music": "Music", "movies": "Movies", "public": "Public",
-           "applications": "/Applications"}
 
 
 class LinkError(ValueError):
@@ -77,15 +74,16 @@ def resolve(name: str, home: str | None = None, is_folder=None, listdir=None) ->
     if n.startswith("/") or n == "~" or n.startswith("~/"):
         path = os.path.normpath(home + n[1:] if n.startswith("~") else n)
         return ("folder", path) if is_folder(path) else None
-    low = n.lower()
-    low = re.sub(r"\s+folder$", "", low) if low not in FOLDERS else low
-    if low in FOLDERS:
-        sub = FOLDERS[low]
-        path = sub if sub.startswith("/") else (home if not sub else os.path.join(home, sub))
-        if is_folder(path):
-            return ("folder", path)
     if "/" in n:
         return None
+    low = n.lower()
+    for d in (home, "/"):                # a folder the user keeps by name: Downloads, Documents, Applications
+        try:
+            hit = next((e for e in listdir(d) if e.lower() == low and is_folder(os.path.join(d, e))), None)
+        except OSError:
+            hit = None
+        if hit:
+            return ("folder", os.path.join(d, hit))
     want = low if low.endswith(".app") else low + ".app"
     for d in appnames.app_directories(home):
         try:

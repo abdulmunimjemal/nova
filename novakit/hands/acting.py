@@ -2,11 +2,14 @@
 computer actions, and the screen and where-now tools."""
 
 import json
-import re
 import threading
 import time
 from novakit.brain.decide import decide as decide_mod
+from novakit.agent import policy
+from novakit.hands import act_result
+from novakit.hands import reflex
 from novakit.hands import computer
+from novakit.hands import displays
 from novakit.hands import pointer as pointer_mod  # the pointer lane: a grounding model clicks a described target
 from novakit.safety import loaded as safety
 from novakit.hands import axread
@@ -16,7 +19,15 @@ from novakit.core.log import log
 from novakit.hands.displays import screenshot_jpeg
 from novakit.core import user as user_profile
 from novakit.hands import actgrammar
+from novakit.hands import actgrammar_space as AGS
 from novakit.hands import wire as handswire
+
+
+def step_line(st: dict) -> str:
+    """One recorded step in words, for the fast model's judgment of what keeping it would keep."""
+    target = (st.get("target") or {}).get("label") or st.get("path") or ""
+    what = "a secret field" if st.get("secret") else repr(st["text"]) if "text" in st else ""
+    return " ".join(x for x in (str(st.get("do") or ""), repr(target) if target else "", what) if x)
 
 
 class BrainHandsMixin:
@@ -75,58 +86,33 @@ class BrainHandsMixin:
         return out
 
     def run_act(self, inp):
-        if not self.turn_from_user:
-            return f"Refused: this turn did not come from {user_profile.name()}."
+        inp = AGS.with_then(inp)
         no = self.wiring.refuses("act", inp) if getattr(self, "wiring", None) else None
         if no:
-            return no                                   # guide mode never acts
+            return act_result.note("refused", no)       # guide mode never acts
         handswire.wire(self)                      # hands settings, kill switch, look image (novakit/hands/wire.py)
-        for st in (inp.get("steps") if isinstance(inp.get("steps"), list) else []):
-            if isinstance(st, dict):
-                st.pop("approved", None)          # only a spoken yes approves, never the model
         raw = inp.get("steps") if isinstance(inp.get("steps"), list) else []
         lined = [st for st in raw if isinstance(st, dict) and str(st.get("do") or "") == "draw"
                  and st.get("lines") and not st.get("strokes")]
         if lined:                                 # the draw tool's lines written inside act: they used to vanish
-            w = getattr(self, "wiring", None)
-            if len(lined) == len(raw) and w is not None and getattr(w, "drawer", None) is not None:
-                lines = [str(x) for st in lined for x in (st.get("lines") if isinstance(st.get("lines"), list)
-                                                          else [st.get("lines")])]
-                return w.drawer.run(lines, turn=self.user_turns, in_app=True)
-            return ("Nothing ran: a draw step in act takes id and strokes: [[[x,y],[x,y],...], ...] with points as "
-                    "fractions of that element (0,0 top-left, 1,1 bottom-right), for example {do: draw, id: w3, "
-                    "strokes: [[[0.05,0.05],[0.95,0.95]], [[0.95,0.05],[0.05,0.95]]]}. Lines like 'stroke x y x y' "
-                    "go to the draw tool with in_app true. Send the batch again.")
+            return _draw_lines_in_act(getattr(self, "wiring", None), self.user_turns, raw, lined)
         steps, bad = actgrammar.normalize(inp.get("steps") or [])   # lenient verbs, fields and plain lines
         if bad:
-            return "Nothing ran: " + "; ".join(bad) + ". Fix those steps and send the batch again."
+            return act_result.note("not_run", "Nothing ran: " + "; ".join(bad) + ". Fix those steps and send the batch again.")
         if not steps:
-            return "steps must be a list of step objects or command lines."
+            return act_result.note("not_run", "steps must be a list of step objects or command lines.")
         for st in steps:
-            if isinstance(st, dict):
-                st.pop("approved", None)          # only a spoken yes approves, never the model
-        keys = [safety.approvals.step_key(st) if safety.ok and isinstance(st, dict) else "" for st in steps]
+            st.pop("approved", None)              # only a spoken yes approves, never the model
+        keys = [safety.approvals.step_key(st) if safety.ok else "" for st in steps]
         yes = self._take_yes([k for k in keys if k])
         if yes:
             steps[keys.index(yes)]["approved"] = True      # that one step, once
         cut = ""
         if safety.ok:
             steps, cut = safety.drawing.limit_strokes(steps)
-            draws = [st for st in steps if isinstance(st, dict) and str(st.get("do") or "") in ("draw", "drag")
-                     and not st.get("approved")]
-            if draws:
-                try:
-                    found = self._describe_ids([str(st.get("id") or "") for st in draws] +
-                                               [str(st.get("to") or "") for st in draws if st.get("to")])
-                except Exception:
-                    found = {}
-                for st in draws:
-                    el = found.get(str(st.get("to") or "")) if st.get("to") else found.get(str(st.get("id") or ""))
-                    why = safety.drawing.signature_step(st, el)
-                    if why:                       # signing always asks, even with confirmations off
-                        self._ask_yes(safety.approvals.step_key(st), why)
-                        return (f"Needs a spoken yes from {user_profile.name()}: {why}. Nothing ran. Ask whether they want you to "
-                                f"sign for them; only after a clear yes, call act again with the same steps.")
+            asked = _signing_asked(steps, lambda ids: self._describe_ids(ids), lambda key, why: self._ask_yes(key, why))
+            if asked:
+                return asked
         self.overlay.state("acting")
         if self.guide is not None:
             self.guide.stop()
@@ -140,33 +126,24 @@ class BrainHandsMixin:
                             self.rec = None
                             break
             out = self.fast.act(steps, app=str(inp.get("app") or ""))
-            if cut and isinstance(out, str):
-                out = out.replace("\n\nNow:\n", f"; {cut}\n\nNow:\n", 1) if "\n\nNow:\n" in out else f"{out}\n{cut}"
-            if isinstance(out, str) and out.startswith("Stopped"):
+            repeats = getattr(self, "_repeats", None) or reflex.Repeats()
+            self._repeats = repeats
+            said = repeats.note(steps, not out.failed)      # call after call on one quick click: react exists
+            if said:
+                out = out.with_line(said)
+            if cut:
+                out = out.with_cut(cut)
+            if out.status == "stopped":
                 self.drop_approval("the task stopped")
-            if isinstance(out, str) and "\n\nNow:\n" in out:
-                self.last_view = out.split("\n\nNow:\n", 1)[1]
-            if isinstance(out, str) and (out.startswith("Stopped") or re.search(
-                    r"could not|CHECK FAILED|instead of what I typed|refused", out.split("Now:")[0], re.I)):
+            if out.view is not None:
+                self.last_view = out.view
+            if out.failed:
                 self.rec_failed = True
             return out
         except computer.NeedsApproval as e:
-            step = getattr(e, "step", None)
-            i = safety.approvals.match_step(steps, step) if safety.ok else None
-            if i is not None:
-                step = steps[i]                   # the step as the model wrote it: the same step again matches
-            key = safety.approvals.step_key(step) if safety.ok and i is not None else ""
-            if not key:
-                return (f"Needs a spoken yes from {user_profile.name()}: {e}. That step cannot be approved as it is; do it "
-                        "another way or ask them to do it.")
-            self._ask_yes(key, str(e))
-            shown = json.dumps({k: v for k, v in step.items() if k != "approved"}, ensure_ascii=False)[:300]
-            return (f"Needs a spoken yes from {user_profile.name()}: {e}. The steps before it in this call already ran; this one "
-                    f"did not: {shown}. Ask in one short question. A clear yes in their next words, within a minute, "
-                    "approves this one step once: then call act again starting with exactly that step. Anything "
-                    "else, silence or a stop means no.")
+            return _needs_yes(e, steps, lambda key, why: self._ask_yes(key, why))
         except computer.ActionError as e:
-            return str(e)
+            return act_result.note("failed", str(e))
 
     def run_guide(self, inp):
         a = str(inp.get("action") or "start")
@@ -186,7 +163,8 @@ class BrainHandsMixin:
                 steps = json.loads(steps)
             except ValueError:
                 return "steps must be a list."
-        return self.guide.start(steps, str(inp.get("done_say") or "That's it."))
+        done_say = str(inp["done_say"]) if "done_say" in inp else "That's it."
+        return self.guide.start(steps, done_say, quiet=bool(inp.get("quiet")))
 
     def _last_reply_text(self) -> str:
         """The text of the model's last reply in this conversation (empty when there is none)."""
@@ -213,16 +191,23 @@ class BrainHandsMixin:
         rec, self.rec = self.rec, None
         if rec is None or not rec.steps or not ok or self.rec_failed:
             return None
-        text = f"Task: {rec.request}\nThe assistant's closing reply: {self._last_reply_text()[:800]}"
+        text = (f"Task: {rec.request}\nSteps: " + "; ".join(map(step_line, rec.steps))[:800]
+                + f"\nThe assistant's closing reply: {self._last_reply_text()[:800]}")
         view = self.last_view or None
 
         def learn():
-            got = decide_mod.ask(self.decider, [decide_mod.one_action(), decide_mod.gives_up()], text=text, log=log)
+            got = decide_mod.ask(self.decider, [decide_mod.question("one_action"), decide_mod.question("gives_up"), decide_mod.question("keeps_secret"),
+                                                decide_mod.question("lasting_task")], text=text, log=log)
             p = {a.name: a.probability for a in got or []}
-            if p.get("one_action") is None or p["one_action"] < 0.5 or p.get("gives_up") is None or p["gives_up"] >= 0.5:
+            if any(p.get(k) is None for k in ("one_action", "gives_up", "keeps_secret", "lasting_task")):
+                return          # without the model's word nothing is kept
+            if p["one_action"] < 0.5 or p["gives_up"] >= 0.5:
                 return          # an answer, a long task or a failed try: replaying its clicks would only say "Done."
+            if p["keeps_secret"] >= 0.5:
+                return          # a routine that would keep a secret of theirs: never kept, whatever the words
+            lasting = p["lasting_task"] >= 0.5    # sends, pays or deletes: the commit is left to them
             try:
-                if rec.finish(True, final_view=view):
+                if rec.finish(True, final_view=view, lasting=lasting):
                     log("  (learned this task: next time it replays instantly)")
             except Exception:
                 pass
@@ -245,8 +230,8 @@ class BrainHandsMixin:
         log(f"  [do] {b.name} {json.dumps(inp)[:100]}")
         state["last"] = b.name
         try:
-            if b.name not in ("screenshot", "zoom", "cursor_position", "wait") and not self.turn_from_user:
-                raise computer.ActionError(f"Refused: this turn did not come from {user_profile.name()}.")
+            if not policy.POLICY.allows_effect("read" if b.name in policy.COMPUTER_READS else "act", self.turn):
+                raise computer.ActionError(policy.refusal())
             key = safety.approvals.action_key(b.name, inp) if safety.ok else ""
             # A clear spoken yes to exactly this action covers its ask, once; blocks still hold.
             self._yes_once = bool(key and self._take_yes([key]))
@@ -300,7 +285,7 @@ class BrainHandsMixin:
         text = f"Front app: {fw.get('app', '?')}" + (f", window {fw['title']!r}" if fw.get("title") else "") + "." + note
         out = [{"type": "text", "text": text}]
         if always_shot:
-            out.append(computer._image_block(self.computer.screenshot()))
+            out.append(displays.image_block(self.computer.screenshot()))
         return out
 
     def screen(self, display_index=None) -> bytes | None:
@@ -315,3 +300,55 @@ class BrainHandsMixin:
         if jpeg:
             return jpeg
         return screenshot_jpeg()
+
+
+def _draw_lines_in_act(w, user_turns, raw: list, lined: list):
+    """The draw tool's lines written inside act: drawn when they are all there is, else explained."""
+    if len(lined) == len(raw) and w is not None and getattr(w, "drawer", None) is not None:
+        lines = [str(x) for st in lined for x in (st.get("lines") if isinstance(st.get("lines"), list)
+                                                  else [st.get("lines")])]
+        return act_result.note("drawn", str(w.drawer.run(lines, turn=user_turns, in_app=True)))
+    return act_result.note("not_run", "Nothing ran: a draw step in act takes id and strokes: [[[x,y],[x,y],...], ...] with points as "
+            "fractions of that element (0,0 top-left, 1,1 bottom-right), for example {do: draw, id: w3, "
+            "strokes: [[[0.05,0.05],[0.95,0.95]], [[0.95,0.05],[0.05,0.95]]]}. Lines like 'stroke x y x y' "
+            "go to the draw tool with in_app true. Send the batch again.")
+
+
+def _signing_asked(steps: list, describe_ids, ask_yes):
+    """A draw or drag that would sign for the person always asks (even with confirmations off): the note to
+    return, or None when no step does."""
+    draws = [st for st in steps if isinstance(st, dict) and str(st.get("do") or "") in ("draw", "drag")
+             and not st.get("approved")]
+    if draws:
+        try:
+            found = describe_ids([str(st.get("id") or "") for st in draws] +
+                                       [str(st.get("to") or "") for st in draws if st.get("to")])
+        except Exception:
+            found = {}
+        for st in draws:
+            el = found.get(str(st.get("to") or "")) if st.get("to") else found.get(str(st.get("id") or ""))
+            why = safety.drawing.signature_step(st, el)
+            if why:                       # signing always asks, even with confirmations off
+                ask_yes(safety.approvals.step_key(st), why)
+                return act_result.note("needs_yes", f"Needs a spoken yes from {user_profile.name()}: {why}. Nothing ran. "
+                                       "Ask whether they want you to sign for them; only after a clear yes, call "
+                                       "act again with the same steps.")
+    return None
+
+
+def _needs_yes(e, steps: list, ask_yes):
+    """A step that needs a spoken yes: ask for it and tell the model how to go on."""
+    step = getattr(e, "step", None)
+    i = safety.approvals.match_step(steps, step) if safety.ok else None
+    if i is not None:
+        step = steps[i]                   # the step as the model wrote it: the same step again matches
+    key = safety.approvals.step_key(step) if safety.ok and i is not None else ""
+    if not key:
+        return act_result.note("needs_yes", f"Needs a spoken yes from {user_profile.name()}: {e}. That step cannot "
+                               "be approved as it is; do it another way or ask them to do it.")
+    ask_yes(key, str(e))
+    shown = json.dumps({k: v for k, v in step.items() if k != "approved"}, ensure_ascii=False)[:300]
+    return act_result.note("needs_yes", f"Needs a spoken yes from {user_profile.name()}: {e}. The steps before it in "
+                           f"this call already ran; this one did not: {shown}. Ask in one short question. A clear "
+                           "yes in their next words, within a minute, approves this one step once: then call act "
+                           "again starting with exactly that step. Anything else, silence or a stop means no.")

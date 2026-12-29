@@ -6,7 +6,9 @@ just ask a question, is it awake) goes in the suffix, after the cached part. ben
 this prompt on this Mac.
 
 What the answer may do on its own (the rest of Nova decides everything else, as before):
-- an utterance without the wake word that is surely "other" is dropped before the cloud check.
+- an utterance without the wake word that is surely "other" is dropped before the cloud check;
+- one that is surely not "other" (decider.intent_accept) goes on without the cloud check, so only the unsure ones
+  wait for it (about 70 ms against about 860 ms).
 Stops, yes and no are decided in novakit/brain/decide/orders.py; here they only go to the log.
 The pure rules here are tested without a model.
 """
@@ -16,9 +18,8 @@ import re
 
 LETTERS = ("A", "B", "C", "D", "E", "F", "G")
 NAMES = ("stop", "yes", "no", "sleep", "command", "question", "other")
-BY_LETTER = dict(zip(LETTERS, NAMES))
-MODES = ("off", "shadow", "live")
 OTHER_DROP_P = 0.8            # "other" drops an utterance only this sure
+ACCEPT_P = 0.95               # an utterance is for Nova without the cloud check only this surely not "other"
 WAIT_S = 0.15                 # the longest a turn waits for the answer; later, Nova carries on as before
 MAX_WORDS = 24                # longer utterances are not asked (the bench measured short ones)
 MAX_TEXT = 300
@@ -61,12 +62,17 @@ def prefix_text(ctx: str) -> str:
     return (ctx + "\n" if ctx else "") + "Utterance:"
 
 
+def closing(tail: str) -> str:
+    """The chat template's closing part without the empty thinking block some templates add: the suffix stays short,
+    and a pass over 16 tokens or fewer is about twice as fast with MLX on this Mac (measured 18 Dec 2026: 42 ms
+    against 85 ms for the 4B model)."""
+    return tail.split("<think>", 1)[0]
+
+
 def suffix_text(text: str, tail: str) -> str:
-    """The words, then the chat template's closing part and "Answer:". The empty thinking block some templates
-    add is left out: the suffix stays short, and a pass over 16 tokens or fewer is about twice as fast with MLX on
-    this Mac (measured 18 Dec 2026: 42 ms against 85 ms for the 4B model)."""
+    """The words, then the chat template's closing part and "Answer:"."""
     t = " ".join(str(text or "").split())[:MAX_TEXT]
-    return f" {t}" + (tail.split("<think>", 1)[0] if "<think>" in tail else tail) + "Answer:"
+    return f" {t}{closing(tail)}Answer:"
 
 
 def worth_asking(text: str) -> bool:
@@ -85,9 +91,25 @@ def sure(res: dict | None, label: str, p: float) -> bool:
     return bool(res) and res.get("status") == "ok" and res.get("label") == label and float(res.get("p") or 0) >= p
 
 
+def _surely_other(res: dict | None, cfg: dict) -> bool:
+    return sure(res, "other", max(threshold(cfg), OTHER_DROP_P))
+
+
+def _surely_for_nova(res: dict | None, cfg: dict) -> bool:
+    """The model's own probability: everything but "other" adds up to at least the accept level."""
+    if not res or res.get("status") != "ok":
+        return False
+    other = (res.get("probs") or {}).get("other")
+    try:
+        accept = min(0.999, max(0.8, float(cfg.get("intent_accept", ACCEPT_P))))
+        return other is not None and 1.0 - float(other) >= accept
+    except (TypeError, ValueError):
+        return False
+
+
 def not_for_nova(res: dict | None, cfg: dict) -> bool:
     """Speech without Nova's name while it talks or works: surely meant for somebody else."""
-    return cfg.get("intent") == "live" and sure(res, "other", max(threshold(cfg), OTHER_DROP_P))
+    return cfg.get("intent") == "live" and _surely_other(res, cfg)
 
 
 def heard_may_drop(cfg: dict, *, named: bool, ptt: bool, typed: bool, near: bool, asked: bool,
@@ -98,8 +120,12 @@ def heard_may_drop(cfg: dict, *, named: bool, ptt: bool, typed: bool, near: bool
     return cfg.get("intent") == "live" and gate_next and not (named or ptt or typed or near or asked)
 
 
-def heard_action(res: dict | None, cfg: dict, **flags) -> str | None:
-    """An utterance while Nova is idle: "drop" when it is surely not for Nova and heard_may_drop, else None."""
+def heard_action(res: dict | None, cfg: dict, *, stranger: bool = False, **flags) -> str | None:
+    """An utterance while Nova is idle, decided by the local model alone when it is sure: "drop" when it is surely not
+    for Nova, "accept" when it is surely for Nova (not from a voice that is not the owner's), else None: the cloud
+    check decides. Only when heard_may_drop."""
     if not heard_may_drop(cfg, **flags):
         return None
-    return "drop" if sure(res, "other", max(threshold(cfg), OTHER_DROP_P)) else None
+    if _surely_other(res, cfg):
+        return "drop"
+    return "accept" if not stranger and _surely_for_nova(res, cfg) else None

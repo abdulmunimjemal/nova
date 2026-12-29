@@ -7,6 +7,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from novakit.brain import mail_tools, tools as nova_tools  # noqa: E402
+from novakit.core.types import Origin, Turn
 from novakit.brain.brain import Brain  # noqa: E402
 from novakit.integrations import mailcal as M  # noqa: E402
 from novakit.settings import Settings  # noqa: E402
@@ -39,7 +40,7 @@ class Accounts:
 
 
 def brain(tmp_path, google, **more):
-    b = SimpleNamespace(settings=Settings(tmp_path / "s.json"), nova=None, turn_from_user=True, pending_drafts={}, user_turns=1, **more)
+    b = SimpleNamespace(settings=Settings(tmp_path / "s.json"), nova=None, turn=Turn(Origin.VOICE), pending_drafts={}, user_turns=1, **more)
     b.mailcal = M.MailCalendar(google, FakeStore(), log=lambda m: None)
     return b
 

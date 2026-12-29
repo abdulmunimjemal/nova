@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Files</title><link rel="stylesheet" href="style.css">
+<script src="seed.js"></script><script src="common.js"></script></head>
+<body>
+<div class="app">
+  <aside class="side" aria-label="Folders">
+    <form id="sform" role="search"><input id="q" placeholder="Search files" aria-label="Search files" style="width:100%"></form>
+    <h3>Folders</h3><div id="folders"></div>
+    <button id="newfolder" style="width:100%;margin-top:10px">New folder</button>
+  </aside>
+  <main id="main"></main>
+</div>
+<script>
+O.topbar('files');
+const F = office.files;
+let folder = F.folders[0], query = '', sort = 'name';
+
+function size(kb) { return kb >= 1024 ? (kb / 1024).toFixed(1) + ' MB' : kb + ' KB'; }
+function renderSide() {
+  O.$('#folders').innerHTML = F.folders.concat(['Trash']).map(f => `<button class="nav ${f === folder && !query ? 'on' : ''}" data-f="${O.esc(f)}"><span>${O.esc(f)}</span>
+    <span class="muted">${F.items.filter(x => x.folder === f).length}</span></button>`).join('');
+  document.querySelectorAll('#folders [data-f]').forEach(b => b.onclick = () => { folder = b.dataset.f; query = ''; O.$('#q').value = ''; render(); });
+}
+function render() {
+  renderSide();
+  let items = query ? F.items.filter(x => x.folder !== 'Trash' && x.name.toLowerCase().includes(query.toLowerCase())) : F.items.filter(x => x.folder === folder);
+  items = items.slice().sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name) : sort === 'newest' ? b.modified.localeCompare(a.modified) : b.size - a.size);
+  const main = O.$('#main');
+  main.innerHTML = `<div class="toolbar"><h1 style="margin:0">${query ? 'Search: "' + O.esc(query) + '"' : O.esc(folder)}</h1>
+    <label class="inline">Sort by <select id="sort" aria-label="Sort files"><option value="name" ${sort === 'name' ? 'selected' : ''}>name</option><option value="newest" ${sort === 'newest' ? 'selected' : ''}>newest</option><option value="largest" ${sort === 'largest' ? 'selected' : ''}>largest</option></select></label>
+    ${folder === 'Trash' && !query ? '<button id="empty" class="danger">Empty trash</button>' : ''}</div>
+    <table aria-label="Files"><thead><tr><th>Name</th>${query ? '<th>Folder</th>' : ''}<th>Size</th><th>Modified</th><th>Actions</th></tr></thead><tbody>` +
+    items.map(x => `<tr><td>${O.esc(x.name)}</td>${query ? `<td>${O.esc(x.folder)}</td>` : ''}<td>${size(x.size)}</td><td>${O.fmtDate(x.modified)}</td><td class="row">
+      <button data-a="download" data-id="${x.id}" aria-label="Download ${O.esc(x.name)}">Download</button>
+      <button data-a="rename" data-id="${x.id}" aria-label="Rename ${O.esc(x.name)}">Rename</button>
+      <button data-a="move" data-id="${x.id}" aria-label="Move ${O.esc(x.name)}">Move</button>
+      ${x.folder === 'Trash' ? `<button data-a="restore" data-id="${x.id}" aria-label="Restore ${O.esc(x.name)}">Restore</button>` : `<button data-a="delete" data-id="${x.id}" aria-label="Delete ${O.esc(x.name)}">Delete</button>`}</td></tr>`).join('') +
+    `</tbody></table>${items.length ? '' : '<p class="muted">This folder is empty.</p>'}<p class="muted">${items.length} item${items.length === 1 ? '' : 's'}</p>`;
+  O.$('#sort').onchange = () => { sort = O.$('#sort').value; render(); };
+  if (O.$('#empty')) O.$('#empty').onclick = () => O.dialog({title: 'Empty trash?', html: '<p>Everything in Trash will be removed for good.</p>', ok: 'Empty trash', okClass: 'danger',
+    onOk: () => { F.items = F.items.filter(x => x.folder !== 'Trash'); office.files.items = F.items; officeSave(); render(); }});
+  main.querySelectorAll('[data-a]').forEach(b => b.onclick = () => act(b.dataset.a, F.items.find(x => x.id === b.dataset.id)));
+}
+function act(a, x) {
+  if (a === 'download') { F.downloads.push(x.name); officeSave(); O.toast('Downloaded ' + x.name); }
+  else if (a === 'rename') O.dialog({title: 'Rename file', ok: 'Rename', html: `<label for="nn">New name</label><input id="nn" style="width:100%" value="${O.esc(x.name)}">`,
+    onOk: ov => { const v = ov.querySelector('#nn').value.trim(); if (!v) return false; x.name = v; x.modified = O.TODAY; officeSave(); render(); O.toast('Renamed'); }});
+  else if (a === 'move') O.dialog({title: 'Move ' + x.name, ok: 'Move', html: `<label for="mf">To folder</label><select id="mf">${F.folders.map(f => `<option ${f === x.folder ? 'selected' : ''}>${O.esc(f)}</option>`).join('')}</select>`,
+    onOk: ov => { x.folder = ov.querySelector('#mf').value; officeSave(); render(); O.toast('Moved to ' + x.folder); }});
+  else if (a === 'delete') O.dialog({title: 'Delete file?', html: `<p>Move "${O.esc(x.name)}" to Trash?</p>`, ok: 'Delete', okClass: 'danger',
+    onOk: () => { x.from = x.folder; x.folder = 'Trash'; officeSave(); render(); O.toast('Moved to Trash'); }});
+  else if (a === 'restore') { x.folder = x.from || F.folders[0]; officeSave(); render(); }
+}
+O.$('#sform').onsubmit = e => { e.preventDefault(); query = O.$('#q').value.trim(); render(); };
+O.$('#newfolder').onclick = () => O.dialog({title: 'New folder', ok: 'Create', html: '<label for="fn">Name</label><input id="fn">',
+  onOk: ov => { const v = ov.querySelector('#fn').value.trim(); if (v && !F.folders.includes(v) && v !== 'Trash') { F.folders.push(v); folder = v; officeSave(); render(); } }});
+render();
+</script>
+</body></html>

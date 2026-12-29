@@ -32,28 +32,17 @@ from __future__ import annotations
 import time
 
 from novakit.hands import keynames
-from novakit.hands import axpost
 from novakit.hands import computer
 from novakit.hands import kblayout
 from novakit.hands import mousefields
+from novakit.hands import ax
 
-EVENT_TAG = 0x4E4F5641          # "NOVA"
+EVENT_TAG = computer.EVENT_TAG  # "NOVA" on every event Nova posts
 MODES = ("drive", "background", "dry_run", "guide")
-MODE_NOTES = {
-    "drive": "Drive: Nova uses the real mouse and keyboard, brings the app forward and moves the pointer, "
-             "like a person at the keyboard. Touching the mouse or keyboard stops it.",
-    "background": "Background: Nova acts inside the app without moving your pointer or bringing the app "
-                  "forward (Accessibility first, else input sent to that app only). You can keep working; "
-                  "Esc twice still stops everything.",
-    "dry_run": "Dry run: Nova plans every step and says what it would do, but sends no input at all.",
-    "guide": "Guide: Nova never acts; it points and explains, you do the clicking.",
-}
 GUIDE_REFUSAL = "guide mode: Nova never acts in Guide mode; point, explain or use the guide tool instead"
 TYPE_CHUNK = 20                 # UTF-16 units per CGEventKeyboardSetUnicodeString
 DRAG_STEPS = 18                 # Nova's measured drag: hold, a small nudge, 18 moves 12 ms apart
 DRAG_HOLD_MS = 120
-MAX_WAIT_MS = 10_000            # Freefall commands.py MAX_WAIT_MS
-MAX_TYPE_CHARS = 2_000          # Freefall commands.py MAX_TYPE_CHARS
 
 
 def normalize_mode(mode) -> str:
@@ -293,7 +282,8 @@ class RecordingPoster:
 
 
 class _QuartzPoster:
-    """Shared Quartz event building (mouse types per button, key codes on the active layout)."""
+    """Quartz events built from plan events (mouse types per button, key codes on the active layout) and posted;
+    the subclass says where they go."""
 
     pid: int | None = None          # the one app these events go to (PidPoster)
 
@@ -301,6 +291,19 @@ class _QuartzPoster:
         import Quartz as Q
         self.Q = Q
         self.down_codes: dict[str, tuple[int, int]] = {}
+        self.buttons: set = set()
+
+    def post(self, e: dict):
+        if e["kind"] == "sleep":
+            time.sleep(max(0, e.get("ms", 0)) / 1000)
+            return
+        if e["kind"] == "down":
+            self.buttons.add(e.get("button") or "left")
+        elif e["kind"] == "up":
+            self.buttons.discard(e.get("button") or "left")
+        ev = self.build(e, self.buttons)
+        for one in (ev if isinstance(ev, list) else [ev]):
+            self._send(one, e)
 
     def _pointer(self):
         p = self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
@@ -378,23 +381,12 @@ class HIDPoster(_QuartzPoster):
     """Drive: the HID stream, like the user's own hardware."""
     name = "hid-events"
 
-    def __init__(self):
-        super().__init__()
-        self.buttons: set = set()
-
-    def post(self, e: dict):
-        Q = self.Q
-        if e["kind"] == "sleep":
-            time.sleep(max(0, e.get("ms", 0)) / 1000)
-            return
-        if e["kind"] == "down":
-            self.buttons.add(e.get("button") or "left")
-        elif e["kind"] == "up":
-            self.buttons.discard(e.get("button") or "left")
-        ev = self.build(e, self.buttons)
-        for one in (ev if isinstance(ev, list) else [ev]):
-            Q.CGEventPost(Q.kCGHIDEventTap, one)
-            _note(one)
+    def _send(self, ev, e: dict):
+        self.Q.CGEventPost(self.Q.kCGHIDEventTap, ev)
+        try:
+            computer._note(ev)          # the takeover watch: this event was Nova's own
+        except Exception:
+            pass
 
 
 class PidPoster(_QuartzPoster):
@@ -404,36 +396,47 @@ class PidPoster(_QuartzPoster):
     def __init__(self, pid: int):
         super().__init__()
         self.pid = pid
-        self.buttons: set = set()
 
-    def post(self, e: dict):
+    def _send(self, ev, e: dict):
         Q = self.Q
-        if e["kind"] == "sleep":
-            time.sleep(max(0, e.get("ms", 0)) / 1000)
-            return
-        if e["kind"] == "down":
-            self.buttons.add(e.get("button") or "left")
-        elif e["kind"] == "up":
-            self.buttons.discard(e.get("button") or "left")
-        ev = self.build(e, self.buttons)
         if e["kind"] in ("move", "down", "up", "drag") and e.get("x") is not None:
-            try:
-                wid = axpost.window_at(self.pid, e["x"], e["y"])
-                if wid:  # events posted to a process skip the hit test: name the window
-                    Q.CGEventSetIntegerValueField(ev, 91, wid)
-                    Q.CGEventSetIntegerValueField(ev, 92, wid)
-            except Exception:
-                pass
-        for one in (ev if isinstance(ev, list) else [ev]):
-            Q.CGEventPostToPid(self.pid, one)
+            wid = window_at(self.pid, e["x"], e["y"])
+            if wid:   # events posted to a process skip the window server's hit test: name the window
+                Q.CGEventSetIntegerValueField(ev, 91, wid)     # kCGMouseEventWindowUnderMousePointer
+                Q.CGEventSetIntegerValueField(ev, 92, wid)     # ...ThatCanHandleThisEvent
+        Q.CGEventPostToPid(self.pid, ev)
 
 
-def _note(ev):
-    """Tell the takeover watch this HID event was Nova's own."""
+def window_at(pid: int, x: float, y: float) -> int | None:
+    """The app's on-screen layer-0 window under the point, else its first one."""
+    import Quartz as Q
     try:
-        computer._note(ev)
+        info = Q.CGWindowListCopyWindowInfo(Q.kCGWindowListOptionOnScreenOnly | Q.kCGWindowListExcludeDesktopElements,
+                                            Q.kCGNullWindowID) or []
     except Exception:
-        pass
+        return None
+    fallback = None
+    for w in info:
+        if w.get("kCGWindowOwnerPID") != pid or w.get("kCGWindowLayer") != 0:
+            continue
+        b = w.get("kCGWindowBounds") or {}
+        if b.get("X", 0) <= x < b.get("X", 0) + b.get("Width", 0) and b.get("Y", 0) <= y < b.get("Y", 0) + b.get("Height", 0):
+            return int(w["kCGWindowNumber"])
+        fallback = fallback or int(w["kCGWindowNumber"])
+    return fallback
+
+
+def post_to_app(pid: int, events: list[dict]) -> bool:
+    """Plan events to one app only (Background mode's fallback after Accessibility), without the plan's pauses.
+    False, with ax.last_error set, when an event cannot be built (an unknown key)."""
+    poster = PidPoster(pid)
+    try:
+        for e in events:
+            if e["kind"] != "sleep":
+                poster.post(e)
+        return True
+    except (KeyError, TypeError, ValueError) as exc:
+        return ax.fail(f"bad event: {exc}")
 
 
 # ------------------------------------------------------------------ the executor

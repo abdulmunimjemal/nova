@@ -36,13 +36,15 @@ model: anything else: several steps, finding or reading something, writing, answ
   {"route": "model"}
 think: a hard question that needs careful reasoning, planning, maths or a weighed decision. {"route": "think"}"""
 
-def _prompt(text: str, app: str, view: str, actions: list[dict]) -> str:
-    rows = []
-    for a in actions:
-        rows.append(f"- {a['name']}: {a['when']}" + (" (takes text)" if a.get("takes_text") else ""))
-    return (f"Request: {text}\nFront app: {app or 'unknown'}\n"
+
+def view_text(app: str, view: str, actions: list[dict]) -> str:
+    """What the router reads besides the request: front app, named actions, window view (cut to MAX_VIEW_CHARS). The
+    local decider reads the same text into its cache before the request comes (local.py)."""
+    rows = [f"- {a.get('name')}: {a.get('when')}" + (" (takes text)" if a.get("takes_text") else "")
+            for a in actions or [] if isinstance(a, dict)]
+    return (f"Front app: {app or 'unknown'}\n"
             + ("Named actions:\n" + "\n".join(rows) + "\n" if rows else "No named actions here.\n")
-            + ("Window view:\n" + view[:MAX_VIEW_CHARS] if view else "No window view."))
+            + ("Window view:\n" + (view or "")[:MAX_VIEW_CHARS] + "\n" if view else "No window view.\n"))
 
 
 def parse(raw: str) -> dict:
@@ -92,7 +94,7 @@ class Router:
         try:
             r = self.client_fn().messages.create(
                 model=model, max_tokens=400, system=SYSTEM, timeout=self.timeout_s,
-                messages=[{"role": "user", "content": _prompt(text, app, view, actions)}], **extra)
+                messages=[{"role": "user", "content": f"Request: {text}\n" + view_text(app, view, actions)}], **extra)
             obj = parse("".join(getattr(b, "text", "") or "" for b in r.content))
         except Exception as e:
             if self.log:

@@ -8,17 +8,13 @@ from contextlib import contextmanager
 import objc
 import Quartz
 from AppKit import (
-    NSAttributedString, NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSView,
+    NSAttributedString, NSBezierPath, NSColor, NSFont, NSFontAttributeName, NSFontWeightBold, NSFontWeightHeavy,
+    NSFontWeightMedium, NSFontWeightSemibold, NSForegroundColorAttributeName, NSView,
 )
 from Foundation import NSMakeRect, NSMakeSize
 from Quartz import CABasicAnimation, CAMediaTimingFunction, CATextLayer, CATransaction
 
 from novakit.ui.overlay import accessibility, companion_io
-
-try:
-    from AppKit import NSFontWeightBold, NSFontWeightHeavy, NSFontWeightMedium, NSFontWeightSemibold
-except ImportError:  # pragma: no cover
-    NSFontWeightSemibold, NSFontWeightBold, NSFontWeightHeavy, NSFontWeightMedium = 0.3, 0.4, 0.56, 0.23
 
 REGULAR, MEDIUM, SEMIBOLD = 0.0, NSFontWeightMedium, NSFontWeightSemibold
 BOLD, HEAVY = NSFontWeightBold, NSFontWeightHeavy

@@ -8,7 +8,9 @@ Nothing here knows what a schedule is about. An item has
   from and until), and/or a list of exact times, each with its own words if they differ. When the times are not fixed but
   have to be looked up (they change by day, by place, by what somebody announced), `find_times` says in words what to look
   up: the model searches for them, for some days ahead, and again before they run out or when the user is elsewhere;
-- again_min: said again every so many minutes until the user says it is done.
+- again_min: said again every so many minutes until the user says it is done. The first repeat comes after that many
+  minutes; each repeat that gets no answer doubles the gap (up to REPEAT_GAP_MAX), and a repeat waits while the owner is
+  talking or in a call.
 
 Kept in the store (state "schedules"). What came due while the Mac slept or Nova was off goes to the catch-up
 (novakit/assistant/catchup.py), once. Times are the Mac's local time, so a rule moves with the user's time zone.
@@ -22,6 +24,7 @@ from typing import Any, Callable
 
 from novakit.assistant import todo as todo_mod
 from novakit.assistant.location import mac_timezone
+from novakit.brain.providers import runtime_errors
 
 KEY = "schedules"
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -31,6 +34,7 @@ AHEAD = timedelta(hours=24)             # looked-up times are looked up again wh
 TRY_AGAIN = timedelta(minutes=30)       # after a look-up that gave nothing further; twice as long each time, at most:
 TRY_AT_MOST = timedelta(hours=12)
 REPEAT_FOR = timedelta(hours=12)        # said again at most this long
+REPEAT_GAP_MAX = 60                     # minutes: the gap between repeats doubles up to this (or the owner's own, if longer)
 KEEP_DONE = 60
 
 TOOL = {
@@ -45,7 +49,8 @@ TOOL = {
         "dates. When the times have to be looked up, because they change from day to day, with the place or with what "
         "somebody announces: find_times says in words exactly which times to find (what they are, which of them, how long "
         "before or after), and they are searched right now, for where the user is, and kept up to date from then on. Name a "
-        "place in it only when they named one, never today's date, and do not look the times up yourself first. again_min: say it again every so many minutes until they say it is done. Work out what "
+        "place in it only when they named one, never today's date, and do not look the times up yourself first. again_min: say it again every so many minutes until they say it is done. wakes: true only when they say it may speak "
+        "even while you sleep (then you sleep on after it). Work out what "
         "you can from what you know about them; ask only what you cannot know and what changes the result, in one short "
         "question, before you add it. After adding, tell them the next times from the answer in a few words, and that they "
         "can change anything. update (id and only what changes; skip leaves out single days), remove, pause, resume, done (id: "
@@ -72,6 +77,7 @@ TOOL = {
             "required": ["at"]}},
         "find_times": {"type": "string"},
         "again_min": {"type": "integer"},
+        "wakes": {"type": "boolean"},
         "skip": {"type": "array", "items": {"type": "string"}, "description": "Days to leave out, 2026-03-14."}},
         "required": ["action"], "additionalProperties": False},
 }
@@ -129,7 +135,7 @@ READ: dict[str, Callable[[Any], Any]] = {
     "month_days": lambda v: _numbers(v, 1, 31, "no such day of the month", also=(-1,)),
     "months": lambda v: _numbers(v, 1, 12, "no such month"),
     "every_min": lambda v: max(0, int(v or 0)), "every_days": lambda v: max(0, int(v or 0)),
-    "again_min": lambda v: max(0, int(v or 0)),
+    "again_min": lambda v: max(0, int(v or 0)), "wakes": bool,
     "start": lambda v: str(date.fromisoformat(str(v)[:10])) if v else "",
     "until": lambda v: str(date.fromisoformat(str(v)[:10])) if v else "",
     "skip": lambda v: sorted({str(date.fromisoformat(str(x)[:10])) for x in v or []}),
@@ -189,7 +195,7 @@ def words(i: dict, now: datetime) -> str:
     nxt = times(i, now, now + LOOK_AHEAD, 6)
     what = f"do: {i['do']}" if i.get("do") else f"say \"{i['say']}\"" if i.get("say") else "say its own words each time"
     rule = {k: i[k] for k in ("times", "every_min", "between", "days", "month_days", "months", "every_days", "start", "until",
-                              "skip", "again_min", "find_times") if i.get(k)}
+                              "skip", "again_min", "find_times", "wakes") if i.get(k)}
     out = [f"{i['id']}. {i['title']}" + (" (paused)" if i.get("paused") else "") + f": {what}"]
     if rule:
         out.append("rule " + json.dumps(rule, ensure_ascii=False))
@@ -198,6 +204,12 @@ def words(i: dict, now: datetime) -> str:
     if i.get("problem"):
         out.append(f"the times could not be found: {i['problem']}")
     out.append("next: " + ("; ".join(todo_mod.say_when(t, now) + (f" ({s})" if s else "") for t, s in nxt) or "none"))
+    passed = times(i, now.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(seconds=1), now)[-8:]
+    if passed:                  # what is due already and what is not yet, so nothing upcoming is called undone
+        got = {(d.get("for") or "")[:16] for d in i.get("done") or []}
+        out.append("due earlier today: " + "; ".join(f"{t:%H:%M}" + (f" ({s})" if s else "")
+                                                     + (" done" if t.isoformat()[:16] in got else " not done")
+                                                     for t, s in passed))
     if i.get("waiting"):
         out.append(f"waiting for them to say it is done, since {i['waiting']['at'][11:16]}")
     if i.get("done"):
@@ -242,17 +254,21 @@ def view(i: dict, now: datetime) -> dict:
 
 
 class Schedules:
-    """Keeps the items and fires them. on_due(item, at, words, kind): kind "due", "again" or "problem"; called from this
-    object's own thread. find(item) -> {"dates", "source", "problem"}: the look-up (finder() below)."""
+    """Keeps the items and fires them. on_due(item, at, words, kind): kind "due" or "again"; called from this object's own
+    thread. find(item) -> {"dates", "source", "problem"}: the look-up (finder() below). hold() -> True while the owner is
+    talking or in a call: a repeat waits then. deferred() -> why the model cannot be asked now, or None: the look-ups on
+    their own wait then (the user's own add or change still looks up)."""
 
     def __init__(self, store, on_due: Callable[[dict, datetime, str, str], Any], *, find: Callable[[dict], dict] | None = None,
                  held: Callable[[datetime], bool] | None = None, clock: Callable[[], datetime] = datetime.now,
                  zone: Callable[[], str] = mac_timezone, changed: Callable[[], Any] | None = None,
-                 log: Callable[[str], Any] | None = None):
+                 log: Callable[[str], Any] | None = None, hold: Callable[[], bool] | None = None,
+                 deferred: Callable[[], Any] | None = None):
+        self.hold, self._deferred = hold, deferred or runtime_errors.TRACKER.deferred
         self.store, self.on_due, self.find, self.held, self.zone = store, on_due, find, held, zone
         self.clock, self.log, self.changed = clock, log or (lambda s: None), changed or (lambda: None)
         self._lock = threading.RLock()
-        self._stop = threading.Event()
+        self._job = None
         self._finding: set[int] = set()
 
     # ---- keeping
@@ -392,6 +408,8 @@ class Schedules:
     def _due_look_up(self, i: dict, now: datetime) -> bool:
         if not i.get("find_times") or i.get("paused") or (i.get("until") and str(now.date()) > i["until"]):
             return False
+        if self._deferred():
+            return False                      # no connection or no credit: tried again after the back-off
         wait = min(TRY_AT_MOST, TRY_AGAIN * 2 ** min(10, max(0, int(i.get("in_vain") or 1) - 1)))
         if i.get("tried") and now - datetime.fromisoformat(i["tried"]) < wait:
             return False
@@ -404,13 +422,9 @@ class Schedules:
                 self._change(i["id"], moved=True, tried="", in_vain=0)
 
     def _find_again(self, n: int) -> None:
-        ok = self.look_up(n)
-        now = self.clock()
-        i = self.get(n)
-        if i is None or ok or times(i, now, now + AHEAD, 1) or i.get("told_problem") == str(now.date()):
-            return
-        self._change(n, told_problem=str(now.date()))       # once a day, and only when nothing is left to go by
-        self.on_due(i, now, f"I could not find the coming times for {i['title']}. I keep trying.", "problem")
+        """A look-up nobody asked for just now: a failure is kept on the item (the list shows it) and tried again later,
+        never said aloud."""
+        self.look_up(n)
 
     # ---- firing
     def tick(self) -> None:
@@ -439,7 +453,11 @@ class Schedules:
             if now - datetime.fromisoformat(w["at"]) > REPEAT_FOR:
                 self._change(i["id"], waiting=None)
                 return
-            self._change(i["id"], waiting={**w, "next": (now + timedelta(minutes=i["again_min"])).isoformat(timespec="seconds")})
+            if self.hold is not None and self.hold():
+                return                                      # talking or in a call: it waits, and is said at the next quiet tick
+            n = int(w.get("n") or 0) + 1                    # repeats said so far, this one included
+            gap = min(max(REPEAT_GAP_MAX, i["again_min"]), i["again_min"] * 2 ** n)
+            self._change(i["id"], waiting={**w, "n": n, "next": (now + timedelta(minutes=gap)).isoformat(timespec="seconds")})
             self.on_due(i, datetime.fromisoformat(w["at"]), w.get("say") or i.get("say") or i["title"], "again")
 
     def _fired(self, i: dict, at: datetime, own: str, now: datetime) -> None:
@@ -462,18 +480,14 @@ class Schedules:
                 out.append((i, at, own or i.get("say") or ""))
         return out
 
-    def start(self, every_s: float = 5.0) -> "Schedules":
-        def loop():
-            while not self._stop.wait(every_s):
-                try:
-                    self.tick()
-                except Exception as e:
-                    self.log(f"  (schedules: {type(e).__name__})")
-        threading.Thread(target=loop, daemon=True, name="schedules").start()
+    def start(self, clock, every_s: float = 5.0) -> "Schedules":
+        """Checks every few seconds; a run may look times up on the web, so each gets its own short thread."""
+        self._job = clock.every("schedules", every_s, self.tick, slow=True)
         return self
 
     def stop(self) -> None:
-        self._stop.set()
+        if self._job is not None:
+            self._job.cancel()
 
 
 # ---- the look-up -----------------------------------------------------------------------------------------------------------
@@ -492,11 +506,17 @@ def finder(brain, rounds: int = 8) -> Callable[[dict], dict]:
             "find": item["find_times"], "for": item["title"], "place": where or "not known, go by the time zone's city",
             "time_zone": mac_timezone() or str(now.tzname()), "utc_offset": f"{now:%z}",
             "now": f"{now:%A %Y-%m-%dT%H:%M}"}, ensure_ascii=False)}]
+        vendor = str(getattr(brain.keys, "vendor", "") or "anthropic")
         for _ in range(rounds):
-            resp = brain.keys.client.beta.messages.create(
-                model=brain.model_in_use(), max_tokens=16000, system=FIND_PROMPT, messages=messages,
-                tools=[SET_TIMES, {**search, "max_uses": 6}], thinking={"type": "adaptive"}, output_config={"effort": "medium"},
-                betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            try:
+                resp = brain.keys.client.beta.messages.create(
+                    model=brain.model_in_use(), max_tokens=16000, system=FIND_PROMPT, messages=messages,
+                    tools=[SET_TIMES, {**search, "max_uses": 6}], thinking={"type": "adaptive"}, output_config={"effort": "medium"},
+                    betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            except Exception as e:
+                runtime_errors.note_failure(vendor, e)     # background jobs wait for the back-off; nothing is said
+                raise
+            runtime_errors.TRACKER.succeeded(vendor, "brain")
             got = next((b.input for b in resp.content if getattr(b, "type", "") == "tool_use" and b.name == "set_times"), None)
             if got is not None:
                 return dict(got)

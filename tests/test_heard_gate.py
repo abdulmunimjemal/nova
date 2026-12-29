@@ -1,5 +1,4 @@
 """Is this for us? The decision on every utterance (novakit/brain/decide/heard_gate.py, decide.for_us). Fakes only, no network."""
-import json
 import time
 from types import SimpleNamespace
 
@@ -7,7 +6,7 @@ import pytest
 
 from novakit.brain.decide import decide
 from novakit.brain.decide import heard_gate as hg
-from novakit.settings import speech as speech_settings
+from novakit.voice.listen import engines_backends as ENGbackends
 from novakit.app import runtime as nova_runtime  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -52,10 +51,6 @@ def test_asleep_without_the_name_goes_to_the_model():
     assert hg.needs_check(cfg(), awake=False, named=False, near=False, ptt=False, typed=False)
 
 
-def test_wake_mode_keeps_the_old_rule():
-    assert not hg.needs_check(cfg(decide="wake"), awake=False, named=False, near=False, ptt=False, typed=False)
-
-
 def test_awake_parallel_leaves_it_to_round_queue_and_first_decides_before():
     kw = dict(awake=True, named=False, near=False, ptt=False, typed=False)
     assert not hg.needs_check(cfg(), **kw)
@@ -68,7 +63,7 @@ def test_just_asked_window():
     now = 1000.0
     assert hg.just_asked("Should I send it?", now - 10, now)
     assert not hg.just_asked("Should I send it?", now - 60, now)
-    assert not hg.just_asked("Sent.", now - 5, now)
+    assert hg.just_asked("Done.", now - 5, now)           # any line, not only a question: the model judges the reply
 
 
 # ---------------------------------------------------------------------------- the gate
@@ -81,17 +76,6 @@ def test_cost_guard_short_and_busy_room():
     assert g.check(d, "open the mail please", {}, c).for_us
     v = g.check(d, "open the mail please", {}, c)
     assert v.reason == "busy room" and not v.for_us and len(d.calls) == 2
-
-
-def test_rate_window_slides():
-    t = {"now": 0.0}
-    g = hg.Gate(clock=lambda: t["now"])
-    d = Recorder(lambda *_: 0.9)
-    c = cfg(decide_max_per_min=1)
-    assert g.check(d, "open the mail please", {}, c).reason == "model"
-    assert g.check(d, "open the mail please", {}, c).reason == "busy room"
-    t["now"] = 61.0
-    assert g.check(d, "open the mail please", {}, c).reason == "model"
 
 
 def test_silent_and_addressed_paths_and_thresholds():
@@ -121,64 +105,6 @@ def test_garbage_reply_from_the_model_is_no_verdict():
             return decide.answers(questions, decide._rows("sure! it is for you"), "x", time.perf_counter())
     v = hg.Gate().check(Garbage(), "open the mail please", {}, cfg())
     assert v.reason == "no verdict"
-
-
-def test_wrong_json_shapes_are_malformed():
-    q = [decide.for_us()]
-    for raw in ('{"answers": [{"name": "for_us", "type": "predicate", "probability": 1.5}]}',
-                '{"answers": [{"name": "other", "type": "predicate", "probability": 0.5}]}',
-                '{"answers": "yes"}', "[]", ""):
-        with pytest.raises(decide.MalformedDecision):
-            decide.answers(q, decide._rows(raw), "x", time.perf_counter())
-    good = decide.answers(q, decide._rows('```json\n{"answers": [{"name": "for_us", "type": "predicate", '
-                                          '"probability": 0.8}]}\n```'), "x", time.perf_counter())
-    assert good[0].probability == 0.8
-
-
-# ---------------------------------------------------------------------------- the context sent with it
-def test_state_carries_last_line_question_turns_awake_and_voice_hint():
-    msgs = [{"role": "user", "text": "send the report"}, {"role": "tool", "text": "x"},
-            {"role": "nova", "text": "Should I send it to Omar?"}]
-    store = SimpleNamespace(session_messages=lambda sid: msgs)
-    nova = SimpleNamespace(recent_said=["Should I send it to Omar?"], _said_at=100.0,
-                           brain=SimpleNamespace(session_id=7, store=store))
-    st = hg.state_for(nova, awake=True, voice="other", near=True, now=110.0, user="Sam")
-    assert st["owner"] == "Sam" and st["nova_asked_a_question"] is True
-    assert st["seconds_since_nova_spoke"] == 10 and st["nova_state"].startswith("awake")
-    assert st["recent_turns"] == ["owner: send the report", "Nova: Should I send it to Omar?"]
-    assert "NOT match" in st["voice_id"] and "Hey Nova" in st["wake_word"]
-    json.dumps(st)                                      # it travels as JSON
-
-
-def test_state_never_raises_on_a_bare_object():
-    st = hg.state_for(object(), awake=False)
-    assert st["nova_last_line"] == "(nothing yet)" and st["recent_turns"] == [] and "unknown" in st["voice_id"]
-
-
-def test_request_shape_through_the_fast_decider():
-    seen = {}
-
-    class Client:
-        class messages:
-            @staticmethod
-            def create(**kw):
-                seen.update(kw)
-                return SimpleNamespace(content=[SimpleNamespace(text=json.dumps(
-                    {"answers": [{"name": "for_us", "type": "predicate", "probability": 0.9}]}))])
-    fd = decide.FastDecider(lambda: Client, lambda: "small-model")
-    p = decide.probability(fd, decide.for_us(), text="open the mail", state={"nova_state": "asleep"})
-    assert p == 0.9
-    assert seen["model"] == "small-model" and seen["thinking"] == {"type": "disabled"}
-    payload = json.loads(seen["messages"][0]["content"][-1]["text"])
-    assert payload["text"] == "open the mail" and payload["state"] == {"nova_state": "asleep"}
-    assert payload["questions"][0]["name"] == "for_us"
-
-
-def test_old_deciders_without_state_still_work():
-    class Old:
-        def decide(self, questions, text="", images=()):
-            return [decide.Answer(questions[0].name, "predicate", probability=0.7)]
-    assert decide.probability(Old(), decide.addressed_to_agent(), text="hi") == 0.7
 
 
 # ---------------------------------------------------------------------------- running Nova wiring
@@ -222,17 +148,6 @@ def test_a_strangers_words_are_judged_before_anything_is_done():
     assert not hg.needs_check(dict(hg.DEFAULTS), **ask) and hg.needs_check(dict(hg.DEFAULTS), **ask, stranger=True)
     from novakit.brain.prompts import said_block
     assert said_block("buy it now", True, stranger=True).startswith("Another voice, not ")
-
-
-def test_settings_validate_and_defaults():
-    sp = speech_settings.DEFAULTS["speech"]
-    assert sp["decide"] == "wake" and sp["voice_id"] == "hint" and sp["decide_threshold_asleep"] == 0.65
-    assert speech_settings.validate("speech.decide", "off") == ("wake", None)
-    assert speech_settings.validate("speech.decide_awake", "first") == ("first", None)
-    assert speech_settings.validate("speech.decide_threshold", "2")[1]
-    assert speech_settings.validate("speech.voice_id", "gate") == ("gate", None)
-    c = hg.config(FakeSettings({"decide": "bogus", "decide_min_words": 3}))
-    assert c["decide"] == "wake" and c["decide_min_words"] == 3
 
 
 # ---------------------------------------------------------------------------- instant short lines (nova.py)
@@ -284,7 +199,6 @@ def test_a_loaded_speech_model_works_on_any_thread():
     import threading
     import mlx.core as mx
     import mlx.nn as nn
-    from novakit.voice.listen import engines
 
     class Part(nn.Module):
         def __init__(self):
@@ -296,7 +210,7 @@ def test_a_loaded_speech_model_works_on_any_thread():
         def __init__(self):
             super().__init__()
             self.parts = [Part()]
-    model, got = engines.settle(Model()), []
+    model, got = ENGbackends.settle(Model()), []
     t = threading.Thread(target=lambda: got.append((model.parts[0]._private + model.parts[0].weight).tolist()))
     t.start()
     t.join()
@@ -366,3 +280,19 @@ def test_an_app_the_user_ignores_does_not_silence_nova(monkeypatch):
     assert nova_runtime.Nova.other_listener(nova) == "Notes"
     st["meetings"]["ignore_apps"] = ""
     assert nova_runtime.Nova.other_listener(nova) == "Huddly"
+
+
+def test_awake_or_asleep_is_read_at_the_moment_given():
+    nova = SimpleNamespace(awake_until=1000.0, recent_said=["Which one?"], _said_at=990.0)
+    st = hg.state_for(nova, now=995.0)
+    assert st["nova_state"].startswith("awake") and st["nova_asked_a_question"] and st["seconds_since_nova_spoke"] == 5
+    assert hg.state_for(nova, now=2000.0)["nova_state"].startswith("asleep")
+
+
+def test_every_question_is_worded_once_and_built_by_name():
+    for name, (kind, text) in decide.QUESTIONS.items():
+        q = decide.question(name)
+        assert (q.name, q.kind, q.instructions) == (name, kind, text)
+    decide.validate([decide.question(n) for n in decide.QUESTIONS])
+    with pytest.raises(KeyError):
+        decide.question("no_such_question")

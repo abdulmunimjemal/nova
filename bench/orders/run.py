@@ -7,7 +7,7 @@ import time
 
 from bench.orders.cases import TEST, TUNE
 from novakit.brain.decide import d1, orders
-from novakit.brain.decide.local import local_model_path
+from novakit.brain.decide.mlx_backend import local_model_path
 from novakit.settings.decider import DEFAULT_MODEL
 
 

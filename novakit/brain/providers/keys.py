@@ -16,6 +16,7 @@ import re
 import subprocess
 import threading
 from pathlib import Path
+from novakit import settings
 from novakit.core import paths
 
 SERVICE = "Nova"
@@ -168,7 +169,6 @@ def _file_key(vendor: str) -> str | None:
 def _services() -> tuple[str, ...]:
     """The Keychain entries keys are read from, in order (the keys.services setting)."""
     try:
-        from novakit import settings            # lazy: settings imports the providers' address check
         said = str((settings.Settings().get().get("keys") or {}).get("services") or "")
     except Exception:
         said = ""

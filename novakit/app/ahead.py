@@ -15,10 +15,10 @@ opened with the wake word, "ptt": with the talk key, "ran": the begun part reall
 been read, "full", "rest": the finished sentence and what of it was left, "again": it came to nothing, so the finished
 sentence is asked whole}."""
 
-import queue
 import threading
 import time
 from novakit.brain.decide import turn as turn_mod
+from novakit.core.gate import Gate
 from novakit.core.log import log
 from novakit.voice.listen import clauses
 
@@ -37,44 +37,21 @@ NOT_SAID = " [Your last reply was not spoken, because they were still talking: a
 WHOLE = '[They said it in one sentence: "{}". You began on its first words; these words are the end of it, not something new.]'
 
 
-class HeldQueue(queue.Queue):
-    """A round's sentences while the user talks: held, then said or dropped (see the module's text)."""
-
-    def __init__(self, nova, source, result: dict):
-        super().__init__()
-        self.nova, self.source, self.result = nova, source, result
-        self.held, self.out, self.ended = [], [], False
-        self.free = False                            # the user is done and nothing more came: sentences pass
-
-    def put(self, item, block=True, timeout=None):
-        self.source.put(item)                        # the model's stream writes to the queue it was given
-
-    def get(self, block=True, timeout=None):
-        if self.out:
-            return self.out.pop(0)
-        if self.free:
-            return None if self.ended else self.source.get()
-        while not self.ended and (not self.held or self.nova.talking_ahead()):
-            s = self.source.get()
-            if s is None:
-                self.ended = True
-            elif isinstance(s, str):                 # "On it." and "Let me see." are not for now
-                self.held.append(s)
-        if not self.held:
-            return None
-        msg = self.result.get("message")
-        mid_task = self.ended and getattr(msg, "stop_reason", "") == "tool_use"
-        if mid_task or not self.nova.my_turn():
+def held_gate(nova, source, result: dict) -> Gate:
+    """A round's sentences while the user talks (see the module's text): collected until the user has stopped, then
+    said if nothing more came, dropped if more did or the reply goes on to act. Only words are kept: "On it." and
+    "Let me see." are not for now."""
+    def judge(gate, items):
+        msg = result.get("message")
+        mid_task = gate.ended and getattr(msg, "stop_reason", "") == "tool_use"
+        if mid_task or not nova.my_turn():
             if not mid_task:
-                self.nova.unsaid = True
-            log(f"  (not said, you were still talking: {' '.join(self.held)[:120]})")
-            while not self.ended:
-                self.ended = self.source.get() is None
-            self.held = []
-            return None
-        self.free = True
-        self.out, self.held = self.held + ([None] if self.ended else []), []
-        return self.out.pop(0)
+                nova.unsaid = True
+            log(f"  (not said, you were still talking: {' '.join(items)[:120]})")
+            return []
+        return items
+    return Gate(source=source, holds=lambda gate: not gate.held or nova.talking_ahead(), judge=judge,
+                keep=lambda s: isinstance(s, str))
 
 
 class AheadMixin:

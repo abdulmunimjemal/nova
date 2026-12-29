@@ -2,13 +2,11 @@
 brain/stream_guard.py and the streaming dispatch in brain/loop.py).
 
 StreamGuard: a reply can reach Nova twice, when a key fails and the same round is asked again on the next key.
-The guard passes on text and tool calls in order and once:
-- a chunk already passed on (same offset, same text) is dropped; one that arrives ahead of a gap waits;
-- a new attempt passes on only what lies beyond what already ran, after checking it starts the same way;
-- a new attempt that disagrees with what already ran (other words, other steps) is a different plan: the guard
-  says so (`diverged`) and the round stops, so the model looks again instead of running half of two plans.
-Tool calls get the same treatment: the k-th call of a new attempt that equals the k-th call already run is not
-run again (its earlier result is reused); a different one diverges.
+A new attempt passes on only the text beyond what was already passed on, after checking that it starts the same
+way. Tool calls get the same treatment: the k-th call of a new attempt that equals the k-th call already run is
+not run again (its earlier result is reused). A new attempt that disagrees with what already ran (other words,
+other steps) is a different plan: the guard says so (`diverged`) and the round stops, so the model looks again
+instead of running half of two plans.
 
 StepParser and StreamedAct: the act tool's input streams as JSON (eager input streaming). Each complete step
 object is dispatched as soon as its closing brace arrives, in order, by one worker; steps that complete while a
@@ -19,117 +17,56 @@ itself and everything after it until the tool call is complete. A failed or stop
 from __future__ import annotations
 
 import json
-import re
 import threading
 
-MAX_PENDING = 256
+from novakit.hands import act_result
+from novakit.hands import actgrammar_space as AGS
+
+SKIPPED_REPEAT = "Skipped: you already ran exactly these actions twice without progress. Do something different."
 
 
-class Delta(str):
-    """Text plus its offset in the reply and the attempt it belongs to."""
-
-    def __new__(cls, text: str, offset: int, attempt: int = 0):
-        s = super().__new__(cls, text)
-        s.offset, s.attempt = offset, attempt
-        return s
+def step_list(steps):
+    """An act call's steps as a list; the model sometimes sends them as a JSON string. None when unreadable."""
+    if isinstance(steps, str):
+        try:
+            steps = json.loads(steps)
+        except ValueError:
+            return None
+    return steps if isinstance(steps, list) else None
 
 
 class StreamGuard:
     def __init__(self):
         self.text = ""              # what was passed on
         self.attempt = 0
-        self._got = ""              # this attempt's text, contiguous from offset 0
-        self._pending: dict[int, str] = {}
-        self.repeats = self.reordered = self.restarts = 0
+        self._got = ""              # this attempt's text so far
         self.diverged: str | None = None
         self.tools: list[tuple[str, str]] = []      # (name, canonical input) of tool calls already run
         self._attempt_tools = 0                     # tool calls seen in the current attempt
 
-    # ---- text ------------------------------------------------------------------------------
-    def feed(self, chunk) -> str:
+    def feed(self, chunk: str) -> str:
         """The new text to pass on ("" when the chunk adds nothing yet)."""
         if self.diverged is not None:
             return ""
-        if not isinstance(chunk, Delta):
-            self._got += chunk
-            return self._emit()
-        if chunk.attempt < self.attempt:
-            self.repeats += 1
-            return ""
-        if chunk.attempt > self.attempt:
-            self.new_attempt(chunk.attempt)
-        o, s = chunk.offset, str(chunk)
-        if o < 0:
-            return self._stop("a chunk with a negative offset")
-        end, have = o + len(s), len(self._got)
-        if end <= have:
-            if self._got[o:end] != s:
-                return self._stop("the same part of the reply arrived with different text")
-            self.repeats += 1
-            return ""
-        if o > have:
-            if self._pending.get(o, s) != s:
-                return self._stop("the same part of the reply arrived with different text")
-            if o in self._pending:
-                self.repeats += 1
-                return ""
-            if len(self._pending) >= MAX_PENDING:
-                return self._stop("too many chunks out of order")
-            self._pending[o] = s
-            self.reordered += 1
-            return ""
-        if self._got[o:] != s[: have - o]:
-            return self._stop("the same part of the reply arrived with different text")
-        self._got += s[have - o:]
-        self._drain()
-        return self._emit()
-
-    def new_attempt(self, attempt: int | None = None):
-        """The round is being asked again (another key): text and tools must agree with what already ran."""
-        self.attempt = self.attempt + 1 if attempt is None else attempt
-        self.restarts += 1
-        self._got = ""
-        self._pending.clear()
-        self._attempt_tools = 0
-
-    def _drain(self):
-        while self._pending:
-            have = len(self._got)
-            ready = [o for o in self._pending if o <= have]
-            if not ready:
-                return
-            for o in sorted(ready):
-                s = self._pending.pop(o)
-                if o + len(s) <= len(self._got):
-                    if self._got[o: o + len(s)] != s:
-                        self._stop("the same part of the reply arrived with different text")
-                        return
-                    continue
-                if self._got[o:] != s[: len(self._got) - o]:
-                    self._stop("the same part of the reply arrived with different text")
-                    return
-                self._got += s[len(self._got) - o:]
-
-    def _emit(self) -> str:
-        if self.diverged is not None:
-            return ""
+        self._got += chunk
         n = len(self.text)
-        if len(self._got) <= n:
-            if self.text[: len(self._got)] != self._got:
-                return self._stop("the model started its reply over with different words")
-            return ""
-        if self._got[:n] != self.text:
+        if self._got[:n] != self.text[:len(self._got)]:
             return self._stop("the model started its reply over with different words")
-        new = self._got[n:]
-        self.text = self._got
+        if len(self._got) <= n:
+            return ""
+        new, self.text = self._got[n:], self._got
         return new
+
+    def new_attempt(self):
+        """The round is being asked again (another key): text and tools must agree with what already ran."""
+        self.attempt += 1
+        self._got = ""
+        self._attempt_tools = 0
 
     def _stop(self, why: str) -> str:
         self.diverged = why
-        self._pending.clear()
         return ""
 
-    # ---- tool calls ------------------------------------------------------------------------
     def tool(self, name: str, inp) -> tuple[str, int]:
         """("run", k) for a new call, ("skip", k) for the k-th call that already ran in an earlier attempt,
         ("diverged", k) when a new attempt plans a different call where one already ran."""
@@ -143,7 +80,6 @@ class StreamGuard:
         self._attempt_tools += 1
         if k < len(self.tools):
             if self.tools[k] == sig:
-                self.repeats += 1
                 return "skip", k
             self._stop("the model started its reply over with different steps")
             return "diverged", k
@@ -152,8 +88,12 @@ class StreamGuard:
 
 
 # ------------------------------------------------------------------ incremental act input
+STEP_LISTS = ("steps", "then")      # an act call's step lists, run in this order
+
+
 class StepParser:
-    """Feeds the act tool's partial JSON; returns each complete step object of "steps" as it closes."""
+    """Feeds the act tool's partial JSON; returns each complete step object of "steps" and then "then" as it
+    closes."""
 
     def __init__(self):
         self.buf = ""
@@ -166,7 +106,6 @@ class StepParser:
         self.steps_depth = None           # depth of the steps array once entered
         self.obj_start = -1
         self.app: str | None = None
-        self.steps_closed = False
         self.bad = False
 
     def feed(self, chunk: str) -> list[dict]:
@@ -187,7 +126,7 @@ class StepParser:
             if c == '"':
                 self.in_str, self.str_start = True, self.i
             elif c in "{[":
-                if c == "[" and len(self.stack) == 1 and self.key == "steps" and not self.expect_key:
+                if c == "[" and len(self.stack) == 1 and self.key in STEP_LISTS and not self.expect_key:
                     self.steps_depth = 2          # inside the steps array the stack is ["{", "["]
                 if c == "{" and self.steps_depth is not None and len(self.stack) == self.steps_depth:
                     self.obj_start = self.i       # a step object directly inside the steps array
@@ -208,8 +147,7 @@ class StepParser:
                         self.bad = True
                     self.obj_start = -1
                 if c == "]" and self.steps_depth is not None and len(self.stack) == self.steps_depth - 1:
-                    self.steps_closed = True
-                    self.steps_depth = None
+                    self.steps_depth = None       # the step list closed
             elif c == "," and len(self.stack) == 1:
                 self.expect_key = True
             elif c == ":" and len(self.stack) == 1:
@@ -230,26 +168,13 @@ class StepParser:
             self.app = s
 
 
-_FAIL = re.compile(r"^(?:Stopped|Refused|Needs a spoken yes|Not run|Skipped|Error)|could not|CHECK FAILED|"
-                   r"instead of what I typed|\brefused\b|unknown step|not available", re.I | re.M)
-
-
-def failed(out) -> bool:
-    head = str(out).split("\n\nNow:\n", 1)[0]
-    return bool(_FAIL.search(head))
-
-
 def safe_early(step, app_known: bool) -> bool:
     """A step that may run before the rest of the call is written: aimed at an element id (its app is in the id),
-    or any plain step once the app is known."""
+    a click by position or a wait, or any plain step once the app is known. A window step always needs the app."""
     if not isinstance(step, dict):
         return False
     do = str(step.get("do") or step.get("action") or "")
-    if do in ("window",):
-        return app_known
-    if str(step.get("id") or "")[:1] in ("w", "e"):
-        return True
-    if do in ("click_xy", "wait"):
+    if do != "window" and (str(step.get("id") or "")[:1] in ("w", "e") or do in ("click_xy", "wait")):
         return True
     return app_known
 
@@ -264,7 +189,7 @@ class StreamedAct:
         self.parser = StepParser()
         self.steps: list = []           # parsed so far
         self.sent = 0                   # steps handed to a batch (or skipped)
-        self.outputs: list[str] = []
+        self.outputs: list[act_result.ActResult] = []
         self.skipped: list = []
         self.stopped = False
         self.early_batches = 0
@@ -334,11 +259,11 @@ class StreamedAct:
         if not keep:
             return
         out = self.run_batch(keep, app, final)
-        self.outputs.append(str(out))
-        if failed(out):
+        self.outputs.append(out)
+        if out.failed:
             self.stopped = True
 
-    def finish(self, final_input: dict) -> str:
+    def finish(self, final_input: dict) -> act_result.ActResult:
         """The call is complete: wait for the running batch, run whatever is left, combine the results."""
         with self._cv:
             self._closed = True
@@ -347,13 +272,8 @@ class StreamedAct:
                 self._cv.wait(0.05)
         if self._worker is not None:
             self._worker.join(timeout=0.1)
-        steps = (final_input or {}).get("steps")
-        if isinstance(steps, str):
-            try:
-                steps = json.loads(steps)
-            except ValueError:
-                steps = None
-        if isinstance(steps, list):
+        steps = step_list(AGS.with_then(final_input or {}).get("steps"))
+        if steps is not None:
             if steps[: self.sent] != self.steps[: self.sent] and self.log:
                 self.log("  (streamed steps differ from the final call; ran the streamed ones)")
             self.steps = list(steps) if len(steps) >= self.sent else self.steps
@@ -362,8 +282,9 @@ class StreamedAct:
         if rest and not self.stopped and not self.interrupted() and self.hold():
             self._run(rest, app, final=True)
         elif rest and self.outputs:
-            self.outputs.append(f"Not run: the remaining {len(rest)} step{'s' if len(rest) != 1 else ''} "
-                                "(an earlier step failed or the task was stopped).")
+            self.outputs.append(act_result.note("not_run", f"Not run: the remaining {len(rest)} "
+                                                f"step{'s' if len(rest) != 1 else ''} (an earlier step failed or the "
+                                                "task was stopped)."))
         return self.combined()
 
     def close(self):
@@ -373,21 +294,7 @@ class StreamedAct:
             self.stopped = True
             self._cv.notify_all()
 
-    def combined(self) -> str:
+    def combined(self) -> act_result.ActResult:
         if not self.outputs:
-            if self.skipped:
-                return ("Skipped: you already ran exactly these actions twice without progress. Do something "
-                        "different, or tell the user what is blocking you.")
-            return "Not run: nothing to do."
-        if len(self.outputs) == 1 and not self.skipped:
-            return self.outputs[0]
-        heads, view = [], ""
-        for o in self.outputs:
-            head, _, now = o.partition("\n\nNow:\n")
-            heads.append(head.removeprefix("Done: "))
-            view = now or view
-        if self.skipped:
-            heads.append(f"skipped {len(self.skipped)} repeated step{'s' if len(self.skipped) != 1 else ''}")
-        first = self.outputs[0]
-        lead = "Done: " if first.startswith("Done: ") else ""
-        return lead + "; ".join(h for h in heads if h) + (f"\n\nNow:\n{view}" if view else "")
+            return act_result.note("not_run", SKIPPED_REPEAT if self.skipped else "Not run: nothing to do.")
+        return act_result.combine(self.outputs, len(self.skipped))

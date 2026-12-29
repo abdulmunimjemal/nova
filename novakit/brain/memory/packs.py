@@ -125,8 +125,6 @@ def run_tool(brain, inp: dict) -> str:
         rows = listing()
         return ("Installed packs: " + "; ".join(f"{r['pack']} ({len(r['skills'])} skills)" for r in rows)
                 if rows else "No skill packs installed.")
-    if action in ("install", "remove") and not getattr(brain, "turn_from_user", False):
-        return "Refused: install or remove skill packs only when the user asks in this turn."
     if action == "install":
         return install(str(inp.get("source") or ""))
     if action == "remove":

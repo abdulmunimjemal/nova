@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import itertools
 import threading
-import time
 from collections import Counter
 from typing import NamedTuple
 
@@ -21,12 +20,11 @@ from novakit.hands import axread
 # What the element table lists (AXSearch.roles) and what counts as actionable.
 LIST_ROLES = ax.TEXT_ROLES | ax.PRESS_ROLES | {"AXStaticText", "AXCell", "AXRow", "AXImage", "AXLink", "AXDisclosureTriangle"}
 ACTIONABLE = ax.TEXT_ROLES | ax.PRESS_ROLES | {"AXCell", "AXRow"}
-ID_TTL = None  # s; None: ids live as long as one of the last ID_TABLES reads lists them (Freefall)
 ID_TABLES = 8  # Freefall ElementTableStore capacity: ids of the last 8 element tables stay usable
 TABLE_LIMIT = 150  # Freefall ElementOrdering.defaultLimit
 FRAME_TOLERANCE = 1.0  # points (ElementCheck.tolerance)
 _lock = threading.RLock()
-_ids: dict[str, dict] = {}  # id -> {el, pid, key, snap, t, tables}
+_ids: dict[str, dict] = {}  # id -> {el, pid, key, snap, tables}
 _by_key: dict[tuple, str] = {}
 _tables: list[int] = []  # the last ID_TABLES table numbers, oldest first
 _table_counter = itertools.count(1)
@@ -83,25 +81,24 @@ def new_table() -> int:
 def register(el, d: dict, pid: int, table: int | None = None) -> str:
     """A stable id for this element (same process, role, name and frame -> same id) while one of the
     last ID_TABLES tables lists it."""
-    now = time.monotonic()
     snap = _snapshot(d, pid)
     key = (pid, snap[0], snap[1], tuple(round(v) for v in snap[2]))
     with _lock:
-        if ID_TTL:
-            for k in [k for k, v in _ids.items() if now - v["t"] > ID_TTL]:
-                _by_key.pop(_ids.pop(k)["key"], None)
         i = _by_key.get(key)
         if i is None or i not in _ids:
             i = f"e{next(_id_counter)}"
             _by_key[key] = i
         tables = (_ids[i]["tables"] if i in _ids else set()) | {table if table is not None else (_tables[-1] if _tables else 0)}
-        _ids[i] = {"el": el, "pid": pid, "key": key, "snap": snap, "t": now, "tables": tables}
+        _ids[i] = {"el": el, "pid": pid, "key": key, "snap": snap, "tables": tables}
     return i
 
 
-def tail_text(text: str, n: int = 80) -> str:
-    """The end of a terminal's text, where its prompt and the newest output are (blank lines dropped)."""
-    t = "\n".join(line for line in str(text or "").split("\n") if line.strip())
+def caret_text(text: str, caret: int | None, n: int = 120) -> str:
+    """A long text as the model reads it: what leads up to the caret (in a terminal its prompt and the newest output,
+    in a document the line being written), blank lines dropped; its start when the caret is unknown."""
+    if caret is None:
+        return text[:80]
+    t = "\n".join(line for line in text[:caret + 40].split("\n") if line.strip())
     return t if len(t) <= n else "..." + t[-n:]
 
 
@@ -113,9 +110,10 @@ class _Node(NamedTuple):
     layer: str | None = None    # menu, popover, sheet or dialog it is part of
     is_root: bool = False       # it is an open layer itself (those are walked once, from the top)
     row: str = ""               # its line in an outline
+    web: bool = False           # it is inside a web area: the page, not the window around it
 
 
-def _table_row(node: _Node, d: dict, frame: dict, layer: str | None, terminal: bool) -> dict | None:
+def _table_row(node: _Node, d: dict, frame: dict, layer: str | None) -> dict | None:
     """The table row for an element, or None when nothing names it. d: its attributes."""
     role, title, label = ax.as_text(d.get("AXRole")), ax.as_text(d.get("AXTitle")), ax.as_text(d.get("AXDescription"))
     ident = ax.as_text(d.get("AXIdentifier"))
@@ -124,7 +122,8 @@ def _table_row(node: _Node, d: dict, frame: dict, layer: str | None, terminal: b
     value = ""
     if role in ax.TEXT_ROLES or role == "AXStaticText" or not (title or label):
         raw = ax.as_text(ax.attr(node.el, "AXValue"))
-        value = tail_text(raw, 120) if terminal and role == "AXTextArea" else raw[:80]
+        long_area = role == "AXTextArea" and len(raw) > 80
+        value = caret_text(raw, (ax.selected_range(node.el) or (None,))[0]) if long_area else raw[:80]
     named = bool(title or label or ident or placeholder or value)
     if not named and not (role in ax.PRESS_ROLES and (help_ or node.ancestor)):
         return None
@@ -152,7 +151,8 @@ def _children_of(node: _Node, d: dict, layer: str | None) -> list[_Node]:
     ancestor = "" if role == "AXWindow" else (own[:ax.NAME_LIMIT] if own else node.ancestor)
     dialog = axread.dialog_text(node.el, own) if ax.is_dialog(role, ax.as_text(d.get("AXSubrole"))) else node.dialog
     row = row_words(node.el) if role == "AXRow" else node.row
-    return [_Node(c, ancestor, dialog, layer, False, row) for c in reversed(ax.children(node.el, d))]
+    web = node.web or role == "AXWebArea"
+    return [_Node(c, ancestor, dialog, layer, False, row, web) for c in reversed(ax.children(node.el, d))]
 
 
 def _out_of_sight(f: dict, clip: dict) -> bool:
@@ -166,13 +166,14 @@ def _centre_in(frame: dict, f: dict) -> bool:
 
 def _in_order(found: list[dict], max_items: int) -> list[dict]:
     """Open layers first, then enabled controls, disabled ones, text and images, each in reading order. Over the
-    cap, the rows read last (the crowd) go first."""
+    cap, the rows read last (the crowd) go first, then what sits around a web page rather than in it (a browser's
+    tab strip and toolbar)."""
     def group(e):
         return (0 if e.get("layer") else 3) + ((0 if e.get("enabled", True) else 1) if e["role"] in ACTIONABLE else 2)
 
     ordered = sorted(found, key=lambda e: (group(e), e["frame"]["y"] // 8, e["frame"]["x"]))
     if len(ordered) > max_items:
-        kept = {id(e) for e in sorted(ordered, key=lambda e: e["_late"])[:max_items]}
+        kept = {id(e) for e in sorted(ordered, key=lambda e: (e["_late"], not e["_web"]))[:max_items]}
         ordered = [e for e in ordered if id(e) in kept]
     return ordered
 
@@ -190,7 +191,6 @@ def elements(max_items: int = TABLE_LIMIT, display_frame: dict | None = None, ap
     ax.enable_web_ax(pid)
     app = ax.app_element(pid)
     windows = axread.windows_of(app)
-    terminal = apps.is_terminal(pid)    # a terminal's text is read from its end: the prompt and newest output
     clip = None
     if focused_window_only:
         # Nova: only the window being worked in (plus its menus and dialogs), not every window of the app.
@@ -229,9 +229,9 @@ def elements(max_items: int = TABLE_LIMIT, display_frame: dict | None = None, ap
         # cannot see it, so it is not offered); here the frame is the window, or the display.
         if role in LIST_ROLES and f and f["w"] > 1 and f["h"] > 1 and (not clip or layer or _centre_in(clip, f)) \
                 and (not display_frame or _centre_in(display_frame, f)):
-            e = _table_row(node, d, f, layer, terminal)
+            e = _table_row(node, d, f, layer)
             if e:
-                e["_el"], e["_d"], e["_late"] = node.el, d, late
+                e["_el"], e["_d"], e["_late"], e["_web"] = node.el, d, late, node.web
                 kinds[role] += 1
                 found.append(e)
         if role not in ax.TEXT_ROLES:
@@ -241,7 +241,7 @@ def elements(max_items: int = TABLE_LIMIT, display_frame: dict | None = None, ap
     out.truncated = len(found) > max_items or len(found) >= limit or (seen >= max_nodes and bool(stack or crowd))
     out.table = new_table()
     for e in _in_order(found, max_items):
-        del e["_late"]
+        del e["_late"], e["_web"]
         e["id"] = register(e.pop("_el"), e.pop("_d"), pid, out.table)
         out.append(e)
     return out
@@ -252,7 +252,7 @@ def lookup(i: str):
     same process, role, name and frame within 1 point, else stale."""
     with _lock:
         rec = _ids.get(i)
-    if rec is None or (ID_TTL and time.monotonic() - rec["t"] > ID_TTL):
+    if rec is None:
         ax.fail("unknown or expired id (read the app again)")
         return None
     d = ax.attrs(rec["el"])

@@ -35,7 +35,8 @@ private struct MascotGallery: View {
         ("sleeping", ["state": "sleeping"]),
         ("listening, to everything", ["state": "listening", "mode": "active", "level": .number(0.6)]),
         ("thinking", ["state": "thinking"]),
-        ("speaking", ["state": "speaking", "level": .number(0.6)]),
+        ("speaking", ["state": "speaking", "talk": .object(["in": .number(0), "every": .number(0.12), "levels": .array(
+            [0.2, 0.8, 0.5, 0.9, 0.1, 0.6, 0.7, 0.3].map { .number($0) })])]),
         ("acting", ["state": "acting", "caption": "Opening Safari"]),
         ("problem", ["state": "error"]),
     ]

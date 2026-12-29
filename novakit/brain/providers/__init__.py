@@ -23,6 +23,9 @@ from novakit.brain.providers import demo
 from novakit.brain.providers import demo as demo_mod
 from novakit.brain.providers import gemini
 from novakit.brain.providers import responses
+from novakit.settings import models as models_settings
+from novakit.settings import screen as screen_settings
+from novakit.settings.models import ALIASES  # noqa: F401  (what a provider may also be called)
 
 # Every name a user may pick -> the adapter family (Freefall providers/__init__.py VENDORS).
 VENDORS: dict[str, str] = {
@@ -36,9 +39,6 @@ VENDORS: dict[str, str] = {
     "codex": "chatgpt",
     "demo": "demo",
 }
-ALIASES = {"google": "gemini", "codex": "chatgpt", "open router": "openrouter", "chat gpt": "chatgpt",
-           "chatgpt plan": "chatgpt", "chatgpt sign-in": "chatgpt", "demo model": "demo",
-           "other": "openai-compatible", "another server": "openai-compatible", "local": "openai-compatible"}
 
 # Freefall config.py DEFAULT_BASE_URLS.
 BASE_URLS: dict[str, str] = {
@@ -67,10 +67,20 @@ DEFAULT_SORT = "auto"
 NO_KEY = {"openai-compatible", "chatgpt", "demo"}
 
 
-def canonical(name: str) -> str:
-    n = (name or "").strip().lower()
-    n = ALIASES.get(n, n)
-    return n
+KEEP_OPEN_S = 600       # how long an idle connection to the model is kept: the SDK's default closes it after 5 s, and
+                        # opening a new one (TCP and TLS) cost about 240 ms of every turn that came more than 5 s after
+                        # the last (measured 21 Dec 2026)
+
+
+def anthropic_client(**kw):
+    """The Anthropic SDK client with its connection kept open between turns (KEEP_OPEN_S)."""
+    import anthropic
+    import httpx2
+    limits = httpx2.Limits(max_connections=100, max_keepalive_connections=20, keepalive_expiry=KEEP_OPEN_S)
+    return anthropic.Anthropic(http_client=anthropic.DefaultHttpxClient(limits=limits), **kw)
+
+
+canonical = models_settings.canonical
 
 
 def display_name(vendor: str) -> str:
@@ -129,14 +139,13 @@ def get_client(vendor: str, model: str | None = None, base_url: str | None = Non
     `.create` (compaction, reflection, checks) use `background_model` when set."""
     vendor = canonical(vendor)
     if vendor == "anthropic":
-        import anthropic
         k = keys.api_key("anthropic")
         if not k:
             try:
-                return anthropic.Anthropic(**({"base_url": base_url} if base_url else {}))
+                return anthropic_client(**({"base_url": base_url} if base_url else {}))
             except Exception:
                 return MissingKeyClient(MissingKey("anthropic", keys.account("anthropic"), "Anthropic"))
-        return anthropic.Anthropic(api_key=k, **({"base_url": base_url} if base_url else {}))
+        return anthropic_client(api_key=k, **({"base_url": base_url} if base_url else {}))
     if vendor == "demo":      # scripted, no key, no network, never acts: model and base_url do not apply
         return demo.client()
     err = missing_key(vendor)
@@ -220,5 +229,19 @@ class _BadSetting(MissingKey):
         self.vendor, self.env = "", ""
 
 
-__all__ = ["VENDORS", "BASE_URLS", "DEFAULT_MODELS", "get_client", "cache_warmable", "client_for_settings", "settings_block",
+def background_model(cfg: dict | None) -> str:
+    """The model for briefs, checks, reflection and compaction: the background_model setting when one is saved,
+    else the provider's fast model (fast_model.model on Anthropic, the provider's default model elsewhere, whose
+    clients use provider.background_model anyway)."""
+    cfg = cfg or {}
+    explicit = str(cfg.get("background_model") or "").strip()
+    if explicit:
+        return explicit
+    vendor = str((cfg.get("provider") or {}).get("name") or "anthropic").strip().lower()
+    if vendor == "anthropic":
+        return str((cfg.get("fast_model") or {}).get("model") or "").strip() or screen_settings.FAST_MODEL
+    return DEFAULT_MODELS.get(vendor) or screen_settings.FAST_MODEL
+
+
+__all__ = ["VENDORS", "BASE_URLS", "DEFAULT_MODELS", "background_model", "get_client", "cache_warmable", "client_for_settings", "settings_block",
            "missing_key", "canonical", "display_name", "is_scripted", "provider_after_saving_key", "ProviderError", "MissingKey", "keys"]

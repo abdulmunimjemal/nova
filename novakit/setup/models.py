@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import re
 
+# The four big cards, in the order setup shows them.
 PROVIDERS = {
-    "openai": {"name": "OpenAI", "line": "GPT models",
-               "models": [("gpt-6-luna", "Recommended")]},
+    "openrouter": {"name": "OpenRouter", "line": "Many models, one key",
+                   "models": [("google/gemini-3.1-flash-lite", "Recommended")]},
     "anthropic": {"name": "Anthropic", "line": "Haiku, Sonnet and Opus",
                   "models": [("claude-haiku-5-5", "Recommended"), ("claude-sonnet-5-5", "Balanced"),
                              ("claude-opus-5-5", "Most capable")]},
+    "openai": {"name": "OpenAI", "line": "GPT models",
+               "models": [("gpt-6-luna", "Recommended")]},
     "gemini": {"name": "Google Gemini", "line": "Gemini models",
                "models": [("gemini-3.1-flash-lite", "Recommended")]},
-    "openrouter": {"name": "OpenRouter", "line": "Many models, one key",
-                   "models": [("google/gemini-3.1-flash-lite", "Recommended")]},
 }
 # Under "More providers". kind: key (paste a key), signin (the ChatGPT plan), server (any address that speaks the OpenAI API,
 # with a key if it needs one: every other company, and a model on this Mac).
@@ -34,8 +35,7 @@ def provider_kind(provider: str) -> str:
     return ALL_PROVIDERS.get(provider, {}).get("kind", "key")
 
 
-_WORDS = {"gpt": "GPT", "claude": "", "gemini": "Gemini", "flash": "Flash", "lite": "Lite", "pro": "Pro",
-          "haiku": "Haiku", "sonnet": "Sonnet", "opus": "Opus", "luna": "Luna", "mini": "Mini", "nano": "Nano"}
+_WORDS = {"gpt": "GPT", "claude": ""}      # every other part of a model id is written with a capital
 
 
 def pretty_model(mid: str) -> str:

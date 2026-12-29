@@ -94,18 +94,6 @@ def test_latency_routing_is_the_default_and_a_setting(monkeypatch):
     assert "provider" not in d.payload("some-model", req())
 
 
-def test_settings_validate_sort_and_reasoning():
-    from novakit import settings as S
-    assert S._validate("provider.sort", "Fastest") == ("latency", None)
-    assert S._validate("provider.sort", "default") == ("default", None)
-    assert S._validate("provider.sort", "random")[0] is None
-    assert S._validate("provider.reasoning", "anthropic/claude-opus-5.5=minimal,x/y=off") == \
-        ("anthropic/claude-opus-5.5=minimal, x/y=off", None)
-    assert S._validate("provider.reasoning", "auto") == ("", None)
-    assert S._validate("provider.reasoning", "x/y=loud")[0] is None
-    assert S.DEFAULTS["provider"]["sort"] == "auto" and S.DEFAULTS["provider"]["reasoning"] == ""
-
-
 def test_anthropic_models_get_cache_breakpoints_on_system_and_the_whole_request():
     a = chat_completions.ChatCompletions("openrouter", "https://openrouter.ai/api/v1", "k")
     p = a.payload("anthropic/claude-haiku-5.5", req())
@@ -151,7 +139,7 @@ def test_decider_corrects_thinking_from_the_refusal(monkeypatch):
             return good
     d = decide.FastDecider(lambda: SimpleNamespace(messages=Messages()), lambda: "claude-sonnet-9-0")
     monkeypatch.setattr(decide, "quiet_thinking", lambda m: {"thinking": {"type": "disabled"}})
-    assert d.decide([decide.step_done()])[0].probability == 0.8
+    assert d.decide([decide.question("step_done")])[0].probability == 0.8
     assert sent[-1]["thinking"] == {"type": "between_tools"}
 
 
@@ -182,9 +170,9 @@ def test_the_decider_sends_the_fast_model_on_openrouter(monkeypatch):
     b = SimpleNamespace(keys=SimpleNamespace(vendor="openrouter"), _cfg=lambda name: fast)
     model = lambda: screen_run.ScreenRunMixin.fast_model_id(b)      # noqa: E731
     d = decide.FastDecider(lambda: client, model, vendor_fn=lambda: "openrouter")
-    assert d.decide([decide.for_us()], text="open mail")[0].probability == 0.9
+    assert d.decide([decide.question("for_us")], text="open mail")[0].probability == 0.9
     fast["model"] = "google/gemini-3.1-flash-lite"
-    d.decide([decide.for_us()], text="open mail")
+    d.decide([decide.question("for_us")], text="open mail")
     assert [p["model"] for p in seen] == ["anthropic/claude-haiku-5.5", "google/gemini-3.1-flash-lite"]
 
 

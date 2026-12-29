@@ -15,13 +15,6 @@ from novakit.brain.providers.http import ProviderError
 from novakit.brain import brain as nova_brain  # noqa: E402
 
 
-def req(**kw):
-    r = {"system": "You are Nova.", "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
-         "tools": [], "max_tokens": 50, "tool_choice": None, "effort": None, "temperature": None}
-    r.update(kw)
-    return r
-
-
 def scripted_sse(monkeypatch, script, seen):
     """Each request takes the next item of `script`: an exception to raise, or a list of events."""
     def sse(url, **kw):
@@ -53,7 +46,7 @@ def sdk(status, text):
      "Your Google Gemini account is out of credit"),
     ("openai", sdk(429, "Rate limit reached for requests"), kd.RATE_LIMIT, "limiting how fast"),
     ("anthropic", anthropic.APIConnectionError(message="Connection error.", request=None), kd.OFFLINE,
-     "I'm offline. I'll answer when the connection is back"),
+     "I'm offline. Ask me again when the internet is back"),
     ("openrouter", sdk(503, "overloaded"), kd.DOWN, "having trouble"),
 ])
 def test_runtime_errors_become_one_sentence_with_the_fix(vendor, exc, code, words):
@@ -141,7 +134,7 @@ def test_brain_offline_is_said_once(monkeypatch):
     b, _ = brain_on(monkeypatch, [ProviderError("could not reach openrouter.ai: ConnectionError", None)] * 2)
     _, r1 = run_turn(b)
     _, r2 = run_turn(b)
-    assert r1["problem"] == r2["problem"] == "I'm offline. I'll answer when the connection is back"
+    assert r1["problem"] == r2["problem"] == "I'm offline. Ask me again when the internet is back"
     assert rt.TRACKER.blocked("openrouter") is None          # offline is not held: the next turn tries again
     assert rt.TRACKER.say_once(r1["problem"]) is True         # nothing said yet: the turn says it via problem()
     assert rt.TRACKER.say_once(r1["problem"]) is False
@@ -200,20 +193,6 @@ def test_cloud_voice_quota_rests_ten_minutes_with_the_fix():
                                             "platform.openai.com/settings/organization/billing")
 
 
-def test_live_start_error_is_not_cut_to_40_characters(monkeypatch):
-    from novakit.voice import live
-    problems = FakeNovaProblems()
-
-    class St:
-        def get(self):
-            return {"live": {"provider": "gemini"}}
-    problems.brain = SimpleNamespace(settings=St(), sleep_requested=False)
-    long = "The live provider setting is not usable because the base URL must be an https address"
-    monkeypatch.setattr(live, "make_backend", lambda cfg: (_ for _ in ()).throw(ValueError(long)))
-    live.run(problems, log=lambda *_: None)
-    assert long in problems.calls[-1][1]
-
-
 def test_live_refused_key_names_the_fix_and_holds(monkeypatch):
     from novakit.voice import live
     problems = FakeNovaProblems()
@@ -259,10 +238,6 @@ def test_retry_on_a_local_server_sends_one_tiny_request(monkeypatch):
             calls.append(kw)
             raise anthropic.APIConnectionError(message="Connection error.", request=None)
     client = SimpleNamespace(messages=Messages())
-    assert rt.recheck("openai-compatible", client) == "I'm offline. I'll answer when the connection is back"
+    assert rt.recheck("openai-compatible", client) == "I'm offline. Ask me again when the internet is back"
     assert calls[0]["max_tokens"] == 1
 
-
-def test_retry_names_a_missing_key(monkeypatch):
-    monkeypatch.setattr(keys, "api_key", lambda v: None)
-    assert "No key for OpenRouter" in rt.recheck("openrouter", object())

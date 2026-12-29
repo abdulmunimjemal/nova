@@ -80,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .alarm(let text): model.setAlarm(text)
         case .mode(let active): model.setMode(active: active)
         case .quit: NSApp.terminate(nil)
-        case .level, .caption, .show: break
+        case .level, .caption, .show, .talk, .feel: break
         }
     }
 

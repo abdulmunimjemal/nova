@@ -131,7 +131,7 @@ class Compactor:
     def __init__(self, client_factory, model_fn, threshold_fn, log=print):
         self.client_factory, self.model_fn, self.threshold_fn, self.log = client_factory, model_fn, threshold_fn, log
         self.running = False
-        self.ready = None          # (cut index, prefix length when cut, summary)
+        self.ready = None          # (cut index, summary)
 
     def maybe_start(self, history: list):
         """The conversation is measured, not the whole request: the instructions and tools in it (some 25k tokens) never

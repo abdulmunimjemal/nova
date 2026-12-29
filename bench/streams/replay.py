@@ -82,7 +82,7 @@ Answer with one letter."""
         sys.path.insert(0, str(HERE.parent.parent))
         import mlx.core as mx
         mx.set_memory_limit(6 * 1024**3), mx.set_cache_limit(256 * 1024**2)
-        from novakit.brain.decide.local import MLXBackend
+        from novakit.brain.decide.mlx_backend import MLXBackend
         self.be = MLXBackend("mlx-community/Qwen3-4B-4bit")
         self.ids = [self.be.single_token(x) for x in self.LETTERS]
         head, self.tail = self.be.chat_parts(self.SYSTEM)

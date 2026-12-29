@@ -1,18 +1,7 @@
 """Nova imports what the user's other personal agents (Hermes Agent, OpenClaw) know about them, after asking.
 
-API for the onboarding screen and the Nova window (all never raise):
-    agents_bridge.detect() -> list[dict]
-        Read-only. Each agent found: {"agent", "label", "path", "workspace", "mode", "counts": {"user", "people",
-        "projects", "kept_there", "skills", "skills_total"}, "already_imported", "can_ask", "question", "options"}.
-        question is "Hermes found on this Mac. Import what it knows about you?"; options are
-        keep_updated ("Import and keep updated"), once ("Import once") and separate ("Keep separate").
-    agents_bridge.pending() -> list[dict]
-        The same, only agents the user has not answered for yet (mode "ask").
-    agents_bridge.import_now(agent: str, mode: str) -> dict
-        agent "hermes" | "openclaw"; mode "keep_updated" | "once" | "separate". Saves the answer in
-        agents.<agent>.mode and imports now (nothing for separate). Returns {"agent", "mode", "ok", "imported",
-        "skills", "by_section", "skipped", "message"}; message is one plain sentence to show or speak.
-    Inside the running Nova these use its bridge (set by attach); elsewhere a fresh one on the same files.
+API for the onboarding screen and the Nova window, all never raising (see each function): detect(), pending() and
+import_now(agent, mode). Inside the running Nova these use its bridge (set by attach); elsewhere a fresh one.
 
 Nova keeps its own memory and database. The other agents are sources:
 - Nothing is imported until the user answers (agents.<agent>.mode starts at "ask"). "once" imports what exists now;
@@ -37,18 +26,20 @@ import os
 import subprocess
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.core import paths
 from novakit import settings as settings_mod
 from novakit.brain.memory import memory as memory_mod
 from novakit.brain.memory import skills as skills_mod
-from novakit.core import user as user_profile
 from novakit.core.store import now_iso
 from novakit.settings import agents as agents_settings
 from novakit.integrations import agents_files, delegate_agents, delegate_run
-from novakit.integrations.agents_files import LABELS, Agent, strip_tag, tag_of
+from novakit.integrations import agents_base as AFbase
+from novakit.integrations.agents_base import Agent, LABELS, strip_tag, tag_of
 from novakit.integrations.agents_sync import SyncMixin, classify
 
 
@@ -69,8 +60,6 @@ class Bridge(SyncMixin):
         self.runner = runner or self._run_cli
         atexit.register(self.cancel)        # a job does not outlive Nova
         self._lock = threading.RLock()
-        self._wake = threading.Event()
-        self._stop = threading.Event()
         self._thread = None
         self._sig = None
         self._agents: dict[str, Agent] = {}
@@ -88,19 +77,8 @@ class Bridge(SyncMixin):
 
     # ---- detection ---------------------------------------------------------------------------------------
     def detect(self, force: bool = False) -> dict[str, Agent]:
-        cfg = self.cfg()
         if force or not self._detected_at or time.time() - self._detected_at > 86400:
-            found: dict[str, Agent] = {}
-            h = cfg.get("hermes") or {}
-            if h.get("enabled", True):
-                a = agents_files.find_hermes(self.home, self.env, str(h.get("home") or ""))
-                if a:
-                    found["hermes"] = a
-            o = cfg.get("openclaw") or {}
-            if o.get("enabled", True):
-                a = agents_files.find_openclaw(self.home, self.env, str(o.get("home") or ""))
-                if a:
-                    found["openclaw"] = a
+            found = agents_files.find_all(self.home, self.env, self.cfg())
             self._agents, self._detected_at = found, time.time()
             for n, a in found.items():
                 a.lock_dir = self.dir / "locks"
@@ -288,8 +266,7 @@ class Bridge(SyncMixin):
         ask_cfg = dict(cfg.get("ask") or {})
         if not ask_cfg.get("enabled", True):
             return "Handing jobs to other agents is off in my settings (agents.ask.enabled)."
-        name = (agent or "hermes").strip().lower().replace(" ", "")
-        name = {"claw": "openclaw", "openclaw": "openclaw", "hermes": "hermes", "": "hermes"}.get(name, name)
+        name = delegate_agents.norm_agent(agent) or "hermes"
         a = self.detect().get(name)
         if not a:
             return f"I don't see {LABELS.get(name, agent)} on this Mac."
@@ -306,7 +283,7 @@ class Bridge(SyncMixin):
         if name == "openclaw":
             ask_cfg["agent_id"] = (cfg.get("openclaw") or {}).get("agent_id") or "main"
         cmd = a.ask_command(cli, ask_cfg, seconds)
-        jid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + name
+        jid = f'{datetime.now().strftime("%Y%m%d-%H%M%S")}-{name}-{uuid.uuid4().hex[:6]}'   # two jobs in one second differ
         job = {"id": jid, "agent": name, "task": task, "started": now_iso(), "running": True, "stop": threading.Event()}
         self.jobs[jid] = job
 
@@ -331,7 +308,7 @@ class Bridge(SyncMixin):
                 answer, sid, ok = f"Could not run {a.label}: {type(e).__name__}.", "", False
             path = self._save_result(job, answer, sid, ok)
             job.update({"running": False, "ok": ok, "answer": answer, "session": sid, "path": path,
-                        "short": agents_files.first_sentences(answer, 280), "finished": now_iso()})
+                        "short": AFbase.first_sentences(answer, 280), "finished": now_iso()})
             if on_done and not job["stop"].is_set():        # who said stop does not need to hear it stopped
                 try:
                     on_done(job)
@@ -352,7 +329,7 @@ class Bridge(SyncMixin):
         text = (f"# {LABELS[job['agent']]} job {job['id']}\n\nStarted: {job['started']}\nFinished: {now_iso()}\n"
                 f"Result: {'done' if ok else 'failed'}\n" + (f"{LABELS[job['agent']]} session: {sid}\n" if sid else "")
                 + f"\n## Task\n\n{job['task']}\n\n## Answer\n\n{answer}\n")
-        agents_files.atomic_write(p, text, 0o600)
+        AFbase.atomic_write(p, text, 0o600)
         return str(p)
 
     def results(self, n: int = 5) -> str:
@@ -364,7 +341,7 @@ class Bridge(SyncMixin):
         for f in reversed(files):
             t = f.read_text(encoding="utf-8")
             ans = t.split("## Answer", 1)[-1].strip()
-            out.append(f"- {f.stem}: {agents_files.first_sentences(ans, 300)} (full answer: {f})")
+            out.append(f"- {f.stem}: {AFbase.first_sentences(ans, 300)} (full answer: {f})")
         return "Recent jobs:\n" + "\n".join(out)
 
 
@@ -407,8 +384,6 @@ def run_tool(brain, inp: dict) -> str:
         return b.status_text(agent)
     if action == "results":
         return b.results()
-    if action in ("import", "sync", "ask") and not getattr(brain, "turn_from_user", False):
-        return f"Refused: {action} only when {user_profile.name()} asks for it in this turn."
     if action == "import":
         return b.import_now(agent or "hermes", str(inp.get("mode") or "once"), source="voice")["message"]
     if action == "sync":

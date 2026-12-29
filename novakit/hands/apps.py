@@ -4,7 +4,6 @@ Ported from Freefall (MIT; the notice is in ax.py).
 """
 from __future__ import annotations
 
-import re
 import time
 
 import ApplicationServices as A
@@ -13,9 +12,6 @@ from AppKit import NSBundle, NSRunningApplication, NSWorkspace
 
 from novakit.hands import appnames
 from novakit.hands import ax
-
-TERMINALS = re.compile(r"\b(terminal|iterm2?|warp|ghostty|kitty|alacritty|wezterm|hyper|tabby)\b", re.I)
-BROWSERS = ("google chrome", "chrome", "brave browser", "microsoft edge", "arc", "safari", "chromium", "firefox")
 
 
 def running(pid: int):
@@ -26,7 +22,7 @@ def running(pid: int):
 def app_name(pid: int) -> str:
     try:
         a = running(pid)
-        return clean_name(a.localizedName()) if a is not None else "another app"
+        return appnames.plain(a.localizedName()) if a is not None else "another app"
     except Exception:
         return "another app"
 
@@ -111,29 +107,14 @@ def front_app() -> dict:
     if a is None:
         return {}
     pid = int(a.processIdentifier())
-    w = ax.attr(ax.app_element(pid), "AXFocusedWindow") or ax.attr(ax.app_element(pid), "AXMainWindow")
+    el = ax.app_element(pid)
+    w = ax.attr(el, "AXFocusedWindow") or ax.attr(el, "AXMainWindow")
     return {
-        "name": clean_name(a.localizedName()),
+        "name": appnames.plain(a.localizedName()),
         "pid": pid,
         "bundle_id": str(a.bundleIdentifier() or ""),
         "window_title": ax.as_text(ax.attr(w, "AXTitle")) if w is not None else "",
     }
-
-
-def is_terminal(pid: int) -> bool:
-    try:
-        a = running(pid)
-        return bool(a is not None and TERMINALS.search(str(a.localizedName() or "")))
-    except Exception:
-        return False
-
-
-_INVISIBLE = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"))
-
-
-def clean_name(name) -> str:
-    """App names can carry invisible direction marks (WhatsApp's is "\u200eWhatsApp")."""
-    return str(name or "").translate(_INVISIBLE).strip()
 
 
 def app_pid(name: str) -> int | None:
@@ -141,20 +122,20 @@ def app_pid(name: str) -> int | None:
     Falls back to the names the app publishes for every language (Freefall ApplicationNames:
     "System Settings" finds Systemeinstellungen on a German Mac); identity beats a translation,
     and a tie finds nothing."""
-    n = clean_name(name).lower().removesuffix(".app")
+    n = appnames.plain(name).lower().removesuffix(".app")
     if not n:
         return None
     best = None
     listed = list(NSWorkspace.sharedWorkspace().runningApplications())
     for a in listed:
-        nm, bid = clean_name(a.localizedName()).lower(), (a.bundleIdentifier() or "").lower()
+        nm, bid = appnames.plain(a.localizedName()).lower(), (a.bundleIdentifier() or "").lower()
         if n in (nm, bid):
             if a.activationPolicy() == 0:
                 return int(a.processIdentifier())
             best = best or int(a.processIdentifier())
     if best:
         return best
-    late = _launched_pid(clean_name(name).removesuffix(".app"))
+    late = _launched_pid(appnames.plain(name).removesuffix(".app"))
     if late:
         return late
     hits = {"identity": [], "localized": []}
@@ -166,10 +147,6 @@ def app_pid(name: str) -> int | None:
             hits[m].append(int(a.processIdentifier()))
     pick = hits["identity"] or hits["localized"]
     return pick[0] if len(set(pick)) == 1 else None
-
-
-def is_browser(name: str) -> bool:
-    return (name or "").lower() in BROWSERS
 
 
 def bring_forward(el):

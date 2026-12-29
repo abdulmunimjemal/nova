@@ -12,12 +12,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from bench import direct_bench as b  # noqa: E402
-from novakit.brain.decide import direct, handover, local  # noqa: E402
+from novakit.brain.decide import direct, handover, local, mlx_backend  # noqa: E402
 
 
 def main():
     from novakit.brain.decide.d1 import D1
-    d1 = D1(local.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
+    d1 = D1(mlx_backend.local_model_path("LiquidAI/d1-2B-MLX-4bit"))
     rows = []
     for c in b.cases(sys.argv[1]):
         o = direct.options(c["said"], c["app"], c["controls"], b.APPS, local.prune, local.short_line)

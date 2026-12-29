@@ -28,532 +28,35 @@ Freefall's rules kept as they are:
 """
 from __future__ import annotations
 
-import re
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 from novakit.hands import ax
 from novakit.hands import axread
-
-# ----------------------------------------------------------------------------- keys (Keys.swift)
-KEY_CODES: dict[str, int] = {
-    # letters
-    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9,
-    "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "o": 31, "u": 32,
-    "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "n": 45, "m": 46,
-    # digits
-    "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26, "8": 28, "0": 29,
-    # punctuation
-    "=": 24, "+": 24, "-": 27, "]": 30, "[": 33, "'": 39, ";": 41, "\\": 42, ",": 43, "/": 44,
-    ".": 47, "`": 50,
-    # named keys
-    "return": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53,
-    "forwarddelete": 117, "home": 115, "end": 119, "pageup": 116, "pagedown": 121,
-    "left": 123, "right": 124, "down": 125, "up": 126, "help": 114, "capslock": 57,
-    "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97, "f7": 98, "f8": 100,
-    "f9": 101, "f10": 109, "f11": 103, "f12": 111, "f13": 105, "f14": 107, "f15": 113,
-    "f16": 106, "f17": 64, "f18": 79, "f19": 80, "f20": 90,
-    "volumeup": 72, "volumedown": 73, "mute": 74,
-    # modifiers
-    "cmd": 55, "shift": 56, "option": 58, "control": 59, "fn": 63,
-    "rightcmd": 54, "rightshift": 60, "rightoption": 61, "rightcontrol": 62,
-}
-ALIASES = {
-    "command": "cmd", "meta": "cmd", "super": "cmd", "win": "cmd", "⌘": "cmd",
-    "alt": "option", "opt": "option", "⌥": "option",
-    "ctrl": "control", "ctl": "control", "⌃": "control",
-    "⇧": "shift",
-    "enter": "return", "ret": "return", "↩": "return",
-    "esc": "escape",
-    "backspace": "delete", "bksp": "delete", "del": "forwarddelete",
-    "pgup": "pageup", "pgdn": "pagedown", "page_up": "pageup", "page_down": "pagedown",
-    "arrowleft": "left", "arrowright": "right", "arrowup": "up", "arrowdown": "down",
-    "spacebar": "space", "minus": "-", "equal": "=", "equals": "=", "comma": ",",
-    "period": ".", "slash": "/", "backslash": "\\", "semicolon": ";", "quote": "'",
-    "backtick": "`", "grave": "`", "plus": "+",
-    # one modifier on its own (the talk key): "right option", "Right ⌥", "right alt", "left fn", "globe"
-    "rightalt": "rightoption", "rightopt": "rightoption", "right⌥": "rightoption", "altright": "rightoption",
-    "rightcommand": "rightcmd", "right⌘": "rightcmd", "rightmeta": "rightcmd", "metaright": "rightcmd",
-    "rightctrl": "rightcontrol", "rightctl": "rightcontrol", "right⌃": "rightcontrol", "controlright": "rightcontrol",
-    "rightshift⇧": "rightshift", "right⇧": "rightshift",
-    "leftfn": "fn", "rightfn": "fn", "function": "fn", "globe": "fn", "🌐": "fn", "fnkey": "fn",
-    "leftoption": "option", "leftalt": "option", "left⌥": "option", "leftcommand": "cmd", "leftcmd": "cmd",
-    "left⌘": "cmd", "leftcontrol": "control", "leftctrl": "control", "left⌃": "control", "leftshift": "shift",
-}
-MODIFIER_KEYS = {"cmd", "shift", "option", "control", "fn", "rightcmd", "rightshift", "rightoption", "rightcontrol"}
-MOD_ORDER = ("control", "option", "shift", "cmd")
-MOD_SYMBOL = {"control": "⌃", "option": "⌥", "shift": "⇧", "cmd": "⌘"}
-MOD_WORD = {"control": "Control", "option": "Option", "shift": "Shift", "cmd": "Command"}
-# CGEventFlags bits
-FLAG_BITS = {"control": 0x0004_0000, "option": 0x0008_0000, "shift": 0x0002_0000, "cmd": 0x0010_0000}
-FN_BIT = 0x0080_0000
-# A modifier on its own as the talk key: key code -> (setting text, symbol, words, its own flag bit).
-SOLO = {
-    61: ("rightoption", "Right ⌥", "Right Option", FLAG_BITS["option"]),
-    54: ("rightcmd", "Right ⌘", "Right Command", FLAG_BITS["cmd"]),
-    62: ("rightcontrol", "Right ⌃", "Right Control", FLAG_BITS["control"]),
-    63: ("fn", "fn", "fn", FN_BIT),
-    # refused by check(), parsed so the reason can be given in plain words
-    58: ("option", "Left ⌥", "Left Option", FLAG_BITS["option"]),
-    55: ("cmd", "Left ⌘", "Left Command", FLAG_BITS["cmd"]),
-    59: ("control", "Left ⌃", "Left Control", FLAG_BITS["control"]),
-    56: ("shift", "Left ⇧", "Left Shift", FLAG_BITS["shift"]),
-    60: ("rightshift", "Right ⇧", "Right Shift", FLAG_BITS["shift"]),
-}
-SOLO_OK = (61, 54, 62, 63)              # the modifiers that may be the talk key on their own
-RIGHT_OPTION = 61
-TAP_MS = 350                            # hotkeys.tap_ms: a press shorter than this is a tap, longer is a hold
-OTHER_MODS = FLAG_BITS["control"] | FLAG_BITS["option"] | FLAG_BITS["shift"] | FLAG_BITS["cmd"] | FN_BIT
-ESCAPE, RETURN, SPACE = 53, 36, 49
-FUNCTION_KEYS = {122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90}
-NAMED = {
-    49: "Space", 36: "Return", 48: "Tab", 51: "Delete", 53: "Esc", 117: "Fwd Delete",
-    115: "Home", 119: "End", 116: "Page Up", 121: "Page Down",
-    123: "←", 124: "→", 125: "↓", 126: "↑",
-    122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8",
-    101: "F9", 109: "F10", 103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15",
-    106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20",
-}
-# Browser KeyboardEvent.code -> key name, for a recorder in the Nova window (web UI).
-JS_CODES = {**{f"Key{c.upper()}": c for c in "abcdefghijklmnopqrstuvwxyz"},
-            **{f"Digit{d}": d for d in "0123456789"},
-            **{f"F{i}": f"f{i}" for i in range(1, 21)},
-            "Space": "space", "Enter": "return", "NumpadEnter": "return", "Tab": "tab", "Backspace": "delete",
-            "Delete": "forwarddelete", "Escape": "escape", "Home": "home", "End": "end", "PageUp": "pageup",
-            "PageDown": "pagedown", "ArrowLeft": "left", "ArrowRight": "right", "ArrowUp": "up",
-            "ArrowDown": "down", "Minus": "-", "Equal": "=", "BracketLeft": "[", "BracketRight": "]",
-            "Quote": "'", "Semicolon": ";", "Backslash": "\\", "Comma": ",", "Slash": "/", "Period": ".",
-            "Backquote": "`"}
-# A modifier pressed and released on its own in the recorder (KeyboardEvent.code). Browsers never see fn.
-JS_SOLO = {"AltRight": "rightoption", "MetaRight": "rightcmd", "ControlRight": "rightcontrol",
-           "AltLeft": "option", "MetaLeft": "cmd", "ControlLeft": "control", "ShiftLeft": "shift",
-           "ShiftRight": "rightshift", "Fn": "fn"}
-
-
-def normalize_key(name: str) -> str | None:
-    k = str(name).strip().lower()
-    if not k:
-        return None
-    if len(k) > 1:
-        k = re.sub(r"^the\s+", "", k)
-        k = re.sub(r"\s+keys?$", "", k) if k not in ("key",) else k
-        k = k.replace(" ", "").replace("-", "") if k not in ("-",) else k
-    if len(k) == 1 and k in KEY_CODES:
-        return k
-    a = ALIASES.get(k, k)
-    return a if a in KEY_CODES else None
-
-
-def parse_combo(combo: str) -> list[str] | None:
-    """'cmd+shift+t' -> ['cmd', 'shift', 't']; also '⌃⇧Space'. None if any key is unknown."""
-    text = str(combo or "").strip()
-    if not text or text == "+":
-        return None
-    one = normalize_key(text)
-    if one is not None and "+" not in text:
-        return [one]                                 # "Right Option", "right option key", "fn"
-    if "+" not in text and " " in text:              # spoken: "control shift space", "right command and k"
-        words = [w for w in re.split(r"\s+", text.lower()) if w not in ("and", "plus", "then", "the", "key", "keys")]
-        merged, i = [], 0
-        while i < len(words):
-            if words[i] in ("right", "left") and i + 1 < len(words):
-                merged.append(words[i] + words[i + 1])
-                i += 2
-            else:
-                merged.append(words[i])
-                i += 1
-        keys = [normalize_key(w) for w in merged]
-        if merged and all(keys):
-            return keys
-    if "+" not in text and any(ch in text for ch in MOD_SYMBOL.values()):
-        mods = []
-        while text and text[0] in "⌃⌥⇧⌘":
-            mods.append(text[0])
-            text = text[1:]
-        parts = mods + [text]
-    else:
-        parts = text.replace(" ", "").split("+")
-        if len(parts) >= 2 and parts[-1] == "" and text.endswith("++"):
-            parts = parts[:-2] + ["+"]
-    keys = []
-    for p in parts:
-        if not p:
-            return None
-        n = normalize_key(p)
-        if n is None:
-            return None
-        keys.append(n)
-    return keys or None
-
-
-@dataclass(frozen=True)
-class Shortcut:
-    key_code: int
-    mods: frozenset = field(default_factory=frozenset)
-
-    @classmethod
-    def parse(cls, combo: str) -> "Shortcut | None":
-        keys = parse_combo(combo)
-        if not keys:
-            return None
-        if len(keys) == 1 and keys[0] in MODIFIER_KEYS:
-            return cls(KEY_CODES[keys[0]])               # a modifier on its own (the talk key)
-        mods, key = set(), None
-        for k in keys:
-            base = k.replace("right", "") if k.startswith("right") else k
-            if k in MODIFIER_KEYS and base in FLAG_BITS:
-                mods.add(base)
-            elif k in MODIFIER_KEYS:
-                return None                          # fn alone is not a shortcut modifier here
-            else:
-                if key is not None:
-                    return None
-                key = KEY_CODES[k]
-        return cls(key, frozenset(mods)) if key is not None else None
-
-    @staticmethod
-    def mods_from_flags(raw: int) -> frozenset:
-        return frozenset(m for m, bit in FLAG_BITS.items() if int(raw) & bit)
-
-    @classmethod
-    def from_js(cls, code: str, ctrl=False, alt=False, shift=False, meta=False) -> "Shortcut | None":
-        """A key event from the Nova window's recorder (KeyboardEvent.code and its modifier flags). A modifier
-        code (AltRight) is that modifier on its own: the recorder sends it when it went up with nothing else."""
-        if str(code) in JS_SOLO:
-            return cls(KEY_CODES[JS_SOLO[str(code)]])
-        name = JS_CODES.get(str(code))
-        if name is None:
-            return None
-        mods = {m for m, on in (("control", ctrl), ("option", alt), ("shift", shift), ("cmd", meta)) if on}
-        return cls(KEY_CODES[name], frozenset(mods))
-
-    @property
-    def ordered_mods(self) -> list[str]:
-        return [m for m in MOD_ORDER if m in self.mods]
-
-    @property
-    def is_solo(self) -> bool:
-        """A modifier on its own (Right Option): tap to switch listening, hold to talk."""
-        return self.key_code in SOLO and not self.mods
-
-    @property
-    def own_bit(self) -> int:
-        return SOLO[self.key_code][3] if self.is_solo else 0
-
-    @property
-    def key_name(self) -> str:
-        if self.is_solo:
-            return SOLO[self.key_code][1]
-        if self.key_code in NAMED:
-            return NAMED[self.key_code]
-        for k, c in KEY_CODES.items():
-            if c == self.key_code and len(k) == 1 and k != "+":
-                return k.upper()
-        return f"Key {self.key_code}"
-
-    @property
-    def display(self) -> str:
-        """'⌃Space', '⌥⌘K'."""
-        return "".join(MOD_SYMBOL[m] for m in self.ordered_mods) + self.key_name
-
-    @property
-    def words(self) -> str:
-        """'Control and Space', 'Option, Command and K', 'Right Option': for speech."""
-        if self.is_solo:
-            return SOLO[self.key_code][2]
-        parts = [MOD_WORD[m] for m in self.ordered_mods] + [self.key_name]
-        return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
-
-    @property
-    def combo(self) -> str:
-        """Canonical setting text: 'control+shift+space', 'rightoption'."""
-        if self.is_solo:
-            return SOLO[self.key_code][0]
-        key = next((k for k, c in KEY_CODES.items() if c == self.key_code and k not in MODIFIER_KEYS
-                    and k != "+"), str(self.key_code))
-        return "+".join(self.ordered_mods + [key])
-
-    @property
-    def is_function_key(self) -> bool:
-        return self.key_code in FUNCTION_KEYS
-
-    def __str__(self):
-        return self.display
-
-
-DEFAULT_TALK = Shortcut(RIGHT_OPTION)              # tap: listen to everything or only when called; hold: talk
-OLD_DEFAULT_TALK = Shortcut(SPACE, frozenset({"control"}))     # the talk default until 17 Dec 2026 (Freefall's)
-# Not ⌃⇧Space (the talk shortcut where macOS holds ⌃Space), not ⌃⌥ (the VoiceOver keys), and none of
-# macOS's own Space shortcuts.
-DEFAULT_OPEN = Shortcut(SPACE, frozenset({"shift", "cmd"}))
-FALLBACK_TALK = Shortcut(SPACE, frozenset({"control", "shift"}))
-
-
-# ----------------------------------------------------------------------------- what macOS holds
-def read_symbolic_hotkeys() -> dict | None:
-    """AppleSymbolicHotKeys from com.apple.symbolichotkeys (read only)."""
-    try:
-        from Foundation import NSUserDefaults
-        d = NSUserDefaults.alloc().initWithSuiteName_("com.apple.symbolichotkeys")
-        v = d.dictionaryForKey_("AppleSymbolicHotKeys") if d is not None else None
-        return _plain(v) if v is not None else None
-    except Exception:
-        return None
-
-
-def read_enabled_input_sources() -> list | None:
-    """AppleEnabledInputSources from com.apple.HIToolbox (read only)."""
-    try:
-        from Foundation import NSUserDefaults
-        d = NSUserDefaults.alloc().initWithSuiteName_("com.apple.HIToolbox")
-        v = d.arrayForKey_("AppleEnabledInputSources") if d is not None else None
-        return _plain(v) if v is not None else None
-    except Exception:
-        return None
-
-
-def _plain(v):
-    """Foundation containers to Python ones."""
-    try:
-        from Foundation import NSArray, NSDictionary, NSNumber, NSString
-    except Exception:
-        return v
-    if isinstance(v, NSDictionary) or isinstance(v, dict):
-        return {str(k): _plain(v[k]) for k in v}
-    if isinstance(v, NSArray) or isinstance(v, (list, tuple)):
-        return [_plain(x) for x in v]
-    if isinstance(v, NSString):
-        return str(v)
-    if isinstance(v, NSNumber):
-        return int(v) if float(v) == int(v) else float(v)
-    return v
-
-
-def input_source_shortcuts(symbolic: dict | None) -> list[Shortcut]:
-    """The enabled input-source shortcuts (60 = previous source, 61 = next source). A Mac that never
-    changed them has no entry: the macOS defaults apply."""
-    defaults = [("60", Shortcut(SPACE, frozenset({"control"}))), ("61", Shortcut(SPACE, frozenset({"control", "option"})))]
-    out = []
-    for hid, sc in defaults:
-        entry = (symbolic or {}).get(hid)
-        if not isinstance(entry, dict):
-            out.append(sc)
-            continue
-        if not bool(entry.get("enabled", False)):
-            continue
-        params = (entry.get("value") or {}).get("parameters") or []
-        try:
-            out.append(Shortcut(int(params[1]), Shortcut.mods_from_flags(int(params[2]))))
-        except (IndexError, TypeError, ValueError):
-            out.append(sc)
-    return out
-
-
-def keyboard_sources(enabled: list | None) -> int:
-    """Keyboard layouts and input methods; the emoji palette and press-and-hold do not count."""
-    return sum(1 for s in (enabled or []) if isinstance(s, dict)
-               and s.get("InputSourceKind") != "Non Keyboard Input Method")
-
-
-def system_holds(s: Shortcut, symbolic: dict | None = None, sources: int | None = None) -> bool:
-    """True when macOS acts on `s` itself: it switches the keyboard input source."""
-    if sources is None:
-        sources = keyboard_sources(read_enabled_input_sources())
-    if symbolic is None:
-        symbolic = read_symbolic_hotkeys()
-    return sources > 1 and s in input_source_shortcuts(symbolic)
-
-
-def default_talk(symbolic=None, sources=None) -> Shortcut:
-    """The talk key for a new install: Right Option (macOS never switches input sources on it)."""
-    return DEFAULT_TALK
-
-
-def moved_note(old: Shortcut = OLD_DEFAULT_TALK, new: Shortcut = FALLBACK_TALK) -> str:
-    return (f"Your talk shortcut is now {new.display}. macOS uses {old.display} to switch the keyboard input "
-            f"source on this Mac. You can change it in Nova's settings.")
-
-
-def held_note(s: Shortcut) -> str:
-    return (f"{s.display} also switches the keyboard input source on this Mac. Pick another shortcut, "
-            f"for example {FALLBACK_TALK.display}.")
-
-
-# ----------------------------------------------------------------------------- conflict rules
-@dataclass(frozen=True)
-class Conflict:
-    message: str
-    blocking: bool
-
-
-_KNOWN = [
-    ("cmd+space", "Spotlight", True), ("option+cmd+space", "Finder search", True),
-    ("control+cmd+space", "Emoji & Symbols", True), ("cmd+tab", "the app switcher", True),
-    ("shift+cmd+tab", "the app switcher", True), ("cmd+`", "switching windows", True),
-    ("cmd+q", "Quit", True), ("shift+cmd+q", "Log Out", True), ("control+cmd+q", "Lock Screen", True),
-    ("option+cmd+escape", "Force Quit", True), ("cmd+w", "Close Window", True), ("cmd+h", "Hide", True),
-    ("option+cmd+h", "Hide Others", True), ("cmd+m", "Minimize", True), ("cmd+,", "Settings in every app", True),
-    ("control+cmd+f", "Full Screen", True), ("cmd+c", "Copy", True), ("cmd+v", "Paste", True),
-    ("cmd+x", "Cut", True), ("cmd+z", "Undo", True), ("shift+cmd+z", "Redo", True), ("cmd+a", "Select All", True),
-    ("cmd+s", "Save", True), ("cmd+p", "Print", True), ("cmd+n", "New", True), ("cmd+o", "Open", True),
-    ("cmd+f", "Find", True), ("cmd+t", "New Tab", True), ("shift+cmd+3", "Screenshot", True),
-    ("shift+cmd+4", "Screenshot", True), ("shift+cmd+5", "Screenshot", True), ("shift+cmd+/", "Help", True),
-    ("control+up", "Mission Control", True), ("control+down", "App Exposé", True),
-    ("control+left", "switching Spaces", True), ("control+right", "switching Spaces", True),
-    ("control+space", "Select the previous input source (only with more than one keyboard input source)", False),
-    ("control+option+space", "Select the next input source (only with more than one keyboard input source)", False),
-]
-KNOWN: dict[Shortcut, tuple[str, bool]] = {Shortcut.parse(c): (n, b) for c, n, b in _KNOWN}
-
-
-def conflict(s: Shortcut, others: list | tuple = ()) -> Conflict | None:
-    """None when `s` is fine. `others`: the other Nova shortcuts (talk, open, stop)."""
-    if s.key_code == ESCAPE:
-        return Conflict("Esc is kept for stopping: Esc twice always stops everything.", True)
-    if s.is_solo:
-        return solo_conflict(s)
-    if s in [o for o in others if o is not None]:
-        return Conflict(f"{s.display} is already a Nova shortcut. Each one needs its own keys.", True)
-    strong = s.mods - {"shift"}
-    if not strong and not s.is_function_key:
-        return Conflict("Add ⌃, ⌥ or ⌘ so normal typing never triggers it.", True)
-    if s in KNOWN:
-        name, blocking = KNOWN[s]
-        return Conflict(f"{s.display} is used by macOS for {name}.", blocking)
-    return None
-
-
-SOLO_CHOICES = "Right Option, Right Command, Right Control or fn"
-
-
-def solo_conflict(s: Shortcut) -> Conflict | None:
-    """A modifier on its own: only the right-hand ones and fn, which normal typing and shortcuts leave alone."""
-    words = SOLO[s.key_code][2]
-    if s.key_code in (56, 60):
-        return Conflict(f"Shift on its own is used for typing capitals. Use {SOLO_CHOICES}.", True)
-    if s.key_code not in SOLO_OK:
-        return Conflict(f"{words} on its own is part of too many shortcuts. Use {SOLO_CHOICES}.", True)
-    if s.key_code == 63:
-        return Conflict("macOS may also use fn (the globe key) for the emoji picker, dictation or the input source. "
-                        "If it does, set \"Press fn key to\" to \"Do Nothing\" in System Settings, Keyboard.", False)
-    return None
-
-
-def allowed(s: Shortcut, others=()) -> bool:
-    c = conflict(s, others)
-    return not (c and c.blocking)
-
-
-MEETING_SLOTS = ("meeting_say", "meeting_catch_up", "meeting_panel")
-SLOTS = ("talk", "open", "stop", *MEETING_SLOTS)
-
-
-def check(slot: str, value, current: dict) -> tuple[str, str | None, str | None]:
-    """Validate a shortcut for `slot` against the other slots in `current` (setting values).
-    Returns (canonical value, error, warning). "" means none (open and stop may be none; talk may not)."""
-    text = str(value if value is not None else "").strip()
-    if text.lower() in ("", "none", "off", "no", "nothing", "remove", "disabled"):
-        if slot == "talk":
-            return "", "The talk shortcut cannot be removed. Turn hotkeys off instead.", None
-        return "", None, None
-    s = Shortcut.parse(text)
-    if s is None:
-        return "", (f"'{text}' is not a key I know. Say a key on its own like right option, or a combination "
-                    f"like control+shift+space."), None
-    if s.is_solo and slot != "talk":
-        return "", "A key on its own works only for the talk key. Add ⌃, ⌥ or ⌘ for this one.", None
-    others = [Shortcut.parse(str(current.get(o) or "")) for o in SLOTS if o != slot]
-    c = conflict(s, others)
-    if c and c.blocking:
-        return "", c.message, None
-    warn = c.message if c else None
-    if slot == "talk" and not warn:
-        try:
-            if system_holds(s):
-                warn = held_note(s)
-        except Exception:
-            pass
-    return s.combo, None, warn
-
-
-def record(key_code: int | None = None, flags: int = 0, js: dict | None = None, slot: str = "talk",
-           current: dict | None = None) -> dict:
-    """The recorder (ShortcutRecorder.swift) without the UI: a key press becomes a shortcut, or the reason
-    it is refused. Esc alone cancels. Give a macOS key code and CGEventFlags, or a browser key event
-    as js={"code": "Space", "ctrlKey": true, ...}. Returns {ok, value, display, message, cancelled}."""
-    if js is not None:
-        s = Shortcut.from_js(js.get("code"), js.get("ctrlKey"), js.get("altKey"), js.get("shiftKey"), js.get("metaKey"))
-    else:
-        if key_code is not None and int(key_code) in SOLO:
-            s = Shortcut(int(key_code))               # a modifier pressed and released on its own
-        else:
-            s = Shortcut(int(key_code), Shortcut.mods_from_flags(flags)) if key_code is not None else None
-    if s is None:
-        return {"ok": False, "message": "That key cannot be used for a shortcut."}
-    if s.key_code == ESCAPE and not s.mods:
-        return {"ok": False, "cancelled": True, "message": "Cancelled."}
-    value, err, warn = check(slot, s.combo, current or {})
-    if err:
-        return {"ok": False, "display": s.display, "message": err}
-    return {"ok": True, "value": value, "display": s.display, "message": warn}
-
-
-def migrate_talk_once(settings, symbolic=None, sources=None) -> str | None:
-    """Freefall's CompanionSettings.load: where macOS switches the input source on ⌃Space, a talk shortcut
-    of ⌃Space (the default, or one saved before the clash was known) becomes ⌃⇧Space, once. Returns the
-    note to tell the user, or None. Afterwards a ⌃Space they pick on purpose is kept."""
-    hk = (settings.get() or {}).get("hotkeys") or {}
-    if hk.get("talk_moved"):
-        return None
-    talk = Shortcut.parse(str(hk.get("talk") or "")) or DEFAULT_TALK
-    if talk != OLD_DEFAULT_TALK or not system_holds(talk, symbolic, sources):
-        return None
-    patch = {"hotkeys.talk": FALLBACK_TALK.combo, "hotkeys.talk_moved": True}
-    if Shortcut.parse(str(hk.get("stop") or "")) == FALLBACK_TALK:
-        patch["hotkeys.stop"] = ""
-    settings.update(patch, source="hotkeys")
-    return moved_note()
-
-
-def tap_seconds(hk: dict) -> float:
-    try:
-        ms = int(float((hk or {}).get("tap_ms") or TAP_MS))
-    except (TypeError, ValueError):
-        ms = TAP_MS
-    return max(150, min(1000, ms)) / 1000
-
-
-def talk_was_picked(settings) -> bool:
-    """True when hotkeys.talk was ever set by the user (by voice, in the window or in setup), not by Nova's own
-    migration (source "hotkeys"). Read from the settings change log."""
-    try:
-        rows = settings.history(limit=1_000_000)
-    except Exception:
-        return True                       # unknown: never take a key away
-    return any(r.get("key") == "hotkeys.talk" and r.get("source") != "hotkeys" for r in rows or [])
-
-
-def key_moved_note(new: Shortcut = DEFAULT_TALK) -> str:
-    return (f"Your talk key is now {new.words}: tap it to have me listen to everything, tap again for only when "
-            f"you call me, or hold it to talk. You can change it in Settings or by voice.")
-
-
-def migrate_talk_key_once(settings) -> str | None:
-    """Right Option as the talk key, once. A Mac still on the old default ⌃Space, or on the
-    ⌃⇧Space it moved to, that the user never picked, moves to Right Option. A key they picked is kept. Returns
-    the note to tell the user, or None."""
-    hk = (settings.get() or {}).get("hotkeys") or {}
-    if hk.get("talk_key_updated"):
-        return None
-    talk = Shortcut.parse(str(hk.get("talk") or ""))
-    patch: dict = {"hotkeys.talk_key_updated": True}
-    note = None
-    if talk in (OLD_DEFAULT_TALK, FALLBACK_TALK) and not talk_was_picked(settings):
-        patch["hotkeys.talk"] = DEFAULT_TALK.combo
-        note = key_moved_note()
-    settings.update(patch, source="hotkeys")
-    return note
+from novakit.settings import registry
+from novakit.settings import speech as speech_settings
+from novakit.voice.listen.hotkeys_shortcut import (
+    ESCAPE,
+    OTHER_MODS,
+    RETURN,
+    Shortcut,
+    TAP_MS,
+)
+from novakit.core import autorelease
+from novakit.voice.listen.hotkeys_conflicts import (
+    DEFAULT_TALK,
+    MEETING_SLOTS,
+    SLOTS,
+    allowed,
+    check,
+    held_note,
+    migrate_talk_key_once,
+    migrate_talk_once,
+    record,  # noqa: F401  (novakit/app/runtime.py calls hotkeys.record)
+    system_holds,
+    tap_seconds,
+)
 
 
 # ----------------------------------------------------------------------------- the key monitor
@@ -675,9 +178,6 @@ class KeyMonitor:
                 b.taphold = TapHold(tap_s)
             self.bindings[name] = b
 
-    def unbind(self, name):
-        self.bind(name, None, None)
-
     def _solo(self, b: Binding, down: bool, raw_flags: int):
         th = b.taphold
         now = self.clock()
@@ -740,7 +240,8 @@ class KeyMonitor:
     def _run(self):
         while not self._stop.is_set():
             try:
-                self.tick()
+                with autorelease.pool():
+                    self.tick()
             except Exception:
                 self.errors += 1
                 time.sleep(1.0)
@@ -791,11 +292,6 @@ class ConfirmKeys:
             self._armed_at = time.monotonic()
             self._answered = None
             self.last_reason = reason
-
-    def disarm(self) -> None:
-        with self._lock:
-            self._answered = self._token
-            self._armed_at = 0.0
 
     def armed(self) -> bool:
         if not self.enabled():
@@ -931,3 +427,12 @@ class Hotkeys:
         if hk.get("keyboard_confirm", True):
             parts.append("Return or Esc answers when I ask for a yes")
         return "Shortcuts: " + "; ".join(parts) + "."
+
+
+def _setting(key: str, value, current: dict | None = None):
+    """hotkeys.<slot>: a shortcut, checked against the other shortcuts."""
+    val, err, _warn = check(key.split(".", 1)[1], value, dict((current or {}).get("hotkeys") or speech_settings.DEFAULTS["hotkeys"]))
+    return (None, err) if err else (val, None)
+
+
+registry.register(*(registry.SettingSpec(f"hotkeys.{slot}", _setting, owner=__name__) for slot in SLOTS))

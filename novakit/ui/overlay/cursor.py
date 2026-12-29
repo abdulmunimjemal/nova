@@ -8,6 +8,7 @@ import Quartz
 
 from novakit.ui.overlay import accessibility, cursor_art, geometry, paint
 from novakit.ui.overlay import drawkit as K
+from novakit.ui.overlay import drawkit_cards as KC
 from novakit.ui.overlay.paint import now
 
 IDLE_SECONDS = 1.5          # the cursor fades this long after the last command
@@ -79,11 +80,11 @@ class Cursor:
         if self.tip is None or math.hypot(self.tip[0] - tx, self.tip[1] - ty) > 2:
             self.fly(tx, ty, None)
 
-    def mark(self, msg):
+    def mark(self, msg, t):
         """A step box, circle or arrow, with the cursor pointing at it while it stays."""
         if len(self.marks) >= MAX_MARKS:
             self._remove_mark(self.marks[0])
-        mark = Mark(msg, now())
+        mark = Mark(msg, t)
         self.marks.append(mark)
         self._add_mark_layers(mark, animate=True)
         kind, side = msg["cmd"], (1, 1)
@@ -144,7 +145,7 @@ class Cursor:
             self.tip = (x, y)
         else:
             self.flight = geometry.plan_flight(start[0], start[1], x, y, t)
-            self.flight["dur"] /= K.speed_factor(self.cfg["speed"])
+            self.flight["dur"] /= KC.speed_factor(self.cfg["speed"])
             self.tip = start
         self.label = label
         self.label_side = side
@@ -263,7 +264,7 @@ class Cursor:
             if accessibility.reduce_motion():
                 self.tip, self.velocity = rest, (0.0, 0.0)
             else:
-                self.tip, self.velocity = K.follow_step(self.tip or rest, self.velocity, pointer, dt)
+                self.tip, self.velocity = KC.follow_step(self.tip or rest, self.velocity, pointer, dt)
         return 0.0, 1.0, []
 
     @staticmethod

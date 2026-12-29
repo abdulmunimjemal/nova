@@ -27,19 +27,8 @@ def chrome_front_on(d) -> str:
     return f"Opened a Chrome window on {monitor_label(d)}."
 
 
-def chrome(action: str, query: str = "", url: str = "") -> str:
-    """Google Chrome through AppleScript: instant, no screenshots, works on any monitor."""
-    try:
-        if action == "monitor":
-            d = pick_display(query)
-            if not d:
-                return "Which monitor? " + "; ".join(f"{i + 1}: {monitor_label(x)}" for i, x in enumerate(displays()))
-            PREFERRED_DISPLAY["d"] = d
-            return chrome_front_on(d)
-        if PREFERRED_DISPLAY["d"] and action in ("open", "back", "forward", "reload"):
-            chrome_front_on(PREFERRED_DISPLAY["d"])
-        if action == "list_tabs":
-            ok, out = _osa('''tell application "Google Chrome"
+def _list_tabs() -> str:
+    ok, out = _osa('''tell application "Google Chrome"
   set out to ""
   repeat with w from 1 to count of windows
     repeat with t from 1 to count of tabs of window w
@@ -48,11 +37,13 @@ def chrome(action: str, query: str = "", url: str = "") -> str:
   end repeat
   return out
 end tell''')
-            return out[:4000] if ok else f"Could not read Chrome tabs: {out}"
-        if action == "switch_tab":
-            q = query.strip().lower()
-            words = [q] + [w for w in re.findall(r"[\w.]+", q) if len(w) > 1 and w not in ("com", "www", "the", "tab")]
-            ok, out = _osa('''on run argv
+    return out[:4000] if ok else f"Could not read Chrome tabs: {out}"
+
+
+def _switch_tab(query: str) -> str:
+    q = query.strip().lower()
+    words = [q] + [w for w in re.findall(r"[\w.]+", q) if len(w) > 1 and w not in ("com", "www", "the", "tab")]
+    ok, out = _osa('''on run argv
   tell application "Google Chrome"
     set best to {0, 0, 0}
     repeat with w from 1 to count of windows
@@ -82,25 +73,46 @@ end tell''')
     return title of active tab of window 1
   end tell
 end run''', *words)
-            if not ok:
-                return f"Could not switch tabs: {out}"
-            return "No open tab matches that." if out == "none" else f"Switched to: {out}"
-        if action == "open":
-            # Chrome opens web pages only: a bare domain gets https://; file:, javascript:, data:, app links and
-            # user:password@ links are refused (novakit.safety.opening.open_link without app schemes).
-            if not safety.ok:
-                return "Could not open it: the safety check could not load."
-            u, why = safety.opening.open_link(url, app_schemes=False)
-            if why or not u or not u.lower().startswith(("http://", "https://")):
-                return f"Could not open it: {why or 'Chrome opens only http and https pages'}."
-            ok, out = _osa('''on run argv
+    if not ok:
+        return f"Could not switch tabs: {out}"
+    return "No open tab matches that." if out == "none" else f"Switched to: {out}"
+
+
+def _open_url(url: str) -> str:
+    # Chrome opens web pages only: a bare domain gets https://; file:, javascript:, data:, app links and
+    # user:password@ links are refused (novakit.safety.opening.open_link without app schemes).
+    if not safety.ok:
+        return "Could not open it: the safety check could not load."
+    u, why = safety.opening.open_link(url, app_schemes=False)
+    if why or not u or not u.lower().startswith(("http://", "https://")):
+        return f"Could not open it: {why or 'Chrome opens only http and https pages'}."
+    ok, out = _osa('''on run argv
   tell application "Google Chrome"
     if (count of windows) is 0 then make new window
     tell window 1 to make new tab with properties {URL:(item 1 of argv)}
     activate
   end tell
 end run''', u)
-            return f"Opened {u}." if ok else f"Could not open it: {out}"
+    return f"Opened {u}." if ok else f"Could not open it: {out}"
+
+
+def chrome(action: str, query: str = "", url: str = "") -> str:
+    """Google Chrome through AppleScript: instant, no screenshots, works on any monitor."""
+    try:
+        if action == "monitor":
+            d = pick_display(query)
+            if not d:
+                return "Which monitor? " + "; ".join(f"{i + 1}: {monitor_label(x)}" for i, x in enumerate(displays()))
+            PREFERRED_DISPLAY["d"] = d
+            return chrome_front_on(d)
+        if PREFERRED_DISPLAY["d"] and action in ("open", "back", "forward", "reload"):
+            chrome_front_on(PREFERRED_DISPLAY["d"])
+        if action == "list_tabs":
+            return _list_tabs()
+        if action == "switch_tab":
+            return _switch_tab(query)
+        if action == "open":
+            return _open_url(url)
         if action in ("back", "forward", "reload"):
             verb = {"back": "go back", "forward": "go forward", "reload": "reload"}[action]
             ok, out = _osa(f'tell application "Google Chrome" to {verb} active tab of window 1')

@@ -2,7 +2,6 @@
 resolve_target finds a control the model only described; inspect and copy_region take a piece of the last look image."""
 from __future__ import annotations
 
-import re
 import time
 
 import Quartz as Q
@@ -12,21 +11,12 @@ from novakit.hands import axread
 from novakit.hands import axtable
 from novakit.hands import clipboard
 from novakit.hands import computer
+from novakit.hands import displays
 from novakit.hands import webpage
 
 RESOLVE_WAIT = 1.5      # Freefall resolve.py: a described target may be about to appear
 RESOLVE_POLL = 0.25
-ADDRESS_BAR = ("address and search bar", "address", "search or enter website name")
-KEEP_TOOLBAR = (*ADDRESS_BAR, "back", "forward", "reload")
-
-
-def page_first(els: list) -> list:
-    """Browsers: the page's own controls, not the tab strip and extension buttons (the browser tool covers tabs)."""
-    bar = next((e for e in els if (e.get("title") or "").lower() in ADDRESS_BAR), None)
-    if not bar:
-        return els
-    top = bar["frame"]["y"] + bar["frame"]["h"] + 4
-    return [e for e in els if e["frame"]["y"] >= top or (e.get("title") or "").lower() in KEEP_TOOLBAR or e.get("layer")]
+PARTIAL_WAIT = 0.5      # a control whose name only contains the words is taken after this long, if none matches exactly
 
 
 class SeeingMixin:
@@ -37,16 +27,17 @@ class SeeingMixin:
         """Text view of an app (front app by default): its controls with ids; for web pages also links and text."""
         if self.web_only:
             self.last_mode = "web"
-            return webpage.format_web(webpage.web_view(max_items=max_items))
+            return webpage.format_web(webpage.web_view(max_items=webpage.SEARCH_ITEMS if query else max_items), query)
         front = apps.front_app()
         name = app.strip() or front.get("name", "")
-        if name.lower() in ("chrome", "google chrome") and webpage.web_js_allowed():
+        pid = front.get("pid") if not app or name == front.get("name") else apps.app_pid(name)
+        if pid and pid == apps.app_pid(webpage.CHROME) and webpage.web_js_allowed():
             self.last_mode = "web"
+            self.last_pid, self.last_app = pid, webpage.CHROME   # keys and typing are checked against it too
             try:
-                return webpage.format_web(webpage.web_view(max_items=max_items))
+                return webpage.format_web(webpage.web_view(max_items=webpage.SEARCH_ITEMS if query else max_items), query)
             except Exception:
                 pass
-        pid = front.get("pid") if not app or name == front.get("name") else apps.app_pid(name)
         if not pid:
             return f"{name} is not running."
         self.last_mode = "ax"
@@ -55,24 +46,12 @@ class SeeingMixin:
         info = front if pid == front.get("pid") else {"name": name, "window_title": ""}
         if query:
             return self._see_matches(name, info, pid, query, max_items)
-        browser = apps.is_browser(name)
-        els = axtable.elements(max_items=max_items * 3 if browser else max_items, app_pid=pid,
-                               focused_window_only=True, max_nodes=2500)
-        if browser:
-            cut = getattr(els, "truncated", False) or len(els) > max_items
-            els = axtable.Table(page_first(els)[:max_items])
-            els.truncated = cut
+        els = axtable.elements(max_items=max_items, app_pid=pid, focused_window_only=True, max_nodes=2500)
         return axtable.format_ax(info, els, axread.focused_element(pid)) + self._pointer_line()
 
     def _see_matches(self, name: str, info: dict, pid: int, query: str, max_items: int) -> str:
         """The controls that fit the query, or the whole view when none does."""
         els = axtable.find(query, pid, limit=12)
-        if re.search(r"\b(outline|lines?|rows?)\b", query, re.I):
-            # "the outline", "rows": every outline or tree line in order, so the whole list is read in one go
-            # (a name match finds only some of them).
-            rows = axtable.elements(max_items=400, app_pid=pid, focused_window_only=True, visible_only=False,
-                                    max_nodes=5000)
-            els = [e for e in rows if e.get("row")] or els
         if els and self.companion is not None and els[0].get("frame"):
             try:                     # Freefall `find`: a circle flashes on the best match
                 self._show(els[0]["frame"], "click", els[0].get("title"))
@@ -103,33 +82,34 @@ class SeeingMixin:
             return ""
 
     # ---------------------------------------------------- described targets (Freefall live/resolve.py)
-    def resolve_target(self, desc: str, pid) -> dict:
+    def resolve_target(self, desc: str, pid, typing: bool = False) -> dict:
         """A described target ("the Send button") -> {"id"} or {"point": (gx, gy)} or {"ask": options}
-        or {"error"}. Tiers as Freefall's Resolver: fuzzy match on the accessibility table, retried
-        for up to 1.5 s (the element may be about to appear); a tie becomes "which one?"
+        or {"error"}. Tiers as Freefall's Resolver: the page's text, then a fuzzy match on the accessibility table,
+        retried for up to 1.5 s (the element may be about to appear); a tie becomes "which one?"
         (the options go back to the model); then the grounding model (pointer_lane hook)."""
         desc = str(desc or "").strip()
         if not desc:
             return {"error": "no target described"}
-        if self.web_only or (self.last_mode == "web" and webpage.web_js_allowed()
-                             and apps.is_browser((apps.front_app() or {}).get("name", ""))):
-            try:
-                wid = webpage.id_of_text(desc)
-            except Exception:
-                wid = ""
-            if wid:
-                return {"id": wid}
+        web = self.web_only or (self.last_mode == "web" and webpage.web_js_allowed() and webpage.in_front())
         cands: list = []
-        if pid:
-            deadline = time.monotonic() + RESOLVE_WAIT
-            while True:
+        start = time.monotonic()
+        deadline = start + RESOLVE_WAIT
+        while web or pid:
+            if web:                  # an exact name at once; a name that only contains the words once none came
+                try:
+                    got = webpage.find_text(desc, typing)
+                except Exception:
+                    got = {}
+                if got.get("id") and (got.get("exact") or time.monotonic() - start >= PARTIAL_WAIT):
+                    return {"id": got["id"]}
+            if pid:
                 try:
                     cands = axtable.find(desc, pid, limit=6)
                 except Exception:
                     cands = []
-                if cands or time.monotonic() >= deadline:
-                    break
-                time.sleep(RESOLVE_POLL)
+            if cands or time.monotonic() >= deadline:
+                break
+            time.sleep(RESOLVE_POLL)
         if cands:
             top = cands[0]
             ties = [c for c in cands if c["score"] >= top["score"] - 0.05]
@@ -144,6 +124,12 @@ class SeeingMixin:
                 got = None
             if got:
                 return {"point": tuple(got)}
+        if web:                      # on a page: what is there instead, so the next step needs no other read
+            try:
+                return {"error": f"could not find {desc!r} on the page. "
+                                 + webpage.format_web(webpage.web_view(max_items=60), desc)}
+            except Exception:
+                pass
         return {"error": f"could not find {desc!r} on screen"}
 
     # ---------------------------------------------------- pixels of the last look image
@@ -188,26 +174,26 @@ class SeeingMixin:
                 text += " At its centre: " + " < ".join(chain[:3])
         except Exception:
             pass
-        return text, computer._image_block(jpeg)
+        return text, displays.image_block(jpeg)
 
-    def copy_region(self, x, y, w, h, dry_run=False) -> str:
-        """Freefall `copy X Y W H`: that part of the screen to the clipboard as a PNG (checked)."""
+    def copy_region(self, x, y, w, h, dry_run=False) -> tuple[bool, str]:
+        """Freefall `copy X Y W H`: that part of the screen to the clipboard as a PNG (checked). (copied, what to say)"""
         if w < clipboard.MIN_PX or h < clipboard.MIN_PX:
-            return f"copy needs a region of at least {clipboard.MIN_PX} x {clipboard.MIN_PX} pixels"
+            return False, f"copy needs a region of at least {clipboard.MIN_PX} x {clipboard.MIN_PX} pixels"
         scr = self._look_computer()
         W, H = scr.size
         if not (0 <= x < W and 0 <= y < H):
-            return "copy region starts outside the screenshot"
+            return False, "copy region starts outside the screenshot"
         right, bottom = min(W, x + w), min(H, y + h)
         s = scr.scale
         png = clipboard.region_png(scr.display["id"], (x / s, y / s, (right - x) / s, (bottom - y) / s))
         r = clipboard.copy_png(png, dry_run=dry_run)
         if not r["ok"]:
-            return f"could not copy: {r['error']}"
+            return False, f"could not copy: {r['error']}"
         if dry_run:
-            return f"would copy {int(right - x)}x{int(bottom - y)} pixels to the clipboard"
+            return True, f"would copy {int(right - x)}x{int(bottom - y)} pixels to the clipboard"
         said = ""
         if self.task_key not in self._clipboard_told:
             self._clipboard_told.add(self.task_key)
             said = " " + clipboard.NOTICE
-        return f"copied a {int(right - x)}x{int(bottom - y)} picture to the clipboard.{said}"
+        return True, f"copied a {int(right - x)}x{int(bottom - y)} picture to the clipboard.{said}"

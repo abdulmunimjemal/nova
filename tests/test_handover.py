@@ -4,7 +4,7 @@ import types
 
 import pytest
 
-from novakit.app import commands
+from novakit.hands import act_result
 from novakit.brain.decide import handover, local
 from novakit.brain.recipes import MAX_FAILS, Recipes
 from tests.test_own_steps import MENUS, Nova as Base, no_installed_apps  # noqa: F401
@@ -79,6 +79,12 @@ def test_it_learns_nothing_from_a_different_step_or_from_several():
     assert handover.same_step(notes, [("open_app", {"name": "notes"}, "")], local.short_line, local.candidates)
 
 
+def test_the_same_keys_written_another_way_are_the_same_step():
+    pick = {"best": ("menu", ["File", "Export"]), "what": "Menu: File > Export", "keys": "alt+cmd+E"}
+    moved = [("act", {"steps": [{"do": "key", "keys": "Cmd + Option + e"}]}, "")]
+    assert handover.same_step(pick, moved, local.short_line, local.candidates)
+
+
 def test_talk_stays_talk_however_much_was_learned(tmp_path):
     h = handover.Handover(tmp_path / "h.json")
     for _ in range(50):
@@ -87,9 +93,9 @@ def test_talk_stays_talk_however_much_was_learned(tmp_path):
 
 
 def test_a_step_that_failed_counts_and_one_that_waits_for_a_yes_does_not(tmp_path):
-    n = Nova(tmp_path, act="Done: could not press File > New Tab")
+    n = Nova(tmp_path, act=act_result.ActResult("failed", "could not press File > New Tab", act_result.DONE))
     assert not n.ask("open a new tab")[1] and n.decider.handover.lean("Sketch", TAB, 0) < 0
-    m = Nova(tmp_path / "b", act="Needs a spoken yes from Sam: closing")
+    m = Nova(tmp_path / "b", act=act_result.note("needs_yes", "Needs a spoken yes from Sam: closing"))
     assert not m.ask("open a new tab")[1] and not m.decider.handover.by
 
 
@@ -99,13 +105,6 @@ def test_words_much_later_say_nothing_about_the_step(tmp_path):
     n._did["t"] -= handover.LISTEN_S + 1
     n.went = handover.WRONG
     assert n.was_wrong("no") == "" and not n.decider.handover.by
-
-
-def test_switched_off_it_learns_nothing(tmp_path):
-    n = Nova(tmp_path, settings={"decider": {"learn": False}})
-    n.ask("open a new tab")
-    n.went = handover.WRONG
-    assert n.was_wrong("no, a new window") and not n.decider.handover.by     # still put right, only not remembered
 
 
 def test_only_numbers_are_kept_never_names_or_words(tmp_path):
@@ -140,12 +139,24 @@ def test_a_task_with_menu_commands_becomes_a_routine(tmp_path):
         rec.step("Sketch", None, view, step)
     assert rec.finish(True, view)
     acts = []
-    hands = types.SimpleNamespace(see=lambda app: view, act=lambda steps, app: acts.extend(steps) or f"Done: chose it\n\nNow:\n{view}")
-    ok, _ = r.replay(*r.match("tidy the page"), hands)
-    assert ok and [a["path"] for a in acts] == ["Edit > Select All", "Format > Align Left"]
+    hands = types.SimpleNamespace(see=lambda app: view, act=lambda steps, app: acts.extend(steps) or
+                                  act_result.ActResult("done", "chose it", act_result.DONE, view))
+    ok, _, whole = r.replay(*r.match("tidy the page"), hands)
+    assert ok and whole and [a["path"] for a in acts] == ["Edit > Select All", "Format > Align Left"]
 
 
-@pytest.mark.parametrize("words", ["Done: no menu item Format > Align Left in this app", "Done: the menu item X is greyed out here"])
-def test_a_menu_command_that_is_gone_stops_the_routine(words):
-    from novakit.brain import recipes
-    assert any(m in words.lower() for m in recipes.MARKERS) and commands._ACT_FAILED.search(words)
+@pytest.mark.parametrize("said", ["Format > Align Left is not offered here", "the app beeped and did nothing",
+                                  "chose Format > Align Left"])        # what the hands said plays no part
+def test_a_menu_command_that_did_not_work_stops_the_routine_and_the_quick_step(tmp_path, said):
+    r = Recipes(tmp_path / "r.json", retry_wait=0)
+    view = "App: Sketch | window: A\ne1 Button 'Share'"
+    rec = r.recorder("tidy the page")
+    for step in ({"do": "menu_pick", "path": ["Edit", "Select All"]}, {"do": "menu_pick", "path": "Format > Align Left"}):
+        rec.step("Sketch", None, view, step)
+    assert rec.finish(True, view)
+    failed = act_result.ActResult("failed", said, act_result.DONE, view)
+    hands = types.SimpleNamespace(see=lambda app: view, act=lambda steps, app: failed)
+    ok, text, whole = r.replay(*r.match("tidy the page"), hands)
+    assert not ok and not whole and said in text and r.all()[0]["fails"] == 1
+    n = Nova(tmp_path / "n", act=failed)
+    assert not n.ask("open a new tab")[1]

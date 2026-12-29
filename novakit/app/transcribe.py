@@ -1,6 +1,7 @@
 """TranscribeMixin: speech to text for a finished utterance and the early (partial) transcript."""
 
 import time
+from novakit.brain.decide import stop_word
 from novakit.brain.decide import turn as turn_mod
 from novakit.core.log import log
 from novakit.voice.listen import own_voice
@@ -43,12 +44,11 @@ class TranscribeMixin:
         if sp.get("turn") != "model" or wake_match(text) == "":
             return None
         p = self.decider.turn(wake_match(text) or text)
-        if time.time() < self.awake_until or wake_match(text):
-            self.ask_order(wake_match(text) or text, during=False)
-            self.ask_step(wake_match(text) or text)          # the likely request: the answers are in by the time it ends
-            self.ask_road(wake_match(text) or text)
+        if (time.time() < self.awake_until or wake_match(text)) and (p is None or p >= turn_mod.COULD_END_P):
+            # the likely request, answered by the time it ends; words that cannot end a sentence ask nothing yet
+            self.triage(wake_match(text) or text, awake=time.time() < self.awake_until)
         normal = float(sp.get("end_silence_ms", 500))
-        ms = turn_mod.silence_ms(p, normal)
+        ms = turn_mod.silence_ms(p, normal, sp.get("sure_silence_ms", 200))
         if ms != normal and time.time() < self.awake_until:
             log(f"  (turn: {'finished' if ms < normal else 'going on'}, p={p:.2f}: {ms:.0f} ms of silence ends it)")
         return ms
@@ -74,11 +74,17 @@ class TranscribeMixin:
             return
         if working and not self.interrupt.is_set():
             mine = own_voice.without_own(query, list(getattr(self, "recent_said", None) or [])[-8:])
+            if stop_word.leads(mine):        # the one fixed rule, no model and no wait; a partial only by its first word
+                self._halted = self.listener.utt
+                self.halt(f"{mine[-80:]} [before you finished]", "stop")
+                return
             order = self.order(mine, during=True)
             if order and order.halt and order.sure and self._whole(mine):     # anyone's stop counts
                 self._halted = self.listener.utt
                 self.halt(f"{mine[-80:]} [before you finished]", order.halt)
                 return
+        if stop_word.leads(query):
+            return                                  # a stop never begins work ahead (a lone "Stop." once quit an app)
         if mode == "work" and awake and self.whose_voice(audio, True)[1] != "other":
             self.begin_ahead(query, named=rest is not None)
 

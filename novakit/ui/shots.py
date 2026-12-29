@@ -1,4 +1,4 @@
-"""Screenshots of Nova's menu bar box, Settings, History and first run, rendered offscreen.
+"""Screenshots of Nova's menu bar box, Settings, History, Memory and first run, rendered offscreen.
 
 Ported from Freefall's `--shot popover|onboarding|settings|history [--theme light|dark]` and
 `--render-onboarding DIR`: every screen to PNG with sample data and no visible window. Here the pages are drawn
@@ -28,6 +28,7 @@ PAGES = {   # name: (path and query, section, width, height)
     "popover": ("popover.html?shot=1", None, 360, 620),
     "settings": ("?shot=1", "settings", 1180, 1500),
     "history": ("?shot=1", "history", 1180, 780),
+    "memory": ("?shot=1", "memory", 1180, 900),
     "onboarding": ("?shot=1", "setup", 1000, 760),
     "window": ("?shot=1", "thread", 1180, 780),
 }
@@ -37,38 +38,34 @@ def chrome() -> str | None:
     return next((p for p in CHROME_PATHS if Path(p).exists()), None)
 
 
-def page_url(srv, name: str) -> str:
-    path, section, _w, _h = PAGES[name]
-    frag = f"#token={srv.token}" + (f"&section={section}" if section else "")
-    return f"http://127.0.0.1:{srv.port}/{path}{frag}"
+def render(url: str, target: Path, size: tuple[int, int], theme: str, budget_ms: int) -> bool:
+    """One page to a PNG with a headless Chrome and a throwaway profile. True when the file was made."""
+    exe = chrome()
+    if not exe:
+        return False
+    prof = tempfile.mkdtemp(prefix="nova-shot-")
+    args = [exe, "--headless=new", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
+            "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2", "--mute-audio",
+            f"--window-size={size[0]},{size[1]}", f"--virtual-time-budget={budget_ms}", f"--screenshot={target}",
+            f"--blink-settings=preferredColorScheme={0 if theme == 'dark' else 1}", url]
+    try:
+        subprocess.run(args, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        shutil.rmtree(prof, ignore_errors=True)
+    return target.exists() and target.stat().st_size > 0
 
 
 def capture(srv, out_dir, names=tuple(PAGES), theme: str = "light", budget_ms: int = 4000) -> list[Path]:
     """PNGs of the named pages from a running window server. Returns the files made."""
-    exe = chrome()
-    if not exe:
-        return []
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     made = []
-    for name in names:
-        if name not in PAGES:
-            continue
-        _p, _s, w, h = PAGES[name]
+    for name in (n for n in names if n in PAGES):
+        path, section, w, h = PAGES[name]
         target = out / f"{name}-{theme}.png"
-        prof = tempfile.mkdtemp(prefix="nova-shot-")
-        args = [exe, "--headless=new", f"--user-data-dir={prof}", "--no-first-run", "--no-default-browser-check",
-                "--disable-extensions", "--disable-gpu", "--hide-scrollbars", "--force-device-scale-factor=2",
-                f"--window-size={w},{h}", f"--virtual-time-budget={budget_ms}", f"--screenshot={target}",
-                f"--blink-settings=preferredColorScheme={0 if theme == 'dark' else 1}",
-                page_url(srv, name)]
-        try:
-            subprocess.run(args, capture_output=True, timeout=60)
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        finally:
-            shutil.rmtree(prof, ignore_errors=True)
-        if target.exists() and target.stat().st_size > 0:
+        if render(uiserver.page_url(srv.port, srv.token, path, section), target, (w, h), theme, budget_ms):
             made.append(target)
     return made
 

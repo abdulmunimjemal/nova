@@ -22,6 +22,15 @@ HELPER = paths.ROOT / "audio" / "nova_audio"
 SILENT_S = 2.5          # no microphone frames this long: the device changed or stalled; restart the helper
 RETRY_ECHO_S = 20.0    # on the plain microphone this long: try echo cancellation again (longer after each failure)
 MIC_FAILED = 5          # helper exit code: the chosen microphone exists but would not open
+QUIT_S = 1.0            # a helper asked to quit has this long to stop its engines before it is killed
+BACKOFF_BASE_S = 0.5    # the wait before a restart that follows a quick failure; doubles with each one, up to BACKOFF_CAP_S
+BACKOFF_CAP_S = 30.0
+START_TRIES = 4         # tries after a failed first start before Nova gives up on sound (waits of 2, 4 and 8 s)
+QUICK_S = 20.0          # a helper that stopped within this long of its start counts as a quick failure
+STORM_AFTER = 8         # this many quick failures in a row: wait for a device change (or STORM_WAIT_S) before trying again
+STORM_WAIT_S = 120.0
+DEVICE_POLL_S = 2.0     # how often the list of microphones is looked at while waiting
+SUMMARY_S = 60.0        # a streak of restarts is told in one line at most this often
 
 
 def list_inputs() -> list[dict]:
@@ -35,20 +44,49 @@ def list_inputs() -> list[dict]:
         return []
 
 
-def resolve_microphone(choice: str, inputs: list[dict]) -> dict | None:
-    """The helper's own rule (exact UID, then exact name, then part of a name); None = not connected."""
-    c = (choice or "").strip()
-    if not c:
-        return None
-    low = c.lower()
-    return (next((d for d in inputs if d.get("uid") == c), None)
-            or next((d for d in inputs if str(d.get("name", "")).lower() == low), None)
-            or next((d for d in inputs if low in str(d.get("name", "")).lower()), None))
-
-
 # Where Nova's voice plays (voice.output). call: through the echo-cancelling engine (Apple call processing changes
 # the voice: thinner, no highs). clean: untouched, on its own engine. auto: clean on headphones, call on speakers.
 OUTPUT_MODES = ("auto", "clean", "call")
+
+class RestartBackoff:
+    """How long to wait before restarting a helper that keeps stopping, and what to say about it. The first restarts
+    of a streak are told one by one; after that one summary line says how many there were. A helper that ran for
+    QUICK_S or more ends the streak. Pure: the clock is passed in."""
+
+    def __init__(self):
+        self.quick = 0                  # quick failures in a row
+        self.last = 0.0                 # when the last restart was made
+        self.held = 0                   # restarts not told yet
+        self.told_at = 0.0
+
+    def storm(self) -> bool:
+        return self.quick >= STORM_AFTER
+
+    def note(self, now: float) -> float:
+        """A restart is wanted now. Returns the seconds to wait first (0 for the first of a streak)."""
+        self.quick = self.quick + 1 if self.last and now - self.last < QUICK_S else 0
+        return 0.0 if self.quick == 0 else min(BACKOFF_CAP_S, BACKOFF_BASE_S * 2 ** (self.quick - 1))
+
+    def line(self, text: str, now: float) -> str | None:
+        """What to print for a restart now: the line itself while the streak is short, then a count once in SUMMARY_S."""
+        self.last = now
+        if self.quick < 3:
+            self.told_at, self.held = now, 0
+            return text
+        self.held += 1
+        if now - self.told_at >= SUMMARY_S:
+            n, self.told_at, self.held = self.held, now, 0
+            return f"  (audio: the helper stopped {n} more times in the last {SUMMARY_S:.0f}s; still trying, slowly)"
+        return None
+
+    def recovered(self) -> None:
+        self.quick = 0
+
+
+def input_signature() -> tuple:
+    """The microphones that exist and which one is the default: a change means something was plugged in or out."""
+    return tuple(sorted((str(d.get("uid")), bool(d.get("default"))) for d in list_inputs()))
+
 
 class AudioIO:
     """Self-healing: whatever device is plugged in or removed, the helper is restarted on the new default
@@ -57,8 +95,12 @@ class AudioIO:
 
     # defaults on the class: the other app's turn is the exception (novakit/voice/listen/mic_turn.py)
     guest = False                             # another app has the microphone: this helper only plays
+    gain = staticmethod(lambda: 1.0)         # what the voice is multiplied by (voice.volume, novakit/voice/speak/loudness.py)
     _open = True                              # the microphone is open (as a guest only when asked)
     _swap = threading.RLock()                 # one restart at a time: two at once would leave a helper behind, holding the microphone
+
+    on_sound = None                           # callback(samples, starts_in seconds): every sound queued, for the mouth
+    _ends_at = 0.0                            # when what is queued ends (perf_counter)
 
     def __init__(self, microphone: str = "", output: str = "auto", guest: bool = False):
         if not HELPER.exists():
@@ -78,6 +120,10 @@ class AudioIO:
         self._fails = 0
         self._retry_echo = RETRY_ECHO_S
         self._closing = False
+        self._backoff = RestartBackoff()
+        self._devices = input_signature         # tests swap it; only lists devices, never opens a microphone
+        self._sleep = time.sleep
+        self._sig = None                        # the microphones as last seen (a change ends a wait)
         # Microphone picker: a device UID or name ("" = the system default). A choice that is unplugged
         # falls back to the default inside the helper; one that will not open falls back here.
         self.mic_choice = (microphone or "").strip()
@@ -99,8 +145,13 @@ class AudioIO:
                 self._restart(why="the chosen microphone would not open; using the system default")
             elif "voice processing" in err or self.proc.poll() is not None:
                 self._restart(plain=True, why="echo cancellation unavailable on this device")
-            if not self.ready.wait(8):
-                raise RuntimeError(f"Audio helper did not start. {err}".strip())
+            tries = 1
+            while not self.ready.wait(8):          # right after a wake the sound system may need a moment
+                if tries >= START_TRIES:
+                    raise RuntimeError(f"Audio helper did not start. {err}".strip())
+                self._sleep(BACKOFF_BASE_S * 4 * 2 ** (tries - 1))
+                tries += 1
+                self._restart(plain=not self.echo_cancel, why=f"the audio helper did not start, try {tries} of {START_TRIES}")
         threading.Thread(target=self._watchdog, name="audio-watchdog", daemon=True).start()
 
     def _spawn(self):
@@ -132,16 +183,32 @@ class AudioIO:
         old = self.proc
         if plain:
             self.echo_cancel = False
-        print(f"  (audio: {why}; restarting{' without echo cancellation' if plain else ''})", flush=True)
-        try:
-            old.kill()
-            old.wait(2)                       # its microphone is closed before the next one opens
-        except Exception:
-            pass
+        told = self._backoff.line(f"  (audio: {why}; restarting{' without echo cancellation' if plain else ''})", time.time())
+        if told:
+            print(told, flush=True)
+        self._stop(old)                       # its microphone is closed before the next one opens
         with self._done_cv:
             self._pending.clear()
             self._done_cv.notify_all()
         self._spawn()
+
+    def _stop(self, proc) -> None:
+        """Ask a helper to quit and wait for it: it stops its engines, so Apple's call processing is undone in order. A
+        killed helper leaves Core Audio to undo it later, while another app may just be opening the same microphone (a
+        call that starts, or the user who unmutes). Killed only when it does not quit in QUIT_S."""
+        try:
+            if proc.poll() is None:
+                with self._lock:
+                    proc.stdin.write(b"Q" + struct.pack("<I", 0))
+                proc.wait(QUIT_S)
+        except Exception:
+            pass
+        try:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(2)
+        except Exception:
+            pass
 
     def set_guest(self, on: bool, why: str = "") -> None:
         """Another app has the microphone, or it is free again. As a guest the helper runs without a microphone and
@@ -184,6 +251,7 @@ class AudioIO:
             if not dead and now - self.last_frame < SILENT_S:
                 if now - good_since > 30:
                     self._fails = 0
+                    self._backoff.recovered()
                 if not self.echo_cancel and not self.guest and now - good_since > self._retry_echo \
                         and not self.speaking:
                     # Without echo cancellation Nova hears itself on speakers: "stop" drowns in its own words.
@@ -201,6 +269,10 @@ class AudioIO:
             if dead and proc.returncode == 3:     # devices changed: start fresh on the new devices
                 self.echo_cancel, self._fails = not self.guest, 0
                 self._mic_failed = False              # the chosen microphone may be back
+                sig = self._devices()
+                if sig != self._sig:                  # a real change: no wait; the same list again and again is a loop
+                    self._sig = sig
+                    self._backoff.recovered()
             self._fails += 1
             # The chosen microphone will not open or stays silent: the system default before anything else.
             if self.mic_choice and not self._mic_failed and (
@@ -209,12 +281,37 @@ class AudioIO:
             good_since = now
             if self.on_status:
                 self.on_status("Reconnecting to the microphone")
+            wait = self._backoff.note(now)
+            if wait:
+                self._pause(wait, self._backoff.storm())
+                if self._closing:
+                    return
+                if self.proc is not proc:
+                    continue                      # replaced meanwhile (a guest switch, a new microphone): nothing to fix
             # Echo cancellation keeps failing on this device: use the plain microphone (still hears the user).
             plain = self.echo_cancel and self._fails >= 2
             self._restart(plain=plain, why="the helper stopped" if dead else "the microphone went silent", seen=proc)
             if self._fails >= 6 and not self.echo_cancel:
                 time.sleep(5)               # a device that will not open at all: keep trying, slower
             self.ready.wait(5)
+
+    def _pause(self, seconds: float, storm: bool) -> bool:
+        """Wait before a restart, in short steps. Ends early when Nova is closing, when another app takes the microphone
+        (the restart is then a guest's: the wait is over) or when the list of microphones changes (a device was plugged in
+        or the default changed). In a storm the wait is STORM_WAIT_S unless a device changes. True when a device changed."""
+        left = STORM_WAIT_S if storm else seconds
+        was, guest = self._devices() if left > DEVICE_POLL_S else None, self.guest
+        while left > 0 and not self._closing and self.guest == guest:
+            step = min(DEVICE_POLL_S if was is not None else left, left)
+            self._sleep(step)
+            left -= step
+            if was is not None and left > 0:
+                now_sig = self._devices()
+                if now_sig != was:
+                    self._sig = now_sig
+                    self._backoff.recovered()
+                    return True
+        return False
 
     # ------------------------------------------------------------ reading
     def _read_exact(self, n, proc=None):
@@ -308,12 +405,23 @@ class AudioIO:
         with self._done_cv:
             pid = self._next_id = (self._next_id + 1) % 2**32
             self._pending.add(pid)
+        g = self.gain()
+        samples = np.asarray(samples, dtype=np.float32) * np.float32(g) if g != 1.0 else samples
         self._send(b"P", struct.pack("<I", pid) + np.ascontiguousarray(samples, dtype=np.float32).tobytes())
+        now = time.perf_counter()
+        starts = max(now, self._ends_at)      # after what is still queued: sounds play one after another
+        self._ends_at = starts + len(samples) / 48000
+        if self.on_sound is not None:
+            try:
+                self.on_sound(samples, starts - now)
+            except Exception:
+                pass
         return pid
 
     def flush(self):
         """Stop speaking immediately and drop everything queued."""
         self._send(b"F")
+        self._ends_at = 0.0
         with self._done_cv:
             self._pending.clear()
             self._done_cv.notify_all()

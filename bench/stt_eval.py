@@ -130,20 +130,20 @@ def main():
     import mlx.core as mx
     from parakeet_mlx import from_pretrained
     from parakeet_mlx.audio import get_logmel
-    from novakit.voice.listen import engines
+    from novakit.voice.listen import engines_backends, engines_models
     results = {}
     for tag in args.models.split(","):
         if tag.startswith("fluid"):
             # Fluid Speech Pro (FluidVoice-Labs/fluid-speech-pro-mlx, CC BY 4.0): Parakeet v3 plus one block, loaded
             # with its own one-file loader from the model folder; NeMo's audio features, as it was scored.
-            folder = engines.model_dir("fluid-pro")
-            fsm = engines.load_loader("fluid-pro")           # by file path, only if its hash matches
+            folder = engines_models.model_dir("fluid-pro")
+            fsm = engines_backends.load_loader("fluid-pro")           # by file path, only if its hash matches
             model = fsm.load(str(folder), bits=8, clean_mode=tag == "fluid-clean")
 
             def run(a, m=model, f=fsm):
                 return m.generate(f.log_mel(a, m.preprocessor_config))[0].text.strip()
         else:
-            local = engines.model_path(f"parakeet-{tag}")
+            local = engines_models.model_path(f"parakeet-{tag}")
             model = from_pretrained(str(local) if local else f"mlx-community/parakeet-tdt-0.6b-{tag}")
 
             def run(a, m=model):

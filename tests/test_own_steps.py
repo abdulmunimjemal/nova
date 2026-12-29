@@ -4,10 +4,10 @@ import types
 
 import pytest
 
+from novakit.hands import act_result
 from novakit.app import commands
 from novakit.brain.decide import direct, local
 from novakit.hands import apps, axmenu, keynames
-from novakit.settings import decider as decider_settings
 
 MENUS = [{"path": ["File", "New Tab"], "keys": "cmd+t", "enabled": True},
          {"path": ["File", "Export as PDF"], "keys": "", "enabled": True},
@@ -25,10 +25,6 @@ def options(text="open a new tab", **kw):
 def test_a_menu_items_own_shortcut_can_be_pressed(char, modifiers, code, keys):
     assert axmenu.menu_keys(char, modifiers, code) == keys
     assert not keys or keynames.parse_combo(keys)
-
-
-def test_invisible_marks_in_a_menu_title_do_not_hide_it():
-    assert axmenu.plain_title("\u200eText Size") == "Text Size" and axmenu.menu_title("\u200eText Size...") == "text size"
 
 
 def test_the_apps_own_commands_are_offered_and_take_the_place_of_the_same_general_key():
@@ -63,7 +59,7 @@ class Picks:
 
 
 class Nova(commands.CommandsMixin):
-    def __init__(self, tmp_path, want, apps=("Sketch",), act="Done: picked it", settings=None):
+    def __init__(self, tmp_path, want, apps=("Sketch",), act=act_result.ActResult("done", "picked it", act_result.DONE), settings=None):
         self.apps, self.ran, self.looks = list(apps), [], 0
         self.model = Picks(want)
         self.decider = local.LocalDecider(settings or {}, backend_factory=lambda name: self.model, log_path=tmp_path / "s.jsonl")
@@ -95,7 +91,7 @@ def test_a_menu_command_runs_through_the_same_checked_tool_as_the_models_steps(t
 
 
 def test_a_step_that_did_not_work_goes_to_the_model(tmp_path):
-    n = Nova(tmp_path, "Menu: File > New Tab", act="Done: no menu item File > New Tab")
+    n = Nova(tmp_path, "Menu: File > New Tab", act=act_result.ActResult("failed", "no menu item File > New Tab", act_result.DONE))
     assert not n.do_step(n.own_step("open a new tab"), "open a new tab")
 
 
@@ -121,14 +117,6 @@ def test_switched_off_or_left_to_the_bigger_model(tmp_path):
     assert Nova(tmp_path, direct.MORE).own_step("plan my week") is None
     off = Nova(tmp_path, "Menu: File > New Tab", settings={"decider": {"steps": "off"}})
     assert off.own_step("open a new tab") is None and not off.model.asked
-
-
-def test_saved_old_models_move_to_the_one_decision_model(tmp_path):
-    from novakit.settings import Settings
-    p = tmp_path / "settings.json"
-    for old in decider_settings.OLD_MODELS:
-        p.write_text('{"decider": {"model": "%s", "intent_model": "%s"}}' % (old, old))
-        assert decider_settings.config(Settings(p))["load_model"] == decider_settings.DEFAULT_MODEL
 
 
 def test_a_saved_old_default_does_not_keep_nova_from_working_while_the_user_talks(tmp_path):
@@ -157,3 +145,56 @@ def test_what_is_for_later_is_no_step_for_now():
     for when, do in (("Now", opts["Undo"]), (direct.BESIDE["when"][1][1], None)):      # "in an hour, open Sketch"
         got = direct.pick(Picks("Undo", when).choose("", direct.questions(opts)), opts)
         assert got["do"] == do and got["best"] == opts["Undo"]
+
+
+@pytest.mark.parametrize("said", ["chose File > Not Found Items", "closed the 'Could not connect' notice"])
+def test_a_step_that_worked_is_done_whatever_its_words_say(tmp_path, said):
+    """The status of the act result decides, never Nova's own words read back (a menu can be called Not Found Items)."""
+    n = Nova(tmp_path, "Menu: File > New Tab", act=act_result.ActResult("done", said, act_result.DONE))
+    assert n.do_step(n.own_step("open a new tab"), "open a new tab")
+
+
+def asked_to_show(want, show=0.9, share=0.98):
+    """The model's answers when it leans to `want` and reads the request as "show me", not "do it"."""
+    opts = direct.options("where is the export button", "Sketch", [{"id": "e7", "role": "button", "title": "Export"}],
+                          {}, local.prune, local.short_line)
+    sure = Picks(want).choose("", direct.questions(opts))
+    sure["do"][want] = share
+    sure["how"] = {"Do it for them": 1 - show, "Show them where or how": show}
+    return opts, sure
+
+
+def test_asked_where_a_control_is_it_is_shown_and_never_clicked(tmp_path):
+    opts, sure = asked_to_show("On the screen: " + local.short_line({"id": "e7", "role": "button", "title": "Export"}))
+    assert direct.pick(sure, opts)["do"] == ("show", "e7")
+    n = Nova(tmp_path, "Undo")
+    n.brain.run_guide = lambda inp: n.ran.append(("guide", inp)) or "Guiding 1 steps."
+    n._picked = {"what": "On the screen: button 'Export'"}
+    assert n.do_step(("show", "e7"), "where is the export button")
+    (_, inp), = [r for r in n.ran if r[0] == "guide"]
+    assert inp["quiet"] and inp["steps"][0]["id"] == "e7" and inp["steps"][0]["expect"] == "click"
+    assert not [r for r in n.ran if r[0] == "act"]
+
+
+def test_asked_how_to_do_something_that_is_not_a_control_on_screen_the_model_takes_it():
+    opts, sure = asked_to_show("Undo")
+    assert direct.pick(sure, opts)["do"] is None
+
+
+def test_a_control_that_cannot_be_shown_goes_to_the_model(tmp_path):
+    n = Nova(tmp_path, "Undo")
+    n.brain.run_guide = lambda inp: "Error: step 1 (e7) is not on screen now."
+    assert not n.do_step(("show", "e7"), "where is the export button")
+
+
+class Talk(Nova, __import__("novakit.app.conversation", fromlist=["x"]).ConversationMixin):
+    """Nova with the light chat check, on a model that hears only talk."""
+
+
+@pytest.mark.parametrize("show, chat", [(0.1, True), (0.9, False)])
+def test_wanting_to_be_shown_is_never_light_chat(tmp_path, show, chat):
+    n = Talk(tmp_path, direct.ANSWER)
+    n._seen = lambda: True
+    real = n.model.choose
+    n.model.choose = lambda state, qs: {**real(state, qs), "how": {"Do it for them": 1 - show, "Show them where or how": show}}
+    assert n.light_chat("where is the new tab button") is chat

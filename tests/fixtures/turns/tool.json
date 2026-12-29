@@ -1,0 +1,45 @@
+{
+ "history": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "text": "Put milk on my list."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "tool": "tasks",
+     "input": {
+      "action": "add",
+      "title": "Buy milk"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "result": "Added task 1: Buy milk."
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "text": "Added milk to your list."
+    }
+   ]
+  }
+ ],
+ "acts": [],
+ "spoken": [
+  "Added milk to your list."
+ ],
+ "quick_checks": 1
+}

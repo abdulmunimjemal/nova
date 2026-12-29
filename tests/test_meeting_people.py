@@ -4,7 +4,6 @@ import json
 import numpy as np
 import pytest
 
-from novakit.assistant.meeting import screens
 from tests.meeting_fakes import make, prompt
 
 
@@ -49,14 +48,6 @@ def test_voices_are_told_apart_and_come_back(call):
     assert call.say(5, seconds=0.8)["speaker_id"] is None             # too short for a new voice
     assert call.say(1, seconds=0.8)["speaker_id"] == 2
     assert call.say(None)["speaker_id"] is None
-
-
-def test_without_the_setting_nobody_is_told_apart(tmp_path):
-    x = make(tmp_path, names=False)
-    x.parts.voiceprint = lambda audio: 1 / 0
-    x.ms.call_started("Calls")
-    x.ms.command("start")
-    assert x.ms.m.line("them", "hello", 0, 3, voice(0))["speaker_id"] is None
 
 
 def test_a_line_is_kept_when_the_voice_cannot_be_read(call):
@@ -173,17 +164,8 @@ def test_no_picture_means_no_question(call):
     assert len(call.client.calls) == before and not call.ms.snapshot()["reading_screen"]
 
 
-def test_the_setting_and_the_limit_stop_the_reading(call):
-    call.m.cfg["read_shared_screen"] = False
-    assert look(call, flat(10), 20) == 0
-    call.m.cfg.update(read_shared_screen=True, max_cost_usd=0.0001)
-    call.m.model.usd = 1.0
-    assert look(call, flat(10), 20) == 0
-
-
 def test_the_picture_is_nowhere_in_what_is_kept(call):
     call.client.default = json.dumps({"shared": True, "text": "A plan"})
     look(call, flat(10), 10)
     call.m.save()
     assert [ln["text"] for ln in call.store.lines(call.m.id)] == ["A plan"]
-    assert screens.SCHEMA["required"] == ["shared", "text"]

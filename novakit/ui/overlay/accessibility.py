@@ -2,44 +2,37 @@
 from __future__ import annotations
 
 import Quartz
-from AppKit import NSApplication, NSWorkspace
+from AppKit import (
+    NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
+    NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey, NSApplication, NSWorkspace,
+)
 
-try:
-    from AppKit import (NSAccessibilityAnnouncementKey, NSAccessibilityAnnouncementRequestedNotification,
-                        NSAccessibilityPostNotificationWithUserInfo, NSAccessibilityPriorityKey)
-except ImportError:  # pragma: no cover
-    NSAccessibilityPostNotificationWithUserInfo = None
-
-ANNOUNCE_GAP = 1.5     # Announcer: one VoiceOver announcement per 1.5 s (high priority skips it)
+ANNOUNCE_GAP = 1.5     # one VoiceOver announcement per 1.5 s (high priority skips the wait)
 _last_announced = 0.0
 
 
-def reduce_motion():
+def _asked(setting):
     try:
-        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceMotion())
+        return bool(getattr(NSWorkspace.sharedWorkspace(), setting)())
     except Exception:
         return False
+
+
+def reduce_motion():
+    return _asked("accessibilityDisplayShouldReduceMotion")
 
 
 def increase_contrast():
-    try:
-        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldIncreaseContrast())
-    except Exception:
-        return False
+    return _asked("accessibilityDisplayShouldIncreaseContrast")
 
 
 def reduce_transparency():
-    try:
-        return bool(NSWorkspace.sharedWorkspace().accessibilityDisplayShouldReduceTransparency())
-    except Exception:
-        return False
+    return _asked("accessibilityDisplayShouldReduceTransparency")
 
 
 def announce(text, high=False):
     """VoiceOver: one announcement per 1.5 s, high priority skips the wait."""
     global _last_announced
-    if NSAccessibilityPostNotificationWithUserInfo is None:
-        return
     t = Quartz.CACurrentMediaTime()
     if not high and t - _last_announced < ANNOUNCE_GAP:
         return

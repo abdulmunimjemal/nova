@@ -15,14 +15,22 @@ from __future__ import annotations
 
 import os
 import threading
+import unicodedata
 
 KEYS = ("CFBundleDisplayName", "CFBundleName")
-_INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u2060\ufeff"))
+
+
+def plain(v) -> str:
+    """A name without invisible format marks: direction marks ("\u200eWhatsApp"), soft hyphens (German names
+    carry them), zero-width characters."""
+    return "".join(c for c in str(v or "") if unicodedata.category(c) != "Cf").strip()
 
 
 def _clean(v) -> str:
-    """Lowercased, without soft hyphens and invisible marks (German names carry soft hyphens)."""
-    return " ".join(str(v or "").translate(_INVISIBLE).lower().split())
+    """plain(), lowercased, with single spaces."""
+    return " ".join(plain(v).lower().split())
+
+
 _cache: dict[tuple, tuple] = {}
 _lock = threading.Lock()
 

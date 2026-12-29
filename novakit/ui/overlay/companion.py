@@ -59,13 +59,12 @@ This file only starts the process. The parts, each its own file in this folder: 
 commands), controller.py (runs them and the frame timer), screens.py (the windows), cursor.py and
 cursor_art.py (the cursor, its marks and its look), drawings.py, drawing_layers.py and cards.py (the model's
 drawings), chrome.py (pills, bubble, notice), geometry.py and drawkit.py (pure math and rules), paint.py and
-accessibility.py (shared by all that draws), companion_io.py (events and the log) and draw_shots.py.
+accessibility.py (shared by all that draws), companion_io.py (stdin, stdout and the log) and draw_shots.py.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import signal
 import sys
@@ -74,31 +73,9 @@ import threading
 if not __package__:   # started by path, so this folder is on sys.path in place of the repo root
     sys.path[0] = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
+from novakit import setting_specs  # noqa: F401  (every area's setting rules: this process may change settings)
 from novakit.ui.overlay import companion_io, messages  # noqa: E402
 from novakit.ui.overlay.companion_io import log  # noqa: E402
-
-
-def read_commands(on_command):
-    """Reads stdin until it closes and hands every good command to on_command, then a quit."""
-    stream = sys.stdin.buffer
-    while True:
-        try:
-            raw = stream.readline()
-        except Exception:
-            break
-        if not raw:
-            break
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            msg = messages.clean_message(json.loads(raw))
-        except Exception:
-            continue
-        if msg:
-            on_command(msg)
-    log("stdin closed")
-    on_command({"cmd": "quit"})
 
 
 def run():
@@ -119,7 +96,8 @@ def run():
             log("command error", msg, exc)
 
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    threading.Thread(target=read_commands, args=(lambda msg: AppHelper.callAfter(deliver, msg),),
+    threading.Thread(target=companion_io.read_commands,
+                     args=(messages.clean_message, lambda msg: AppHelper.callAfter(deliver, msg), {"cmd": "quit"}),
                      name="companion-stdin", daemon=True).start()
     log("ready")
     AppHelper.runEventLoop(installInterrupt=True)

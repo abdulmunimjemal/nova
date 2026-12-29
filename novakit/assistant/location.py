@@ -21,8 +21,7 @@ Behaviour
   while Nova runs.
 - Reverse geocoding (city, region, country, timezone) is cached and only rerun after a move of more than
   MOVE_KM. location.geocoder "apple" uses macOS's geocoder (CLGeocoder: the point goes to Apple's geocoding
-  service, as with Maps); "offline" names the nearest known city from a small built-in list and nothing
-  leaves the Mac.
+  service, as with Maps); "offline" sends nothing and names the city the Mac's time zone is named after.
 - Fail soft: denied, no fix, a timeout or a missing helper fall back to the last fix (same Mac time zone)
   and then to the time-zone city, never a crash or a hang (every call has a timeout of a few seconds).
 
@@ -32,7 +31,6 @@ level.
 """
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import math
@@ -41,8 +39,11 @@ import plistlib
 import subprocess
 import threading
 import time
+import zoneinfo
 from pathlib import Path
-from typing import Any, Callable
+from typing import Callable
+
+from novakit.settings.location import DEFAULTS, owns, validate  # noqa: F401  (location.*, read by settings)
 
 DATA = Path.home() / "Library/Application Support/Nova/location.json"
 APP = Path(os.environ.get("NOVA_APP") or (Path.home() / "Applications/Nova.app"))
@@ -57,71 +58,11 @@ TICK_S = 30.0                       # how often the loop looks at the clocks
 WAKE_GAP_S = 60.0                   # wall clock ahead of the monotonic clock by this much: the Mac slept
 ASK_AGAIN_DAYS = 7                  # permission still undecided this long after asking: ask once more
 HEADS_UP_DELAY_S = 8.0              # time for the heads-up to be spoken before macOS shows its prompt
-OFFLINE_RADIUS_KM = 60.0            # offline naming: nearest known city within this distance
 
 HEADS_UP = ("So that what I look up and schedule fits where you are, macOS will now ask whether Nova may use "
             "this Mac's location. Please click Allow. Only your city is shared with web search.")
 
 log = logging.getLogger("nova.location")
-
-# ------------------------------------------------------------------ settings (merged by novakit/settings)
-DEFAULTS: dict[str, Any] = {
-    "location": {
-        "source": "device",                    # device | timezone | manual
-        "manual": {"city": "", "lat": None, "lng": None},
-        "recheck_min": 30,
-        "share_city_with_search": True,
-        "geocoder": "apple",                   # apple (CLGeocoder) | offline (built-in city list)
-    },
-}
-_CHOICES = {
-    "location.source": {"device": "device", "mac": "device", "this mac": "device", "gps": "device",
-                        "automatic": "device", "auto": "device", "timezone": "timezone", "time zone": "timezone",
-                        "manual": "manual", "fixed": "manual"},
-    "location.geocoder": {"apple": "apple", "online": "apple", "offline": "offline", "local": "offline"},
-}
-
-
-def owns(key: str) -> bool:
-    return key.split(".", 1)[0] == "location"
-
-
-def validate(key: str, value: Any, current: dict | None = None) -> tuple[Any, str | None]:
-    if key in _CHOICES:
-        s = " ".join(str(value or "").strip().lower().replace("_", " ").split())
-        got = _CHOICES[key].get(s)
-        if got:
-            return got, None
-        return None, f"{key} must be one of: {', '.join(sorted(set(_CHOICES[key].values())))}."
-    if key == "location.recheck_min":
-        try:
-            n = int(float(str(value).split()[0]))
-        except (TypeError, ValueError, IndexError):
-            return None, "location.recheck_min must be a number of minutes."
-        return (n, None) if 5 <= n <= 1440 else (None, "location.recheck_min must be between 5 and 1440 minutes.")
-    if key == "location.share_city_with_search":
-        if isinstance(value, bool):
-            return value, None
-        s = str(value).strip().lower()
-        if s in ("true", "yes", "on", "1", "enable", "enabled"):
-            return True, None
-        if s in ("false", "no", "off", "0", "disable", "disabled"):
-            return False, None
-        return None, f"{key} must be on or off."
-    if key == "location.manual.city":
-        s = " ".join(str(value or "").split())
-        return (s, None) if len(s) <= 60 and all(ord(c) >= 32 for c in s) else (None, f"{key} is too long.")
-    if key in ("location.manual.lat", "location.manual.lng"):
-        if value is None or str(value).strip().lower() in ("", "none", "null"):
-            return None, None
-        try:
-            x = float(value)
-        except (TypeError, ValueError):
-            return None, f"{key} must be a number."
-        lim = 90 if key.endswith("lat") else 180
-        return (x, None) if -lim <= x <= lim else (None, f"{key} must be between -{lim} and {lim}.")
-    return None, f"{key} cannot be changed this way."
-
 
 # ------------------------------------------------------------------ geometry and places
 def distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -131,55 +72,6 @@ def distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
 
 
-# Offline naming: (city, region, country code, lat, lng, timezone)
-OFFLINE_CITIES = [
-    ("Dubai", "Dubai", "AE", 25.2048, 55.2708, "Asia/Dubai"),
-    ("Abu Dhabi", "Abu Dhabi", "AE", 24.4539, 54.3773, "Asia/Dubai"),
-    ("Sharjah", "Sharjah", "AE", 25.3463, 55.4209, "Asia/Dubai"),
-    ("Ajman", "Ajman", "AE", 25.4052, 55.5136, "Asia/Dubai"),
-    ("Al Ain", "Abu Dhabi", "AE", 24.2075, 55.7447, "Asia/Dubai"),
-    ("Ras Al Khaimah", "Ras Al Khaimah", "AE", 25.8007, 55.9762, "Asia/Dubai"),
-    ("Fujairah", "Fujairah", "AE", 25.1288, 56.3265, "Asia/Dubai"),
-    ("Riyadh", "Riyadh", "SA", 24.7136, 46.6753, "Asia/Riyadh"),
-    ("Jeddah", "Makkah", "SA", 21.4858, 39.1925, "Asia/Riyadh"),
-    ("Mecca", "Makkah", "SA", 21.3891, 39.8579, "Asia/Riyadh"),
-    ("Medina", "Al Madinah", "SA", 24.5247, 39.5692, "Asia/Riyadh"),
-    ("Dammam", "Eastern Province", "SA", 26.4207, 50.0888, "Asia/Riyadh"),
-    ("Doha", "Doha", "QA", 25.2854, 51.5310, "Asia/Qatar"),
-    ("Kuwait City", "Al Asimah", "KW", 29.3759, 47.9774, "Asia/Kuwait"),
-    ("Manama", "Capital", "BH", 26.2285, 50.5860, "Asia/Bahrain"),
-    ("Muscat", "Muscat", "OM", 23.5880, 58.3829, "Asia/Muscat"),
-    ("Addis Ababa", "Addis Ababa", "ET", 9.0300, 38.7400, "Africa/Addis_Ababa"),
-    ("Nairobi", "Nairobi", "KE", -1.2921, 36.8219, "Africa/Nairobi"),
-    ("Cairo", "Cairo", "EG", 30.0444, 31.2357, "Africa/Cairo"),
-    ("Istanbul", "Istanbul", "TR", 41.0082, 28.9784, "Europe/Istanbul"),
-    ("London", "England", "GB", 51.5072, -0.1276, "Europe/London"),
-    ("Warsaw", "Masovia", "PL", 52.2297, 21.0122, "Europe/Warsaw"),
-    ("New York", "New York", "US", 40.7128, -74.0060, "America/New_York"),
-    ("Karachi", "Sindh", "PK", 24.8607, 67.0011, "Asia/Karachi"),
-    ("Delhi", "Delhi", "IN", 28.6139, 77.2090, "Asia/Kolkata"),
-]
-
-# Time zone -> (city, latitude, longitude): where the user is when nothing better is known.
-TZ_CITIES = {
-    "Asia/Dubai": ("Dubai", 25.2048, 55.2708),
-    "Asia/Riyadh": ("Riyadh", 24.7136, 46.6753),
-    "Asia/Qatar": ("Doha", 25.2854, 51.5310),
-    "Asia/Kuwait": ("Kuwait City", 29.3759, 47.9774),
-    "Asia/Bahrain": ("Manama", 26.2285, 50.5860),
-    "Asia/Muscat": ("Muscat", 23.5880, 58.3829),
-    "Africa/Addis_Ababa": ("Addis Ababa", 9.0300, 38.7400),
-    "Africa/Nairobi": ("Nairobi", -1.2921, 36.8219),
-    "Africa/Cairo": ("Cairo", 30.0444, 31.2357),
-    "Europe/Istanbul": ("Istanbul", 41.0082, 28.9784),
-    "Europe/London": ("London", 51.5072, -0.1276),
-    "Europe/Warsaw": ("Warsaw", 52.2297, 21.0122),
-    "America/New_York": ("New York", 40.7128, -74.0060),
-    "Asia/Karachi": ("Karachi", 24.8607, 67.0011),
-    "Asia/Kolkata": ("Delhi", 28.6139, 77.2090),
-}
-
-
 def mac_timezone() -> str:
     try:
         return str(Path("/etc/localtime").resolve()).split("zoneinfo/")[-1]
@@ -187,12 +79,14 @@ def mac_timezone() -> str:
         return ""
 
 
-def offline_place(lat: float, lng: float) -> dict:
-    best = min(OFFLINE_CITIES, key=lambda c: distance_km(lat, lng, c[3], c[4]))
-    if distance_km(lat, lng, best[3], best[4]) > OFFLINE_RADIUS_KM:
-        return {"city": "", "region": "", "country": "", "country_code": "", "timezone": ""}
-    city, region, cc, _, _, tz = best
-    return {"city": city, "region": region, "country": "", "country_code": cc, "timezone": tz}
+def tz_city(tz: str) -> str:
+    """The city a time zone is named after ("America/New_York": "New York"); "" when it is not a known zone or a city."""
+    try:
+        zoneinfo.ZoneInfo(tz)
+    except Exception:
+        return ""
+    area, _, city = tz.rpartition("/")
+    return city.replace("_", " ") if area and area != "Etc" else ""
 
 
 def city_key(place: dict | None) -> str:
@@ -310,7 +204,7 @@ class Locator:
         self.info = info or log.info
         self.listeners: list[Callable[[dict | None, dict | None], None]] = []
         self._lock, self._refresh_lock = threading.RLock(), threading.Lock()
-        self._stop = threading.Event()
+        self._clock, self._jobs = None, []
         self._watch = None
         self._status = "unknown"
         self._fix: dict | None = None          # {"lat", "lng", "acc", "at", "tz"}
@@ -321,23 +215,13 @@ class Locator:
 
     # ---- settings and storage
     def config(self) -> dict:
-        s = self.settings
+        """The location settings over their defaults. settings: a Settings object or a plain dict."""
         try:
-            if callable(s):
-                s = s()
-            elif s is not None and not isinstance(s, dict) and hasattr(s, "get"):
-                s = s.get()
+            s = self.settings if self.settings is None or isinstance(self.settings, dict) else self.settings.get()
+            got = (s or {}).get("location") or {}
         except Exception:
-            s = None
-        cfg = copy.deepcopy(DEFAULTS["location"])
-        got = (s or {}).get("location") if isinstance(s, dict) else None
-        if isinstance(got, dict):
-            for k, v in got.items():
-                if k == "manual" and isinstance(v, dict):
-                    cfg["manual"].update(v)
-                elif k in cfg:
-                    cfg[k] = v
-        return cfg
+            got = {}
+        return {**DEFAULTS["location"], **got, "manual": {**DEFAULTS["location"]["manual"], **(got.get("manual") or {})}}
 
     def source(self) -> str:
         return str(self.config().get("source") or "device")
@@ -419,15 +303,18 @@ class Locator:
                     log.debug("location listener failed", exc_info=True)
 
     def _geocode(self, lat: float, lng: float) -> tuple[dict, bool]:
-        if str(self.config().get("geocoder") or "apple") != "offline":
+        """(place, final). Offline, or when macOS's geocoder fails (then it is tried again at the next fix), the place
+        is named after the Mac's time zone."""
+        offline = self.config().get("geocoder") == "offline"
+        if not offline:
             try:
                 p = self.provider.reverse(lat, lng, GEOCODE_TIMEOUT_S)
             except Exception:
                 p = None
             if p and p.get("city"):
                 return p, True
-        p = offline_place(lat, lng)
-        return p, str(self.config().get("geocoder")) == "offline"
+        tz = self.timezone()
+        return {"city": tz_city(tz), "region": "", "country": "", "country_code": "", "timezone": tz}, offline
 
     # ---- the place, for schedules, search and the model
     def device_place(self) -> dict | None:
@@ -454,11 +341,9 @@ class Locator:
 
     def timezone_place(self) -> dict | None:
         tz = self.timezone()
-        if tz not in TZ_CITIES:
-            return None
-        city, lat, lng = TZ_CITIES[tz]
-        return {"city": city, "region": "", "country": "", "country_code": "", "timezone": tz, "lat": lat,
-                "lng": lng, "source": "time zone"}
+        city = tz_city(tz)
+        return {"city": city, "region": "", "country": "", "country_code": "", "timezone": tz,
+                "source": "time zone"} if city else None
 
     def place(self) -> dict | None:
         src = self.source()
@@ -496,18 +381,7 @@ class Locator:
                "time zone": "guessed from the Mac's time zone"}.get(p.get("source"), "")
         return f"[location] The user is in {where} ({how}). Use it for 'near me' and local questions."
 
-    def describe(self) -> str:
-        p = self.place()
-        if not p or not p.get("city"):
-            return "I don't know where you are yet."
-        how = {"device": "from this Mac's location", "manual": "from your settings",
-               "time zone": "guessed from the Mac's time zone"}.get(p.get("source"), "")
-        return f"You're in {p['city']}, {how}."
-
     # ---- permission
-    def status(self) -> str:
-        return self._status
-
     def needs_permission(self) -> bool:
         return (self.source() == "device" and self._status == "not_determined"
                 and self.clock() - self._asked_at > ASK_AGAIN_DAYS * 86400)
@@ -534,8 +408,9 @@ class Locator:
             self.say(HEADS_UP)
         except Exception:
             return
-        if not self._stop.wait(HEADS_UP_DELAY_S):
-            self.request_permission()
+        if self._clock is not None:
+            self._jobs.append(self._clock.after(HEADS_UP_DELAY_S, "location permission", self.request_permission,
+                                                slow=True))
 
     # ---- the loop
     def tick(self) -> str | None:
@@ -550,10 +425,6 @@ class Locator:
             self.refresh(reason)
         return reason
 
-    def on_wake(self):
-        """For a wake-from-sleep hook: refresh now, in the background."""
-        threading.Thread(target=self.refresh, args=("wake",), name="location-wake", daemon=True).start()
-
     def _start_watch(self):
         if self._watch is None and hasattr(self.provider, "watch"):
             try:
@@ -561,26 +432,24 @@ class Locator:
             except Exception:
                 self._watch = None
 
-    def _run(self):
-        try:
-            self.refresh("startup")
-            if self._status == "authorized":
-                self._start_watch()
-            self._ask_if_needed()
-        except Exception:
-            log.debug("location startup failed", exc_info=True)
-        while not self._stop.wait(TICK_S):
-            try:
-                self.tick()
-            except Exception:
-                log.debug("location tick failed", exc_info=True)
+    def _startup(self):
+        self.refresh("startup")
+        if self._status == "authorized":
+            self._start_watch()
+        self._ask_if_needed()
 
-    def start(self):
-        threading.Thread(target=self._run, name="location", daemon=True).start()
+    def start(self, clock):
+        """The first fix and the checks never block startup: they run on short threads of their own (a fix can take
+        seconds)."""
+        self._clock = clock
+        self._jobs += [clock.after(0, "location startup", self._startup, slow=True),
+                       clock.every("location", TICK_S, self.tick, slow=True)]
         return self
 
     def stop(self):
-        self._stop.set()
+        for j in self._jobs:
+            j.cancel()
+        self._jobs = []
         if self._watch is not None:
             try:
                 self._watch.stop()

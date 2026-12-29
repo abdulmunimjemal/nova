@@ -65,12 +65,11 @@ class Context:
             ([{"type": "text", "text": self.facts, **mark}] if self.facts else [])
 
     def _close(self) -> None:
-        start = self._closed
-        for i in range(start, len(self.lines)):
-            part = self.lines[start:i + 1]
+        for i in range(self._closed, len(self.lines)):
+            part = self.lines[self._closed:i + 1]
             if part[-1]["t1"] - part[0]["t0"] >= BLOCK_S or sum(len(x["text"]) for x in part) >= BLOCK_CHARS:
                 self.blocks.append(redact.fence("CALL", render(part), BLOCK_CHARS * 8))
-                start = self._closed = i + 1
+                self._closed = i + 1
 
     def content(self, request: str, partial: str = "", extra: str = "", picture: dict | None = None) -> list[dict]:
         """The user message: the call so far, then `extra` (notes, cards) and what is wanted now."""

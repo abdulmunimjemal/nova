@@ -28,27 +28,26 @@ Routes (all need the window token, see server.py):
 from __future__ import annotations
 
 import platform
+import tempfile
 import threading
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 
 from novakit.setup import flow as setup_flow
 from novakit.setup import models as models_mod
 from novakit.core import user as user_profile
 from novakit import settings as settings_mod
-from novakit.brain.providers import catalog
 from novakit.brain.providers import keydoctor
 from novakit.brain.providers import keys
-from novakit.brain.providers import modelcheck
 from novakit.setup import doctor
 from novakit.ui import connections
 from novakit.ui import control
-from novakit.ui import window_edits
+from novakit.ui.api_errors import BadRequest
 from novakit.voice.listen import downloads as md
-from novakit.voice.listen import hotkeys
+from novakit.voice.listen import downloads_plan as DLplan
 from novakit.voice.listen import voiceid
+from novakit.ui.setup_keys import SetupKeys
 
 REPORTS = "https://github.com/abdulmunimjemal/nova/issues/new"
 
@@ -69,45 +68,24 @@ def report_url(title: str, facts: dict) -> str:
     return f"{REPORTS}?{urlencode({'title': title, 'body': body})}"
 
 
-MAKERS = {"openai": ("OpenAI", "openai"), "anthropic": ("Anthropic", "anthropic"), "google": ("Google", "gemini"),
-          "meta-llama": ("Meta", ""), "mistralai": ("Mistral", ""), "x-ai": ("xAI", ""), "qwen": ("Qwen", ""),
-          "deepseek": ("DeepSeek", ""), "amazon": ("Amazon", ""), "microsoft": ("Microsoft", ""),
-          "moonshotai": ("Moonshot", ""), "z-ai": ("Z.ai", ""), "cohere": ("Cohere", "")}
 
 
-def _sample_catalog():
-    """Sample mode's OpenRouter list: no network. Shapes match novakit/brain/providers/catalog.py."""
-    rows = [("google/gemini-3.1-flash-lite", "Google: Gemini 3.1 Flash Lite", 0.1, 0.4),
-            ("google/gemini-3.1-pro", "Google: Gemini 3.1 Pro", 2.0, 12.0),
-            ("anthropic/claude-haiku-5-5", "Anthropic: Haiku 5.5", 1.0, 5.0),
-            ("anthropic/claude-sonnet-5-5", "Anthropic: Sonnet 5.5", 3.0, 15.0),
-            ("openai/gpt-6-luna", "OpenAI: GPT-6 Luna", 0.25, 2.0),
-            ("openai/gpt-6", "OpenAI: GPT-6", 2.5, 15.0),
-            ("qwen/qwen-4-vl-72b", "Qwen: Qwen 4 VL 72B", 0.12, 0.4),
-            ("mistralai/mistral-medium-4", "Mistral: Medium 4", 0.4, 2.0),
-            ("meta-llama/llama-5-scout", "Meta: Llama 5 Scout", 0.08, 0.3),
-            ("x-ai/grok-5", "xAI: Grok 5", 3.0, 15.0)]
-    models = [catalog.Model(i, n, True, True, 200000, False, a, b) for i, n, a, b in rows]
-    return catalog.Catalog("openrouter", models, time.time(), "sample")
 
 
-class BadRequest(ValueError):
-    pass
-
-
-class Setup:
+class Setup(SetupKeys):
     """Setup for one window server. `backend` is ui.backend.Backend (fake or real)."""
 
     def __init__(self, backend, *, sender=None, keystore=None, problem=None, nova=None, items=None, catalog=None,
                  checker=None):
         self.b = backend
         self.fake = bool(backend.fake)
+        self._dir = tempfile.mkdtemp(prefix="nova-ui-") if self.fake else None
         self._lock = threading.RLock()
         self.job = None
         self.sender = sender            # keydoctor get (tests)
         self.keystore = keystore        # (save, has) for tests
         self.problem = problem or self._problem
-        self.nova = nova or (lambda cmd: control.send(cmd, timeout=4))      # one command to the running Nova
+        self.nova = nova or (lambda cmd: backend.command(cmd, timeout=4))      # one command to the running Nova
         self._items = items
         self._catalog = catalog         # vendor -> providers.catalog.Catalog (tests)
         self._checker = checker         # (vendor, model, base_url) -> modelcheck result (tests)
@@ -115,15 +93,8 @@ class Setup:
 
     # -- state ----------------------------------------------------------------------------------------------
     def store(self) -> setup_flow.SetupStore:
-        if self.fake:
-            d = Path(self.b.__dict__.setdefault("_fake_dir", __import__("tempfile").mkdtemp(prefix="nova-ui-")))
-        else:
-            d = Path(self.b.data_dir or self.b_data_dir())
-        return setup_flow.SetupStore(d / "onboarding.json")
-
-    @staticmethod
-    def b_data_dir():
-        return control.data_dir()
+        """onboarding.json in the data folder; in sample mode, in a throwaway folder."""
+        return setup_flow.SetupStore(Path(self._dir or self.b.data_dir or control.data_dir()) / "onboarding.json")
 
     def choices(self) -> dict:
         c = dict(self.store().setup().get("choices") or {})
@@ -133,7 +104,7 @@ class Setup:
 
     def plan(self):
         """What runs on this Mac and is downloaded once."""
-        return self._items if self._items is not None else md.plan()
+        return self._items if self._items is not None else DLplan.plan()
 
     def need(self) -> int:
         try:
@@ -176,7 +147,7 @@ class Setup:
         return {**self._judged(vendor, d), "base_url": url}
 
     def _provider(self) -> dict:
-        return self._prefs().get("provider") or {}
+        return self._prefs()["provider"]
 
     @staticmethod
     def _saved_key(vendor: str) -> str:
@@ -315,18 +286,11 @@ class Setup:
 
     def talk_key(self) -> dict:
         """The talk key as the last step shows it ("Right ⌥"): Right Option on a new Mac, or the key the user picked."""
-        try:
-            hk = self._prefs().get("hotkeys") or {}
-            sc = hotkeys.Shortcut.parse(str(hk.get("talk") or "")) or hotkeys.DEFAULT_TALK
-        except Exception:
-            sc = hotkeys.DEFAULT_TALK
+        sc = self.b.talk_key()
         return {"hotkey": sc.display, "hotkey_words": sc.words, "hotkey_solo": sc.is_solo}
 
     def _prefs(self) -> dict:
-        try:
-            return self.b._prefs_store().get()
-        except Exception:
-            return {}
+        return self.b._prefs_store().get()
 
     def _save_name(self, value) -> None:
         name, err = user_profile.clean_name(value)
@@ -354,146 +318,9 @@ class Setup:
 
     def _apply(self, patch: dict) -> None:
         """Write settings: the throwaway copy in sample mode, the real settings otherwise."""
-        try:
-            store = self.b._prefs_store()
-            window_edits.call_with_source(store.update, patch)
+        if not self.b.save_settings(self.b._prefs_store(), patch):
             self.b.bump("settings")
-        except Exception:
-            pass
 
-    # -- the key --------------------------------------------------------------------------------------------
-    def test_key(self, vendor: str, key: str) -> dict:
-        vendor = str(vendor or "")
-        if vendor not in keydoctor.VENDORS:
-            raise BadRequest("Unknown provider.")
-        key = str(key or "").strip()
-        if len(key) > 512:
-            raise BadRequest("That is too long to be a key.")
-        if self.fake:
-            d = keydoctor.sample(vendor, key)
-        else:
-            kw = {"get": self.sender} if self.sender else {}
-            probe = bool((self._prefs().get("setup") or {}).get("key_probe"))
-            d = keydoctor.diagnose(vendor, key, probe=probe, **kw)
-            if d.code in (keydoctor.OK, keydoctor.RATE_LIMIT, keydoctor.OFFLINE, keydoctor.DOWN) and key:
-                d.saved = self._save_key(vendor, key)
-        key = ""    # never kept past this point
-        return self._judged(vendor, d)
-
-    def _judged(self, vendor: str, d) -> dict:
-        """Keep the verdict on a key or server for the page, and let the mascot show it."""
-        out = d.to_dict()
-        keys = dict(self.store().setup().get("keys") or {})
-        keys[vendor] = {k: out[k] for k in ("code", "ok", "title", "detail", "fix", "fix_url", "fix_label", "say",
-                                            "mood", "models", "saved")}
-        keys[vendor]["at"] = time.time()
-        self.store().update(keys=keys)
-        self.mascot = {"mood": {"ok": "happy", "warn": "puzzled", "red": "alarm"}[d.mood], "say": d.say, "title": d.title}
-        out["nova_said"] = bool(self.problem(d))
-        out["mascot"] = dict(self.mascot)
-        return out
-
-    def _save_key(self, vendor: str, key: str) -> bool:
-        try:
-            if self.keystore:
-                return bool(self.keystore[0](vendor, key))
-            ok = keys.save_key(vendor, key)
-            keys.forget_cache()
-            return ok
-        except Exception:
-            return False
-
-    def _problem(self, d) -> None:
-        """Nova's own mascot on screen (the overlay) turns red too, and Nova says the problem once, through the
-        existing problem path (nova.problem). Cleared when the key works. Sample mode tells nobody."""
-        if self.fake:
-            return False
-        try:
-            speak = bool((self.b._prefs_store().get().get("setup") or {}).get("speak_problems", True))
-        except Exception:
-            speak = True
-        try:
-            msg = "" if d.mood == "ok" else f"{d.title}: {d.fix}"
-            r = control.send({"cmd": "setup_problem", "message": msg[:160], "speak": speak and d.mood == "red"},
-                             timeout=1.5)
-            return bool(r.get("ok")) and speak and d.mood == "red"
-        except Exception:
-            return False
-
-    # -- models ------------------------------------------------------------------------------------------------
-    def models_of(self, vendor: str = "") -> dict:
-        """The models to pick from, the recommended one first."""
-        prov = self._provider()
-        vendor = vendor or str(prov.get("name") or "anthropic")
-        if vendor not in models_mod.ALL_PROVIDERS:
-            raise BadRequest("Pick one of the providers listed.")
-        out = {"vendor": vendor, "name": models_mod.ALL_PROVIDERS[vendor]["name"], "error": "", "date": "",
-               "in_settings": (prov.get("model") or models_mod.default_model(vendor)) if prov.get("name") == vendor else ""}
-        try:
-            rows = self._catalog_rows(out) if vendor == "openrouter" else [
-                {**m, "maker": "", "logo": vendor if vendor in setup_flow.PROVIDERS else "",
-                 "tag": "" if m["recommended"] else m["tag"].lower()}
-                for m in models_mod.model_choices(vendor, self._listed(vendor))]
-        except Exception as e:
-            rows, out["error"] = [], str(e) or "The list could not be loaded."
-        out.update(models=rows, count=len(rows), default=next((r["id"] for r in rows if r["recommended"]), "") if
-                   vendor != "openai-compatible" else "")
-        if vendor == "openai-compatible":              # nobody knows which of a server's models is the best
-            for r in rows:
-                r["recommended"] = False
-        return out
-
-    def _listed(self, vendor: str) -> list[str]:
-        """What the key, the plan or the server lists: from the test just made, else asked now."""
-        found = ((self.store().setup().get("keys") or {}).get(vendor) or {}).get("models")
-        if found or self.fake:
-            return found or []
-        if vendor == "chatgpt":
-            return []                                  # its one entry is the plan's own model
-        get = {"get": self.sender} if self.sender else {}
-        if vendor == "openai-compatible":
-            return keydoctor.server(str(self.choices().get("base_url") or self._provider().get("base_url") or ""), self._saved_key(vendor), **get)[1].models
-        key = self._saved_key(vendor)
-        return keydoctor.diagnose(vendor, key, **get).models if key else []
-
-    def _catalog_rows(self, out: dict) -> list[dict]:
-        cat = self._catalog("openrouter") if self._catalog else _sample_catalog() if self.fake else catalog.load("openrouter")
-        out["date"] = cat.date
-        usable = [m for m in cat.models if m.runs_nova()]
-        want = models_mod.default_model("openrouter")
-        if want not in {m.id for m in usable}:
-            fast = sorted((m for m in usable if m.tag() == "fast"), key=lambda m: (m.price_in < 0, m.price_in, m.id))
-            want = fast[0].id if fast else (usable[0].id if usable else want)
-        rows = []
-        for m in usable:
-            maker, logo = MAKERS.get(m.maker, (m.maker.replace("-", " ").title(), ""))
-            name = m.name.split(": ", 1)[1] if ": " in m.name else m.name
-            rows.append({"id": m.id, "name": name, "maker": maker, "logo": logo, "tag": m.tag(), "recommended": m.id == want})
-        return sorted(rows, key=lambda r: (not r["recommended"], r["maker"].lower(), r["name"].lower()))
-
-    def check_model(self, model: str, vendor: str = "", save: str = "") -> dict:
-        """One small real request with this model. A problem turns the mascot red with the reason."""
-        model = str(model or "").strip()
-        if not model or len(model) > 120:
-            raise BadRequest("That model name does not look right.")
-        vendor = vendor or str(self._provider().get("name") or "anthropic")
-        if vendor not in models_mod.ALL_PROVIDERS:
-            raise BadRequest("Pick one of the providers listed.")
-        base = str(self.choices().get("base_url") or self._provider().get("base_url") or "") if vendor == "openai-compatible" else ""
-        res = modelcheck.sample(model) if self.fake else (self._checker or modelcheck.check)(vendor, model, base)
-        with self._lock:
-            checks = dict(self.store().setup().get("model_check") or {})
-            checks[f"{vendor}:{model}"] = {k: res.get(k) for k in ("ok", "code", "title", "detail", "fix", "fix_url", "fix_label",
-                                                                  "say", "mood")}
-            self.store().update(model_check=checks)
-            if res.get("ok") and save == "settings":
-                self._apply({"provider.name": vendor, "provider.model": model})
-                res["saved"] = True
-        self.mascot = {"mood": {"ok": "happy", "warn": "puzzled", "red": "alarm"}.get(res.get("mood"), "puzzled"),
-                       "say": res.get("say", ""), "title": res.get("title", "")}
-        self.problem(SimpleNamespace(mood=res.get("mood", "warn"), title=res.get("title", ""), fix=res.get("fix", "")))
-        res["mascot"] = dict(self.mascot)
-        return res
 
     # -- the user's voice ----------------------------------------------------------------------------------------
     def voice(self, do: str) -> dict:
@@ -528,10 +355,11 @@ class Setup:
                 if self.job is None or self.job.state in ("error", "paused", "done"):
                     items = self.plan()
                     if not self.fake:
-                        chk = md.disk_check(items)
+                        chk = DLplan.disk_check(items)
                         if not chk["ok"]:
                             return {"state": "error", "message": chk["message"], "fraction": 0}
-                    self.job = md.SampleJob(items) if self.fake else md.Job(items, connections=self._connections())
+                    self.job = (md.SampleJob(items) if self.fake else
+                                md.Job(items, connections=self._prefs()["downloads"]["connections"]))
                 self.job.start()
             elif do == "stop":
                 if self.job:
@@ -540,24 +368,17 @@ class Setup:
                 raise BadRequest("Use start or stop.")
         return self.download_progress()
 
-    def _connections(self) -> int:
-        """downloads.connections from the settings (8 when it cannot be read)."""
-        try:
-            return int(self.b._prefs_store().get().get("downloads", {}).get("connections") or md.DEFAULT_CONNECTIONS)
-        except Exception:
-            return md.DEFAULT_CONNECTIONS
-
     def download_progress(self) -> dict:
         if self.job is None:
             items = self.plan()
             total = sum(it.size for it in items)
             have = 0 if self.fake else sum(it.size if it.installed() else it.have_bytes() for it in items)
-            return {"state": "idle", "fraction": have / total if total else 1.0, "total_text": md.human(total),
-                    "done_text": md.human(have), "need_text": md.human(total - have),
+            return {"state": "idle", "fraction": have / total if total else 1.0, "total_text": DLplan.human(total),
+                    "done_text": DLplan.human(have), "need_text": DLplan.human(total - have),
                     "items": [dict(it.view(), installed=False) if self.fake else it.view() for it in items],
                     "message": ""}
         p = self.job.progress()
-        p["need_text"] = md.human(p["total"])          # the title keeps the whole size while the bar moves
+        p["need_text"] = DLplan.human(p["total"])          # the title keeps the whole size while the bar moves
         return p
 
     # -- the last page: does it all work? ---------------------------------------------------------------------

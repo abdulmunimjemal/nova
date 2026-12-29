@@ -305,7 +305,6 @@ ALLOWED_LAZY = {
     ("novakit/voice/speak/pocket.py", "novakit.voice.speak.pocket_net"): "loads MLX: only when the voice speaks",
     ("novakit/ui/overlay/companion.py", "novakit.ui.overlay.controller"): "loads AppKit: only when the companion runs",
     ("novakit/ui/overlay/companion.py", "novakit.ui.overlay.draw_shots"): "loads AppKit: only for --draw-shots",
-    ("novakit/brain/providers/keys.py", "novakit.settings"): "settings imports the providers' address check",
     ("novakit/setup/doctor.py", "novakit.ui.server"): "ui.server's backend imports setup.doctor; only the self-test "
                                                      "starts a window server",
     ("novakit/setup/doctor.py", "novakit.ui.shots"): "ui.shots imports ui.server, which imports setup.doctor; "

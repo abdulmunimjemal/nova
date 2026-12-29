@@ -9,18 +9,16 @@ from __future__ import annotations
 import re
 import threading
 import time
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 from novakit.assistant.meeting.answers import Answers
 from novakit.assistant.meeting.ask import Ask
 from novakit.assistant.meeting.brief import Briefs, for_call, view
-from novakit.assistant.meeting.calls import event_key, event_now, goes_on_from, times
-from novakit.assistant.meeting.context import FULL_TOKENS, Context, clock, render
+from novakit.assistant.meeting.calls import event_key, event_now, goes_on_from
+from novakit.assistant.meeting.context import Context, render
 from novakit.assistant.meeting.hearing import Hearing
 from novakit.assistant.meeting.look import Look
 from novakit.assistant.meeting.model import Model
@@ -29,8 +27,7 @@ from novakit.assistant.meeting.mute import Mute
 from novakit.assistant.meeting.notes import Notes, open_items
 from novakit.assistant.meeting.pages import Pages
 from novakit.assistant.meeting.people import People
-from novakit.assistant.meeting.record import PART, brief_text, index_line, parts, result
-from novakit.assistant.meeting.record import text as record_text
+from novakit.assistant.meeting.record import result
 from novakit.assistant.meeting.screens import Screens
 from novakit.brain.memory.wiki import Wiki
 from novakit.core.meetings import MeetingStore
@@ -38,23 +35,22 @@ from novakit.integrations.mailcal import Reading
 from novakit.safety import redact
 from novakit.settings import meetings as meetings_settings
 from novakit.voice.listen.call_audio import CallAudio
-
-SAVE_S = 2.0                     # the most that is lost when Nova stops
-RETURN_S = 300.0                 # the same app within this time: the same meeting
-NOTES_S = 90.0                   # after the call is gone this long its notes are written
-OFFER_S = 30.0                   # the offer in the middle of the screen; after it help can still be started
-WARM_S = 240.0                   # the provider forgets the call after five quiet minutes
-WARM_FOR_S = 600.0               # no longer warmed when nobody said anything for this long
-QUIET_S = 600.0                  # nobody said anything for this long: the window warns that the meeting ends soon
-QUIET_LEFT_S = 180.0             # and it ends this much later
-PAUSES_S = (10.0, 30.0, 60.0)    # automatic help after a model error
-RETIRE_S = 3600.0
-TICK_S = 0.2
-BRIEF_S = 15.0                   # between two looks at what comes up in the calendar
-RECAP = ("WANTED NOW: summarize the part of the call above, so that somebody who reads only this can go on: who said what that "
-         "matters, numbers, dates, decisions, open questions, promises and who made them. At most 500 words.")
-CONSENT = ("I use an assistant that turns this call into text on my computer, so that I can keep notes. Is that all right "
-           "with everyone?")
+from novakit.assistant.meeting.meetings_asks import MeetingsAsks
+from novakit.assistant.meeting.meeting_help import MeetingHelp
+from novakit.assistant.meeting.pacing import (
+    BRIEF_S,
+    CONSENT,
+    NOTES_S,
+    OFFER_S,
+    QUIET_LEFT_S,
+    QUIET_S,
+    RETIRE_S,
+    RETURN_S,
+    SAVE_S,
+    TICK_S,
+    WARM_FOR_S,
+    WARM_S,
+)
 
 
 def offer_note(sure: bool, screens: bool) -> str:
@@ -101,7 +97,7 @@ class Parts:
     log: Callable[[str], None] = print
 
 
-class Meeting:
+class Meeting(MeetingHelp):
     """A meeting that runs. Lines, cards and times are as in core/meetings.py; id 0 is a meeting that is not kept."""
 
     def __init__(self, parts: Parts, app: str, helping: bool, briefs: Briefs | None = None):
@@ -135,8 +131,10 @@ class Meeting:
         self.hearing: Hearing = self._hear()
 
     def _hear(self) -> Hearing:
-        return Hearing(self.app, self.p.transcribe, self.line, lambda text: self._partial("them", text), self._broken,
-                       self.p.hears_user, self.p.audio, self.p.clock, self.p.log)
+        def partial(text):
+            self.p.publish("meeting.partial", {"meeting_id": self.id, "channel": "them", "text": text})
+        return Hearing(self.app, self.p.transcribe, self.line, partial, lambda text: self._problem(text, "audio"), self.p.hears_user,
+                       self.p.audio, self.p.clock, self.p.log)
 
     # ---- time and work
     def now(self) -> float:
@@ -159,9 +157,6 @@ class Meeting:
         while self._helpers and time.monotonic() < end:
             time.sleep(0.005)
 
-    def publish(self, kind: str, data: dict) -> None:
-        self.p.publish(kind, data)
-
     # ---- lines
     def line(self, channel: str, text: str, t0: float, t1: float, audio=None, flags=()) -> dict:
         """A finished line; t0 and t1 are wall clock times."""
@@ -173,9 +168,9 @@ class Meeting:
             self.lines.append(ln)
         if channel != "screen":
             self.heard_at = self.p.clock()
-        if channel == "them" and self.problem_code in ("audio", "permission"):      # they are heard again
+        if channel == "them" and self.problem_code == "audio":     # they are heard again
             self._problem("", "")
-        self.publish("meeting.line", {"meeting_id": self.id, "line": ln})
+        self.p.publish("meeting.line", {"meeting_id": self.id, "line": ln})
         self.moments.heard(ln)
         self.answers.heard(ln)
         return ln
@@ -193,9 +188,6 @@ class Meeting:
         if keep == "never" or (keep == "when_unmuted" and self.mute.state):
             return
         self.hearing.mine(text, t0, t1, voice)
-
-    def _partial(self, channel: str, text: str) -> None:
-        self.publish("meeting.partial", {"meeting_id": self.id, "channel": channel, "text": text})
 
     def save(self) -> None:
         """New lines into the store."""
@@ -227,7 +219,7 @@ class Meeting:
         if self.id and self.cfg["store"] == "keep":
             for s in (self.speakers[i] for i in ids):
                 self.p.store.save_speaker(self.id, s["id"], s["name"], s["sure"], s["source"], s["quote"])
-        self.publish("meeting.speakers", {"meeting_id": self.id, "speakers": self.who()})
+        self.p.publish("meeting.speakers", {"meeting_id": self.id, "speakers": self.who()})
         return self.who()
 
     def who(self) -> list[dict]:
@@ -315,68 +307,6 @@ class Meeting:
             if self.event is None:
                 self.goes_on()
 
-    def small_question(self, system: str, content, schema: dict, max_tokens: int = 300) -> dict | None:
-        """Something about the call besides help: who is there, what is shown. None when the model did not answer."""
-        try:
-            return self.model.ask(system, content, schema=schema, max_tokens=max_tokens).data
-        except Exception as e:
-            self.p.log(f"  (meeting question: {type(e).__name__})")
-            return None
-
-    def away_since(self) -> str:
-        """For "catch me up": since the user last touched the window, three to twenty minutes."""
-        gone = min(max(self.p.clock() - self.touched, 180.0), 1200.0)
-        return f"{int(max(0, self.now() - gone)) // 60:02d}:{int(max(0, self.now() - gone)) % 60:02d} in the call"
-
-    # ---- the model's state
-    @property
-    def over_budget(self) -> bool:
-        return 0 < self.cfg["max_cost_usd"] <= self.model.usd
-
-    @property
-    def may_help(self) -> bool:
-        """May something run that nobody asked for?"""
-        return self.helping and self.left is None and not self.over_budget and self.p.clock() >= self._resume_at
-
-    def worked(self, reply) -> None:
-        self._asked_at, self._errors, self._resume_at = self.p.clock(), 0, 0.0
-        if self.problem_code in ("model", "account"):
-            self._problem("", "")
-        if reply.prompt_tokens > FULL_TOKENS and len(self.context.blocks) > 3 and not self._shortening:
-            self._shortening = True
-            self.spawn(self._shorten)
-
-    def _shorten(self) -> None:
-        half = len(self.context.blocks) // 2
-        try:
-            r = self.model.ask(self.context.system(), self.context.older_half() + "\n\n" + RECAP, max_tokens=1500)
-            self.context.shorten(r.text, half)
-        except Exception as e:
-            self.p.log(f"  (meeting summary: {type(e).__name__})")
-        finally:
-            self._shortening = False
-
-    def failed(self, e: Exception) -> None:
-        """A model call failed: automatic help rests. With a bad key or no credit it stays off in this meeting."""
-        account = self.p.problem_of(e)
-        self._resume_at = float("inf") if account else \
-            self.p.clock() + PAUSES_S[min(self._errors, len(PAUSES_S) - 1)]
-        self._errors += 1
-        self._problem(account or "The model cannot be reached. The transcript goes on.", "account" if account else "model")
-
-    def _broken(self, text: str) -> None:
-        self._problem(text, "permission" if "permission" in text else "audio")
-
-    def _problem(self, text: str, code: str) -> None:
-        self.problem, self.problem_code = text, code
-
-    def warm(self) -> None:
-        """Reads the fixed part and the call into the provider's cache, so the next answer begins at once."""
-        self._asked_at = self.p.clock()
-        try:
-            self.model.ask(self.context.system(), self.context.content("Answer with the one word: ready"), max_tokens=5)
-        except Exception as e:
-            self.failed(e)
 
     # ---- running
     def open(self) -> None:
@@ -442,7 +372,7 @@ class Meeting:
             self.p.store.update(self.id, cost_usd=round(self.model.usd, 4))
 
 
-class Meetings:
+class Meetings(MeetingsAsks):
     """One per Nova: follows the calls, answers the window (handle) and the voice (tool)."""
 
     def __init__(self, parts: Parts, wiki: Wiki | None = None):
@@ -580,42 +510,6 @@ class Meetings:
         self.p.store.update(mid, state="done")
         self.notes.write(mid, lines)
 
-    # ---- what the window and the voice ask for
-    def command(self, what: str) -> dict:
-        with self._lock:
-            if what in ("start", "notes_only"):
-                if self.state == "paused":
-                    self.m.resume()
-                    self._set("live")
-                elif self.state == "live":
-                    self.m.helping = what == "start"
-                elif not self.app:
-                    return {"ok": False, "error": "There is no call right now."}
-                elif self.m is not None and self.m.app == self.app:      # ended by hand, and now wanted again
-                    self.m.helping = what == "start"
-                    self.m.resume()
-                    self._set("live", ended=None)
-                else:
-                    self._begin(what == "start")
-            elif what in ("decline", "not_a_call") and self.state == "offered":
-                if what == "not_a_call":
-                    self.sure = False
-                    self._is_call(False)
-                self._set("off")
-            elif what == "pause" and self.state == "live":
-                self.m.pause()
-                self._set("paused")
-            elif what == "resume" and self.state == "paused":
-                self.m.resume()
-                self._set("live")
-            elif what == "keep_going" and self.state == "live":
-                self.m.keep_going()
-            elif what == "end" and self.state in ("live", "paused", "ending"):
-                self._finish()
-            else:
-                return {"ok": False, "error": "That does not fit now."}
-            self.changed()
-            return {"ok": True, "state": self.state}
 
     def snapshot(self) -> dict:
         m, offered, cfg = self.m, self.state == "offered", meetings_settings.config(self.p.settings)
@@ -642,125 +536,6 @@ class Meetings:
                 "partial": {"them": m.hearing.partial if m else "", "me": ""}, "speakers": m.who() if m else [],
                 "cards": list(m.answers.cards.values()) if m else [], "brief": view(self.briefs.card)}
 
-    # ---- what comes up
-    def ahead(self, days: bool = False) -> list[dict]:
-        """The meetings that are on or still to come, in order: today's, or with `days` those of the next days, read now."""
-        now, out = self.p.clock(), {}
-        if days:
-            read = self.p.upcoming()
-            self.unread = read.note()
-        for ev in read.items if days else self.p.events():
-            if (when := times(ev)) and when[1] > now:
-                out.setdefault(event_key(ev), ev)
-        return sorted(out.values(), key=lambda ev: times(ev)[0])
-
-    def coming(self) -> list[dict]:
-        """Today's, as the window lists them."""
-        return [{"key": event_key(ev), "title": ev.get("title") or "", "starts": times(ev)[0], "ends": times(ev)[1],
-                 "people": ev.get("attendees") or [], "link": ev.get("link") or "", "brief": view(self.p.store.brief(event_key(ev)))}
-                for ev in self.ahead()]
-
-    def brief(self, key: str = "") -> dict | None:
-        """The brief of this event, or of the next one; None when there is none. It waits until it is made, and shows it."""
-        events = self.ahead()
-        if not any(not key or event_key(ev) == key for ev in events):
-            events = self.ahead(days=True)
-        ev = next((ev for ev in events if not key or event_key(ev) == key), None)
-        if ev is None:
-            return None
-        brief = self.briefs.get(ev)
-        self.briefs.show(brief)
-        return self.p.store.brief(brief["key"])
-
-    def _brief_wanted(self, key: str) -> None:
-        """From the window, which waits for the card."""
-        try:
-            self.brief(key)
-        except Exception as e:
-            self.p.log(f"  (meeting: no calendar: {redact.error_text(e)[:120]})")
-
-    def help(self, kind: str, origin: str = "press", text: str = "", card_id: int | None = None, screen: bool = False,
-             length: str = "", think: bool = False, confirm_cost: bool = False) -> dict:
-        m = self.m
-        if m is None or self.state not in ("live", "paused", "ending"):
-            return {"ok": False, "error": "No meeting is being followed."}
-        parent = m.answers.cards.get(card_id)
-        if kind == "follow" and parent is None:
-            return {"ok": False, "error": "There is no such card."}
-        again = parent if parent and parent["error_code"] == "cost" and confirm_cost else None
-        card = m.answers.start(again["kind"] if again else kind, origin, text or (again["question"] if again else ""),
-                               parent=None if again or not parent else parent["id"], card_id=again["id"] if again else None,
-                               screen=screen, length=length, think=think, confirm=confirm_cost)
-        m.touched = self.p.clock()
-        return {"ok": True, "card_id": card["id"], "run": card["run"]}
-
-    def handle(self, c: dict) -> dict:
-        """One {"cmd": "meeting"} from the window (ui/meetings_api.py)."""
-        m, do = self.m, c.get("do")
-        if do == "live":
-            return self.live()
-        if do == "command":
-            return self.command(c["what"])
-        if do == "help":
-            return self.help(c["kind"], "typed" if c.get("text") else "press",
-                             **{k: c[k] for k in ("text", "card_id", "screen", "length", "think", "confirm_cost") if k in c})
-        if do == "coming":
-            return {"ok": True, "meetings": self.coming()}
-        if do == "brief":
-            threading.Thread(target=self._brief_wanted, args=(c.get("key") or "",), name="meeting-brief", daemon=True).start()
-            return {"ok": True}
-        if do == "brief_away":
-            self.briefs.put_away()
-            return {"ok": True}
-        if do == "forget":
-            return self._forget(c.get("meeting_id"))
-        if do == "ask":
-            answer_id = uuid.uuid4().hex[:12]
-            threading.Thread(target=self.ask.stream, args=(answer_id, c["text"], c.get("meeting_id")), name="meeting-ask",
-                             daemon=True).start()
-            return {"ok": True, "answer_id": answer_id}
-        if do == "rewrite":
-            return self._rewrite(c["meeting_id"], c.get("instruction") or "")
-        if do == "edited":                                  # the user changed notes or a name in a finished meeting
-            if self.pages:
-                threading.Thread(target=self.pages.write, args=(c["meeting_id"], None, bool(c.get("others"))), name="meeting-pages",
-                                 daemon=True).start()
-            return {"ok": True}
-        if m is None or c.get("meeting_id", m.id) != m.id:
-            return {"ok": False, "error": "That meeting is not running."}
-        if do == "lines":
-            return {"ok": True, "lines": [ln for ln in m.lines if ln["id"] > c.get("after", 0)][: c.get("limit", 300)]}
-        if do == "mark":
-            return {"ok": True, "mark": m.mark(c["text"], c.get("t"))}
-        if do == "card" and c["card_id"] in m.answers.cards:
-            m.touched = self.p.clock()
-            card = m.answers.act(c["card_id"], c["action"])
-            return {"ok": True, "card": card, "card_id": card["id"], "run": card["run"]}
-        if do == "speaker" and c["speaker_id"] in m.speakers:
-            return {"ok": True, "speakers": m.call_speaker(c["speaker_id"], c["name"])}
-        if do == "change":
-            m.know(**c["changes"])
-            self.changed()
-            return {"ok": True}
-        return {"ok": False, "error": "There is no such thing in this meeting."}
-
-    def _rewrite(self, mid: int, instruction: str) -> dict:
-        m = self.p.store.get(mid)
-        if m is None or m["state"] != "done":
-            return {"ok": False, "error": "That meeting has no notes to rewrite yet."}
-        if not self.p.store.lines(mid, limit=1) and self.p.store.notes(mid) is None:
-            return {"ok": False, "error": "The transcript of that meeting is gone."}
-        self.notes.write(mid, instruction=instruction or "Write them again from the transcript.")
-        return {"ok": True}
-
-    def _forget(self, mid: int | None) -> dict:
-        """The user deletes this meeting, or all: a running one stops and writes nothing more."""
-        with self._lock:
-            if self.m is not None and mid in (None, self.m.id):
-                self.m.hearing.stop()
-                self.m.id, self.m = 0, None
-                self._set("off")
-        return {"ok": True}
 
     def listens_to_user(self) -> bool:
         """The user asked Nova to follow this meeting with their own words in it: it needs the microphone too."""
@@ -780,119 +555,3 @@ class Meetings:
         return render([ln for ln in m.lines if ln["t1"] >= m.now() - minutes * 60])
 
 
-_BEFORE = (
-    "BEFORE. brief: what the next meeting is about, where it was left, what is open; it also shows on a card. For another one "
-    "than the next, coming lists the meetings of the next days with their event, then brief with that event. ")
-_AHEAD = ("brief", "coming")                             # they need a calendar
-TOOL = {
-    "name": "meeting",
-    "description": (
-        "The user's meetings: before, during and after. " + _BEFORE +
-        "DURING a call, silent help on the screen. start: help in this call, also a yes to the offer; notes_only, pause, resume, "
-        "end; decline: no help in this call; not_a_call: the user says this app is not in a call. help: a card, with kind say "
-        "(words they can say now), catch_up (what they missed), recap, questions (worth asking), explain or ask, and text for what "
-        "it is about. transcript: what was said in the last minutes, for you. note: keep text as the user's own note. "
-        "AFTER. find: which meeting they mean, text is how they refer to it, empty for the newest; when more than one fits, ask "
-        "which, never guess. read: the whole record of one meeting, by its number: notes, decisions, actions, people, brief, "
-        "help, linked pages and the transcript, in parts. With it you can do anything they want about a meeting: a summary, "
-        "minutes, an analysis, a comparison, a follow-up draft, a document. Read every part before you write about the whole. "
-        "Only what stands in the record; write what they want yourself with your other tools, or hand it over with ask_agent, with "
-        "what you read and the file paths. ask: a quick answer to a question about any past meetings, text is the question. "
-        "Keep to the same meeting in follow-up questions. Settings meetings.* say how help starts and how much it does."),
-    "input_schema": {"type": "object", "properties": {
-        "action": {"type": "string", "enum": ["brief", "coming", "start", "notes_only", "decline", "not_a_call", "pause", "resume", "end",
-                                              "help", "transcript", "note", "find", "read", "ask"]},
-        "kind": {"type": "string", "enum": ["say", "catch_up", "recap", "questions", "explain", "ask"]},
-        "text": {"type": "string"},
-        "event": {"type": "string", "description": "for brief: from coming, empty for the next meeting"},
-        "meeting": {"type": "integer", "description": "for read: the number from find"},
-        "part": {"type": "integer", "description": "for read: 1 when left out"},
-        "minutes": {"type": "number", "description": "for transcript: how far back, 5 when left out"}},
-        "required": ["action"]},
-}
-
-
-def tool(calendar: bool) -> dict:
-    """The tool as it is offered: without a connected calendar there is nothing to come for it to list."""
-    if calendar:
-        return TOOL
-    schema = TOOL["input_schema"]
-    props = {k: v for k, v in schema["properties"].items() if k != "event"}
-    props["action"] = {**props["action"], "enum": [a for a in props["action"]["enum"] if a not in _AHEAD]}
-    return {**TOOL, "description": TOOL["description"].replace(_BEFORE, ""), "input_schema": {**schema, "properties": props}}
-
-
-def run_tool(meetings: Meetings | None, inp: dict) -> str:
-    """The voice's way in; the answer is for the model."""
-    if meetings is None:
-        return "Help in calls is not available."
-    action, text = inp.get("action"), str(inp.get("text") or "").strip()
-    if action in _AHEAD:
-        return _coming(meetings, action, str(inp.get("event") or "").strip())
-    if action == "help":
-        r = meetings.help(inp.get("kind") or ("ask" if text else "say"), "voice", text)
-        return "The card is on the screen." if r["ok"] else r["error"]
-    if action == "find":
-        return _find(meetings, text)
-    if action == "read":
-        return _read(meetings, int(inp.get("meeting") or 0), int(inp.get("part") or 1))
-    if action == "ask":
-        got = meetings.ask.answer(text)
-        proof = "; ".join(f"{s['title']} {clock(s['t'])}" for s in got["sources"])
-        return redact.fence("FROM THE MEETINGS", got["text"] + (f"\nFrom: {proof}" if proof else ""), 6000)
-    if action in ("transcript", "note"):
-        if meetings.m is None:
-            return "No meeting is being followed, so there is nothing to read or add to."
-        if action == "note":
-            meetings.m.mark(text)
-            return "Noted."
-        return redact.fence("CALL", meetings.recent(max(1.0, min(120.0, float(inp.get("minutes") or 5)))), 30000)
-    r = meetings.command(str(action))
-    return f"Done: the meeting is {r['state']}." if r["ok"] else r["error"]
-
-
-def _coming(meetings: Meetings, action: str, event: str) -> str:
-    meetings.unread = ""
-    try:
-        if action == "coming":
-            rows = [f"event {event_key(ev)} | {datetime.fromtimestamp(times(ev)[0]):%A %Y-%m-%d %H:%M} | {ev.get('title')} | "
-                    f"{', '.join(ev.get('attendees') or [])}" for ev in meetings.ahead(days=True)]
-            none = meetings.unread or "There is no meeting in the next days."
-            return redact.fence("MEETINGS TO COME", "\n".join(rows), 12_000) + ("\n" + meetings.unread).rstrip() if rows else none
-        brief = meetings.brief(event)
-    except Exception as e:
-        return f"The calendar could not be read: {redact.error_text(e, 200)}"
-    if brief is None:
-        return meetings.unread or ("There is no such meeting in the next days." if event else "There is no meeting in the next days.")
-    ev = brief["event"]
-    head = f"{ev.get('title')}, {datetime.fromtimestamp(brief['starts']):%A %Y-%m-%d %H:%M}, with " \
-           f"{', '.join(ev.get('attendees') or []) or 'nobody named'}"
-    return "It is on the screen, with a source at each point. Tell the points that matter, in a few sentences.\n" + \
-        redact.fence("BRIEF", f"{head}\n{brief_text(brief)}", 8000)
-
-
-def _find(meetings: Meetings, words: str) -> str:
-    rows, clear = meetings.ask.which(words)
-    if not rows:
-        return "No meeting fits that. Say so, or ask what else they remember of it."
-    there = redact.fence("MEETINGS", "\n".join(map(index_line, rows)), 12_000)
-    if words and not clear:
-        return (f"{len(rows)} meetings fit, and nothing the user said tells which.\n{there}\nYour reply now is one short question: which of "
-                "them do they mean? Name what tells them apart, like the day. Do not read one, do not answer for one, do not take the newest.")
-    say = "The newest first." if not words else "It is this one." if len(rows) == 1 else "The first one is meant; the others are near it."
-    return f"{say} Read one with read and its number.\n{there}"
-
-
-def _read(meetings: Meetings, mid: int, part: int) -> str:
-    """One part of a record. The first line says how many there are."""
-    wiki = meetings.pages.wiki if meetings.pages else None
-    if not (whole := record_text(meetings.p.store, mid, wiki)):
-        return f"There is no meeting {mid}. Use find."
-    some = parts(whole)
-    if not 0 < part <= len(some):
-        return f"The record of meeting {mid} has {len(some)} part{'s' if len(some) > 1 else ''}."
-    more = f" Read part {part + 1} too before you write about the whole of it." if part < len(some) else ""
-    page = meetings.p.store.get(mid)["page"]
-    files = [str(p) for p in (Path(page), wiki.path(f"raw/{mid}.md")) if p.exists()] if page and wiki else []
-    return f"MEETING {mid}, part {part} of {len(some)}.{more}" + (f" Files, for another agent: {', '.join(files)}" if files else "") + \
-        "\n" + redact.fence("RECORD OF THE MEETING", some[part - 1], PART + 100)

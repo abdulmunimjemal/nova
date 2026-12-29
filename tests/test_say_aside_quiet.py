@@ -1,28 +1,22 @@
-"""Quiet hours: Nova's own notices are shown, not spoken; what the user set up (a timer, a reminder at its
-time) is spoken anyway, like an alarm clock."""
+"""Quiet hours: Nova's own notices are shown, not spoken; what the user set up (a reminder at its time) rings anyway."""
 from types import SimpleNamespace
 
-from novakit.voice.speak import player
+import pytest
+
+from novakit.app.conversation import ConversationMixin
+from novakit.speech import outbox
+from novakit.speech.gate import Say, SayKind
 
 
-def _nova(quiet):
+@pytest.mark.parametrize("asked, spoken", [(False, False), (True, True)])
+def test_quiet_hours_silence_only_novas_own_notices(monkeypatch, asked, spoken):
+    monkeypatch.setattr(outbox, "notify", lambda *a: None)
     said, shown = [], []
-    n = SimpleNamespace(in_quiet_hours=lambda: quiet, _say=said.append, pending_notices=[],
-                        overlay=SimpleNamespace(caption=lambda t: shown.append(t), state=lambda s: None),
-                        brain=SimpleNamespace(archive=lambda *a: None, history=[]),
-                        listener=SimpleNamespace(show_level=False), follow_up_s=lambda: 8)
-    return n, said, shown
-
-
-def test_own_notice_is_quiet_at_night(monkeypatch):
-    monkeypatch.setattr(player, "notify", lambda *a: None)
-    n, said, shown = _nova(True)
-    player.SpeechMixin.say_aside(n, "Time for a check-in.")
-    assert said == [] and shown
-
-
-def test_what_he_set_rings_at_night(monkeypatch):
-    monkeypatch.setattr(player, "notify", lambda *a: None)
-    n, said, _ = _nova(True)
-    player.SpeechMixin.say_aside(n, "Reminder: drink some water. Done, snooze, or drop it?", asked=True)
-    assert said == ["Reminder: drink some water. Done, snooze, or drop it?"]
+    n = ConversationMixin()
+    vars(n).update(quiet_for_call=lambda: False, other_listener=lambda: "", quiet_hours_now=lambda: True,
+                   listening_active=lambda: False, after_own_words=lambda: None, _say=said.append, pending_notices=[],
+                   overlay=SimpleNamespace(caption=shown.append, state=lambda s: None),
+                   brain=SimpleNamespace(archive=lambda *a: None, history=[]))
+    n.outbox.offer(Say("Reminder: call Maya.", SayKind.REMINDER, asked=asked))
+    assert bool(said) is spoken and bool(shown) is not spoken
+    assert bool(n.pending_notices) is not spoken          # what was only shown is told to the model when they talk

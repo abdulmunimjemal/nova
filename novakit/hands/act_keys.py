@@ -5,10 +5,8 @@ from __future__ import annotations
 
 import inspect
 import time
-import unicodedata
 
 from novakit.hands import act_state
-from novakit.hands import apps
 from novakit.hands import ax
 from novakit.hands import axact
 from novakit.hands import axpost
@@ -17,17 +15,10 @@ from novakit.hands import axtable
 from novakit.hands import clipboard
 from novakit.hands import keynames
 from novakit.hands.act_state import ActRun, Step
+from novakit.safety.redact import insert_text
 
 PASTE_SETTLE_S = 0.8   # the app reads the clipboard after cmd+v arrives; then the user's copy is put back
 PASSWORD_FIELD = "refused: that is a password field; ask the user to type it"
-
-
-def insert_text(text) -> str:
-    """What insert types (Freefall session.insert_text): one line, Unicode control and format characters
-    (bidi overrides, zero-width marks, escapes) removed, whitespace collapsed."""
-    words = str(text or "").split()
-    clean = ("".join(ch for ch in w if unicodedata.category(ch) not in ("Cc", "Cf")) for w in words)
-    return " ".join(w for w in clean if w)
 
 
 # ------------------------------------------------------------------ typing
@@ -40,9 +31,7 @@ def type_text(run: ActRun, step: Step) -> str | None:
     if ax.secure_input_on() or (step.el or {}).get("secure"):
         return run.stop(PASSWORD_FIELD)
     hands._check("type", {**step.fields, "text": text}, step.el)
-    replace = bool(step.get("replace", True)) and do == "type"
-    if replace and apps.TERMINALS.search(_typed_into(target)):
-        replace = False      # a terminal's text area holds the whole session: the command ends it
+    replace = bool(step.get("replace", True)) and do == "type" and _replaceable(step)
     hands._show(axtable.frame_of(target) if target else None, "type")
     where = target or "the focused field"
     if run.dry:
@@ -71,11 +60,13 @@ def type_text(run: ActRun, step: Step) -> str | None:
     return None
 
 
-def _typed_into(target: str) -> str:
-    """The name of the app the text goes to."""
-    if target.startswith("e"):
-        return apps.app_name(axtable.id_pid(target))
-    return str(apps.front_app().get("name") or "")
+def _replaceable(step: Step) -> bool:
+    """The text can replace what the field holds: its value can be set. A text area whose value cannot be set (a
+    terminal's whole session) only takes text at its caret, so the text is added there."""
+    el = step.found[0] if step.found else None
+    if el is None and step.pid:
+        el = ax.attr(ax.app_element(step.pid), "AXFocusedUIElement")
+    return el is None or ax.settable(el, "AXValue")
 
 
 def _type_drive(run: ActRun, step: Step, text: str, replace: bool) -> str | None:
@@ -126,11 +117,11 @@ def _select_all_checked(run: ActRun, found) -> str | None:
     if not found:
         return None
     el = found[0]
-    if axact.selected_range(el) is None:
+    if ax.selected_range(el) is None:
         return None              # the field does not report a selection: the read-back after typing checks it
     want = len(ax.as_text(ax.attr(el, "AXValue")).encode("utf-16-le")) // 2
     for _ in range(15):
-        if axact.selected_range(el) == (0, want):
+        if ax.selected_range(el) == (0, want):
             return None
         time.sleep(0.01)
     if axact.select_all(el) is not None:

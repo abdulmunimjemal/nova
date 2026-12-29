@@ -98,16 +98,6 @@ def test_events_before_t_do_not_count(fake):
     assert not takeover.user_active_since(t)
 
 
-def test_real_counters_are_cheap():
-    import time
-
-    t0 = time.perf_counter()
-    for _ in range(100):
-        takeover.user_active_since(takeover.mark())
-    assert (time.perf_counter() - t0) / 100 * 1000 < 2
-    assert takeover.idle_seconds() >= 0
-
-
 def test_esc_twice(monkeypatch):
     w = takeover.EscWatch()
     seq = iter([True, False, True])

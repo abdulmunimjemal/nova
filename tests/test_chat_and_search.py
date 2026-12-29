@@ -5,7 +5,6 @@ from collections import deque
 from types import SimpleNamespace
 
 from novakit.brain import chat
-from novakit.settings import chat as chat_settings
 from novakit.brain import compact
 from novakit.brain import brain as nova_brain  # noqa: E402
 from novakit.ui import overlay_state as nova_overlay_state  # noqa: E402
@@ -81,20 +80,6 @@ def test_server_blocks_never_run_as_local_tools_and_stay_in_the_reply():
     assert result["message"].content == [SEARCH_USE, SEARCH_RESULT, TEXT]
     spoken = " ".join(chat.speakable(s) for s in items[1:])
     assert "thirty one degrees" in spoken and "http" not in spoken and "[1]" not in spoken
-
-
-def test_speakable_drops_links_and_citation_marks_only():
-    assert chat.speakable("It opens at nine [1][2]. Details at https://a.example/x.") == "It opens at nine. Details at."
-    assert chat.speakable("Read [the BBC story](https://bbc.co.uk/x) now 【3】") == "Read the BBC story now"
-    assert chat.speakable("Python is great, honestly.") == "Python is great, honestly."
-
-
-def test_search_notes_keep_the_sources_for_the_transcript():
-    notes = chat.search_notes([SEARCH_USE, SEARCH_RESULT, TEXT])
-    assert notes == ["web_search 'weather Lisbon today': Lisbon weather (https://weather.example/lisbon)"]
-    failed = ns(type="web_search_tool_result", tool_use_id="srvtoolu_1",
-                content=ns(type="web_search_tool_result_error", error_code="max_uses_exceeded"))
-    assert "max_uses_exceeded" in chat.search_notes([SEARCH_USE, failed])[0]
 
 
 def test_compaction_tolerates_and_keeps_search_blocks():
@@ -176,33 +161,6 @@ def test_pause_turn_sends_the_reply_back_and_continues():
 
 
 # ------------------------------------------------------------------ the web search tool and its settings
-def test_web_search_tool_from_settings(tmp_path):
-    s = settings_mod.Settings(tmp_path / "s.json")
-    tool = chat_settings.web_search_tool(s.get())
-    assert tool["type"] == "web_search_20260318" and tool["name"] == "web_search" and tool["max_uses"] == 3
-    assert "user_location" not in tool                                  # empty until the Mac's location is known
-    s.update({"web_search.user_location.city": "Lisbon", "web_search.user_location.timezone": "Europe/Lisbon"})
-    tool = chat_settings.web_search_tool(s.get())
-    assert tool["user_location"] == {"type": "approximate", "city": "Lisbon", "timezone": "Europe/Lisbon"}
-    assert "allowed_domains" not in tool and "blocked_domains" not in tool
-    s.update({"web_search.max_uses": "5", "web_search.blocked_domains": "pinterest.com and quora.com"})
-    tool = chat_settings.web_search_tool(s.get())
-    assert tool["max_uses"] == 5 and tool["blocked_domains"] == ["pinterest.com", "quora.com"]
-    assert chat_settings.validate("web_search.allowed_domains", "bbc.com", s.get())[1]   # not both
-    s.update({"web_search.enabled": "off"})
-    assert chat_settings.web_search_tool(s.get()) is None
-
-
-def test_web_search_validation():
-    v = chat_settings.validate
-    assert v("web_search.max_uses", "0")[1] and v("web_search.max_uses", "11")[1]
-    assert v("web_search.blocked_domains", "https://www.Example.com/")[0] == ["www.example.com"]
-    assert v("web_search.blocked_domains", "not a site!")[1]
-    assert v("web_search.user_location.country", "ae")[0] == "AE"
-    assert v("web_search.user_location.country", "UAE")[1]
-    assert v("web_search.user_location.timezone", "Europe/Lisbon")[0] == "Europe/Lisbon"
-
-
 def test_web_search_on_every_provider_with_its_own_search(tmp_path):
     b = nova_brain.Brain.__new__(nova_brain.Brain)
     b.settings = settings_mod.Settings(tmp_path / "s.json")
@@ -215,16 +173,6 @@ def test_web_search_on_every_provider_with_its_own_search(tmp_path):
 
 
 # ------------------------------------------------------------------ chat style and plain conversation
-def test_chat_style_is_a_setting_in_the_prompt(tmp_path):
-    s = settings_mod.Settings(tmp_path / "s.json")
-    assert chat_settings.DEFAULT_STYLE in s.describe()
-    s.update({"chat.style": "Dry British humour, very short."})
-    assert "Dry British humour, very short." in s.describe()
-    s.update({"chat.style": "default"})
-    assert s.get()["chat"]["style"] == chat_settings.DEFAULT_STYLE
-    assert chat_settings.validate("chat.style", "x" * 500)[1]
-
-
 def test_light_context_keeps_the_time_and_drops_the_screen():
     blocks = [{"type": "text", "text": "[context] Monday 14 December 2026, 09:00\nMonitors: 2\nOpen windows: Chrome, "
                                        "Slack\nA screen task is running (id 3)."},

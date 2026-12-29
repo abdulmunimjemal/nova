@@ -4,6 +4,7 @@ Also its timings (STALE_S, SESSION_GAP_S).
 run takes one event at a time. What is not the user's words is handled in _not_speech; an utterance goes through the
 steps of _heard_something, in that order: its words, who it is for, orders to Nova itself, then the request."""
 
+import os
 import queue
 import random
 import faulthandler
@@ -12,9 +13,12 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 from novakit.brain import compact
+from novakit.speech.gate import Say, SayKind
+from novakit.core.types import Origin, Turn
 from novakit.integrations import mcp_server  # other agents use Nova's screen (off unless mcp.enabled)
 from novakit.hands import kblayout
 from novakit.brain import chat as chat_mod  # everyday conversation: light context, speakable search answers
+from novakit.brain.decide import stop_word  # the one fixed phrase: stop
 from novakit.brain.decide import heard_gate  # is this for us? the decision on every utterance (speech.decide)
 from novakit.brain.decide import intent as intent_mod  # the local intent of short speech (decider.intent)
 try:
@@ -22,15 +26,18 @@ try:
 except Exception:
     live_mod = None
 from novakit.app.ahead import ASLEEP_ALREADY, STILL_TALKING
+from novakit.app.stageclock import StageClock
 from novakit.brain import think as think_mod
 from novakit.voice.listen import listen_mode
 from novakit.core.log import log
-from novakit.hands.displays import screen_layout
 from novakit.brain.prompts import said_block
 from novakit.voice.listen import own_voice
-from novakit.voice.listen.wake import called_in, wake_match, wake_maybe
+from novakit.voice.listen.wake import called_in, names_it, wake_match, wake_maybe
 from novakit.core import user as user_profile
+from novakit.hands import notices as notices_mod
+from novakit.safety import redact
 from novakit.brain import providers
+from novakit.core import autorelease, memguard, memwatch, paths
 
 
 STALE_S = 15 * 60                       # a gap this long starts a fresh conversation, awake or not
@@ -58,6 +65,7 @@ class Heard:
     named: bool = False                     # with the wake word; rest: what came after it
     rest: str | None = None
     near: bool = False                      # something like the wake word
+    after_name: bool = False                # just after its name was said on its own ("Nova." ... "open my mail")
     tail: bool = False                      # the end of the sentence that sent Nova to sleep
     asked_line: str = ""                    # Nova's question, when these words may answer it
     order: Any = None                       # an order to Nova itself (novakit/brain/decide/orders.py)
@@ -65,6 +73,9 @@ class Heard:
     yes: bool = False
     wrong: str = ""                         # the words say that the last step was not it
     chatting: bool = False
+    was_fresh: bool = False                 # the front app's view was still to be given when these words came
+    told_once: bool = False                 # the request carries something that is said only once (a stop, a drawing event)
+    clock: Any = field(default_factory=StageClock)   # its StageClock (novakit/app/stageclock.py)
 
     def __post_init__(self):
         spec = self.spec or {}
@@ -77,8 +88,13 @@ def _text(words: str) -> dict:
     return {"type": "text", "text": words}
 
 
+PASSED_S = 600.0                # how long talk that was left alone still says what the next words are: a room, or a first half
+
+
 class LoopMixin:
     """Nova: the main loop and sleep."""
+    name_only_at = 0.0                      # when its name was last said on its own, with nothing after it
+
 
     def run_live(self) -> str:
         """Live mode (live.provider set): one realtime speech-to-speech session takes the microphone until it
@@ -152,10 +168,11 @@ class LoopMixin:
             if minutes > 0:
                 self.quiet_for(minutes)
             self.asleep_until = self.quiet_until if minutes > 0 else float("inf")
+            self.reminders_wake = bool(getattr(self.brain, "sleep_reminders", False))
         self.awake_until = 0
         self.listener.show_level = False
         self.overlay.state("sleeping")
-        self.brain.sleep_requested, self.brain.sleep_minutes = False, 0.0
+        self.brain.sleep_requested, self.brain.sleep_minutes, self.brain.sleep_reminders = False, 0.0, False
 
     def _watch_loop(self, every: float = 10.0, stall: float = 90.0, sleep=time.sleep, dump=None):
         """The main loop takes every request. If it has not come round for `stall` seconds and Nova is not in
@@ -176,33 +193,56 @@ class LoopMixin:
                 except Exception:
                     pass
 
+    def _busy_for_restart(self) -> bool:
+        """A call, Nova talking or a task running: a restart for memory waits for a free moment."""
+        return bool(getattr(self, "call_app", "") or self.audio.speaking or getattr(self, "busy", False))
+
+    def _restart_for_memory(self):
+        """Close the audio helper in order (Apple's call processing undone), then exit: Nova.app starts Nova again."""
+        try:
+            self.audio.close()
+        except Exception:
+            pass
+        os._exit(memguard.RESTART_CODE)
+
     def run(self):
         self.listener.start()
         if self.proactive:
-            self.proactive.start()
-        threading.Thread(target=self.brain.keep_warm, daemon=True).start()
+            self.proactive.start(self.clockwork)
+        # a warm-up is a model call: each check runs on its own short thread
+        self.clockwork.every("keep warm", 5, self.brain.keep_warm, slow=True, first=0)
+        self.memguard = memguard.MemGuard(               # memory can never run away (core/memguard.py)
+            lambda: self._settings().get().get("memory_limit_gb", 8), self._busy_for_restart,
+            self._restart_for_memory, paths.LOG_DIR).start()
+        if hasattr(self.brain, "handoff_tick"):        # a brain with screen work: watch a task waiting for the user
+            self.clockwork.every("handoff watch", 2.0, self.brain.handoff_tick, slow=True)
         log('\nAsleep. Say "Hey Nova" to wake me. Ctrl+C to quit.\n')
         self._beat = time.monotonic()
         threading.Thread(target=self._watch_loop, daemon=True, name="loop-watch").start()
         while True:
-            self._beat = time.monotonic()
-            self.between_events()
-            if self._later and self.free_for_work():
-                self.on_schedule(*self._later.pop(0))     # its time came during a call or a dictation
-            self._live_when_due()
-            self._checks_between()
-            try:
-                ev = self.events.get(timeout=0.5)
-            except queue.Empty:
-                self._nothing_heard()
-                continue
-            if self._not_speech(ev):
-                continue
-            if ev[0] == "typed":            # the menu bar command box: the same path as speech, already text
-                done = threading.Event()
-                done.set()
-                ev = ("speech", None, False, {"done": done, "text": ev[1], "ptt": True, "typed": True})
-            self._heard_something(ev)
+            with autorelease.pool(), memwatch.watch("a main loop pass"):   # macOS objects freed; a jump named
+                self._cycle()
+
+    def _cycle(self):
+        """One pass of the main loop: the checks between events, then the next event if one comes."""
+        self._beat = time.monotonic()
+        self.between_events()
+        if self._later and self.free_for_work():
+            self.on_schedule(*self._later.pop(0))     # its time came during a call or a dictation
+        self._live_when_due()
+        self._checks_between()
+        try:
+            ev = self.events.get(timeout=0.5)
+        except queue.Empty:
+            self._nothing_heard()
+            return
+        if self._not_speech(ev):
+            return
+        if ev[0] == "typed":            # the menu bar command box: the same path as speech, already text
+            done = threading.Event()
+            done.set()
+            ev = ("speech", None, False, {"done": done, "text": ev[1], "ptt": True, "typed": True})
+        self._heard_something(ev)
 
     # ---- between two events ---------------------------------------------------------------------------------
     def _live_when_due(self):
@@ -227,21 +267,17 @@ class LoopMixin:
         except Exception:
             pass
         self.idle_close()
-        lm = getattr(self, "listen_mode", None)
-        if lm is not None:
-            try:
-                lm.sync()                       # a switch by the model's settings tool or the window
-            except Exception:
-                pass
 
     def _nothing_heard(self):
-        """Half a second with no event: asleep once the follow-up window is over, unless there is a reason to stay."""
+        """Half a second with no event: asleep once the follow-up window (stay_awake_min) is over, so after a quiet while,
+        or after talk that was not for Nova, only its name wakes it. Being at the Mac no longer holds it awake (that kept
+        an evening of room talk going to the model, 20 Dec 2026)."""
         if self.active_idle_check():
             return
         if not (self.awake_until and time.time() > self.awake_until and not self.audio.speaking
                 and not self.listener.in_speech and not self.busy):
             return
-        if self.listening_active() or self.still_with_me():    # listening to everything: stays awake until idle
+        if self.listening_active():    # listening to everything: stays awake until idle
             self.awake_until = time.time() + 30
             return
         log("  (asleep)")
@@ -252,28 +288,23 @@ class LoopMixin:
         kind = ev[0]
         if kind == "mcp_task":
             mcp_server.handle_event(self, ev)
-        elif kind == "notice":
-            self.on_notice(ev[1])
-        elif kind == "say":
-            self.say_aside(ev[1])
-        elif kind == "say_asked":                # a timer the user set: rings in quiet hours too
-            self.say_aside(ev[1], asked=True)
+        elif kind == "offer":                    # a line Nova says on its own: a notice, a timer, a guide's next step
+            self.outbox.offer(ev[1])
         elif kind == "first_talk":               # setup is done: Nova speaks first (novakit/app/first_run.py)
             self.start_first_talk()
         elif kind == "schedule":                 # what the user scheduled (novakit/assistant/schedule.py)
             self.on_schedule(*ev[1])
         elif kind == "catch_up":                 # what came due while the Mac slept or Nova was off, once
             self.on_catch_up(ev[1])
-        elif kind in ("guide_say", "mode_say"):  # mode_say: a listening mode confirmation without its made clip
-            self._say(ev[1])
-        elif kind == "guide_done":
+        elif kind == "guide_done":               # its end starts a turn, unless they stopped it or Nova keeps quiet
             res = ev[1] or {}
-            if res.get("status") not in ("done", "stopped"):
-                self.brain.turn_from_user = True
+            if res.get("status") not in ("done", "stopped") and res.get("at", time.time()) > self.halted_at \
+                    and not self.outbox.quiet_for(Say("", SayKind.GUIDE)):
+                self.brain.turn = Turn(Origin.GUIDE)     # nobody asked for this turn: it may only read
                 self.converse([{"type": "text", "text": f"[guide ended: {res.get('status')}] {res.get('reason', '')}"}])
-        elif kind == "todo_due":
-            _task, text = ev[1]
-            self.say_aside(text, asked=text.startswith("Reminder:"))   # at the time the user chose; later nudges keep quiet hours
+        elif kind == "handoff_done":             # the user did the secret or approval step: the same task goes on (handoff.py)
+            self.brain.turn = Turn(Origin.SCHEDULED)     # the request is the user's own words, said before the pause
+            self.converse([{"type": "text", "text": ev[1]}])
         elif kind == "voice_test":
             self._voice_test(ev[1])
         else:
@@ -291,10 +322,11 @@ class LoopMixin:
         elif self._ahead_running == "queued" and self.begun(spec):
             self.events.put(ev)                       # its first part is still behind it in the queue
             return
-        self.brain.turn_source = "typed" if h.typed else "voice"   # a conversation opened now records how
+        self.brain.turn = Turn(Origin.TYPED if h.typed else Origin.PTT if h.ptt else Origin.VOICE)
         if self.paused and not h.typed:
             return
         h.t_heard = time.perf_counter()
+        h.clock = self.stage_clock = StageClock(h.t_heard, (spec or {}).get("end_ms"))
         if not self._get_words(h) or not self._may_answer(h) or not self._take_order(h) or not self._for_nova(h):
             return
         self._fresh_if_stale(h)
@@ -302,7 +334,8 @@ class LoopMixin:
             return
         self._note_request(h)
         content = self._content_for(h)
-        self._ready_brain()
+        with h.clock.wait("ready brain"):
+            self._ready_brain()
         if self._done_without_model(h, content):
             return
         try:
@@ -331,11 +364,14 @@ class LoopMixin:
         if not in_call:
             h.looking = self._read_screen_early(h.ctx)
         text, spec = None, h.spec
-        if spec is not None and spec["done"].wait(0.6) and spec["text"] is not None:
+        with h.clock.wait("transcript"):
+            got = spec is not None and spec["done"].wait(0.6)
+        if got and spec["text"] is not None:
             text = spec["text"]           # transcribed during the pause: no wait here
         if text is None:
             try:
-                text = self._transcribe(h.audio)
+                with h.clock.wait("transcribe"):
+                    text = self._transcribe(h.audio)
             except Exception as e:
                 self._speech_failed(e, awake=h.ptt or time.time() < self.awake_until)
                 return False
@@ -355,7 +391,8 @@ class LoopMixin:
     def _may_answer(self, h: Heard) -> bool:
         """Who spoke, and did they say its name. False: another voice, or Nova was told to sleep or to be quiet."""
         h.gate_cfg = heard_gate.config(self._settings())
-        drop, h.voice_hint = (False, None) if h.ptt else self.whose_voice(h.audio, h.during_speech)
+        with h.clock.wait("voice id"):
+            drop, h.voice_hint = (False, None) if h.ptt else self.whose_voice(h.audio, h.during_speech)
         if drop:                            # speech.voice_id "gate": another voice is dropped (the old rule)
             return False
         h.active = self.listening_active()          # listening to everything: every utterance is for Nova
@@ -377,7 +414,7 @@ class LoopMixin:
         h.tail = bool(self.told_asleep() and (self.begun(h.spec) or {}).get("ran"))
         if h.named or h.ptt or h.typed:
             self.called()
-        elif self.told_asleep() and not h.near and not h.tail:
+        elif self.told_asleep() and not h.tail:            # asleep, only its name wakes it, never a near miss
             log(f"  (told to sleep: not answered, {len(h.text.split())} words)")
             return False
         elif self.is_quiet() and not h.tail:
@@ -394,7 +431,11 @@ class LoopMixin:
         over = h.during_speech or halted or self.audio.speaking
         if over:                                    # Nova's own sentences in the same transcript are no orders
             h.said = own_voice.without_own(h.said, list(self.recent_said)[-8:]) or h.said
-        h.order = order = None if h.ahead else self.order(h.said, during=over)
+        if stop_word.only(h.said) and not over:      # a lone stop with nothing going on: never a request
+            log(f"you: {h.said}   (stop, nothing to stop)")
+            return False
+        with h.clock.wait("order"):
+            h.order = order = None if h.ahead else (stop_word.order(h.said, over) or self.order(h.said, during=over))
         halt = order.halt if order and over else "sleep" if order and h.awake and order.surely("sleep") else None
         if halt:
             self.halt(h.said, halt)
@@ -428,15 +469,23 @@ class LoopMixin:
         ask, icfg = (None, {}) if (h.named or h.ptt or h.typed or h.active or h.gated) else self._intent_ask(
             h.text, "heard", awake=h.awake, asked=h.asked_line)
         flags = dict(named=h.named, ptt=h.ptt, typed=h.typed, near=h.near, asked=bool(h.asked_line), gate_next=gate_next)
+        stranger, accepted = h.voice_hint == "other", False
         if ask is not None and intent_mod.heard_may_drop(icfg, **flags):
-            res = ask.wait(intent_mod.WAIT_S)       # waited only when a sure "other" would drop it
-            if intent_mod.heard_action(res, icfg, **flags) == "drop":
+            with h.clock.wait("intent"):
+                res = ask.wait(intent_mod.WAIT_S)   # waited only when a sure "other" would drop it
+            action = intent_mod.heard_action(res, icfg, stranger=stranger, **flags)
+            if action == "drop":
                 log(f"  (not for me: local check p={float(res.get('p') or 0):.2f} in "
                     f"{float(res.get('ms') or 0):.0f} ms, {len(h.text.split())} words)")
                 ask.done("dropped: not for me", alone=True)
                 return False
+            if action == "accept":                      # sure enough: the cloud check is not needed for this one
+                log(f"  (for me: local check p={float(res.get('p') or 0):.2f} in "
+                    f"{float(res.get('ms') or 0):.0f} ms, {len(h.text.split())} words)")
+                gate_next, h.gated, accepted = False, True, True
         if gate_next:
-            verdict = heard_gate.check(self, h.text, h.awake, h.voice_hint, h.near, log, user_profile.name())
+            with h.clock.wait("for me check"):
+                verdict = heard_gate.check(self, h.text, h.awake, h.voice_hint, h.near, log, user_profile.name())
             if not verdict.for_us:
                 if ask is not None:
                     ask.done("cloud check: not for me")
@@ -448,7 +497,7 @@ class LoopMixin:
                 ask.done("ignored: no wake word")
             return False
         if ask is not None:
-            ask.done("cloud check: for me" if h.gated else "to the brain")
+            ask.done("local check: for me" if accepted else "cloud check: for me" if h.gated else "to the brain")
         return True
 
     def _fresh_if_stale(self, h: Heard):
@@ -473,7 +522,11 @@ class LoopMixin:
                 if not h.tail:
                     self.awake_until = time.time() + self.follow_up_s()
                 return False
-        self.no_name = not (h.named or h.ptt or h.typed or h.gated or h.active)  # for Nova: fillers at once, no re-check
+        # For Nova: fillers at once, no re-check, and never marked "without your name".
+        # Its name on its own ("Nova."), then the request: that request was called for by name too.
+        h.after_name = time.time() - self.name_only_at < self.follow_up_s() and not h.named
+        self.name_only_at = 0.0
+        self.no_name = not (h.named or h.after_name or h.ptt or h.typed or h.gated or h.active or names_it(h.said))
         self.wake_named = h.named and not h.near and not h.typed       # "Hey Nova, ...": the filler plays with no wait
         self.keep_voice(h.audio)
         h.yes = bool(h.order and h.order.yes and h.asked_line)
@@ -486,6 +539,7 @@ class LoopMixin:
         self.listener.show_level = not h.tail
         if not query:                 # just "Hey Nova"
             log(f"you: {h.text}")
+            self.name_only_at = time.time()
             self.overlay.state("waking")
             wake_clips = [c for c in (self.ack, getattr(self, "here", None)) if c is not None]
             if wake_clips:                     # made ahead of time: plays at once, before any model call
@@ -500,64 +554,82 @@ class LoopMixin:
         log(f"you: {h.query}   (heard in {(time.perf_counter() - h.t_heard) * 1000:.0f} ms)")
         self.ask_step(h.query)                    # beside everything below; usually answered before the turn ended
         self.ask_road(h.query)
-        self.stage_marks = {"end_ms": (h.spec or {}).get("end_ms"), "checked": time.perf_counter()}
+        h.clock.mark("checked")
         self.brain.note_user_turn(h.query, h.yes)  # counts the turn and keeps the words (yes check, task words)
         if getattr(self, "wiring", None):
             self.wiring.transcript(h.query)       # what was heard, in the companion's bubble
         self.brain.archive("user", h.query)
 
     def _content_for(self, h: Heard) -> list[dict]:
-        """What the model reads with the request: the screen, what the user was doing, and the words."""
+        """What the model reads with the request: the screen, what the user was doing, and the words. Each block is
+        noted on the turn's clock under its name: these are the part of the request the prompt cache has not seen."""
         grab, vgrab = h.looking
-        ctx = h.ctx
-        grab.join()
+        ctx, clock = h.ctx, h.clock
+        with clock.wait("context read"):
+            grab.join()
         content = ctx.get("blocks") or self.context_block(False)
-        h.wrong = self.was_wrong(h.query)       # the last step was not it: the bigger model gets this, with the whole screen
-        h.chatting = not h.wrong and self.light_chat(h.query)
+        with clock.wait("was it wrong"):
+            h.wrong = self.was_wrong(h.query)   # the last step was not it: the bigger model gets this, with the whole screen
+        with clock.wait("light chat"):
+            h.chatting = not h.wrong and self.light_chat(h.query)
         if h.chatting:
             # Plain conversation: no window list, no screen view, so the reply starts sooner (chat.*).
             content = chat_mod.light_context(content)
-        else:
-            vgrab.join(1.0)
+        for b in content:
+            clock.block("context", b)
+        tail: list[tuple[str, dict]] = []           # (name, block) after the context, in order
+
+        def put(name, text):
+            tail.append((name, _text(text)))
+        if not h.chatting:
+            with clock.wait("view read"):
+                vgrab.join(1.0)
             if ctx.get("_pre"):
                 ctx["view"] = ctx["_pre"].get("view")
             if ctx.get("view"):
                 self.brain.last_view = ctx["view"]
-                content.append(_text("The front app right now (ids work with act):\n" + ctx["view"]))
-            self.fresh_session = False      # the next real request still gets the front app's view
-            content.append(_text("What " + user_profile.name() + " had in front of them lately (app: window "
-                                 "or page):\n" + self.activity.recent(20, 6)))
+                put("view", "The front app right now (ids work with act):\n" + ctx["view"])
+            h.was_fresh, self.fresh_session = self.fresh_session, False     # the next real request still gets the front app's view
+            put("activity", "What " + user_profile.name() + " had in front of them lately (app: window "
+                "or page):\n" + self.activity.recent(20, 6))
+        if heard := self.notification_context():
+            put("notifications", heard)
         note = getattr(self, "stop_note", None)
         self.stop_note = None
         if note == "wait":
-            content.append(_text(f"[{user_profile.fill("{User}")} paused you mid-task. Keep that task; if they now "
-                                 "say go on, resume exactly where you stopped.]"))
+            put("stop note", f"[{user_profile.fill("{User}")} paused you mid-task. Keep that task; if they now "
+                "say go on, resume exactly where you stopped.]")
         elif note:
-            content.append(_text(f"[{user_profile.fill("{User}")} stopped you. Drop what you were doing unless "
-                                 "they ask for it again. If these words ask for nothing else, reply [silent].]"))
-        if getattr(self, "wiring", None):
-            content.extend(self.wiring.feedback_blocks())   # drawings the user cleared, dismissed or moved
-        # The words come last; what is said about them goes right before them.
-        content.append(_text(said_block(h.query, self.no_name and note != "wait", typed=h.typed,
-                                        called=h.named or h.ptt and h.audio is not None,
-                                        stranger=h.voice_hint == "other")))
+            put("stop note", f"[{user_profile.fill("{User}")} stopped you. Drop what you were doing unless "
+                "they ask for it again. If these words ask for nothing else, reply [silent].]")
+        drawn = self.wiring.feedback_blocks() if getattr(self, "wiring", None) else []   # drawings cleared, dismissed or moved
+        tail.extend(("drawings", d) for d in drawn)
+        h.told_once = bool(note or drawn)
+        with clock.wait("recall"):
+            found = self.recall_ahead(h.query)
+        if found:
+            put("recall", found)
+        with clock.wait("screen ahead"):
+            tail.extend(("screen ahead", b) for b in self.screen_ahead(h.query, h.chatting))
+        if before := self.passed_words():
+            put("passed words", before)
         if h.ahead:
-            content.insert(-1, _text(STILL_TALKING))
+            put("still talking", STILL_TALKING)
         elif self.whole_of([h.query]):              # Nova is done with the first words: what these belong to
-            content.insert(-1, _text(self.whole_of([h.query])))
+            put("whole sentence", self.whole_of([h.query]))
         if h.tail:
-            content.insert(-1, _text(ASLEEP_ALREADY))
-        return content
+            put("asleep already", ASLEEP_ALREADY)
+        # The words come last; what is said about them goes right before them.
+        put("said", said_block(h.query, self.no_name and note != "wait", typed=h.typed,
+                               called=h.named or h.after_name or h.ptt and h.audio is not None,
+                               stranger=h.voice_hint == "other"))
+        for name, b in tail:
+            clock.block(name, b)
+        return list(content) + [b for _, b in tail]
 
     def _ready_brain(self):
         """The turn is the user's: the screen in use is the one to act on, and old history is cut down."""
-        self.brain.turn_from_user = True
-        try:
-            act = screen_layout()["active"]
-            if act:
-                self.brain.computer.target_display_id(act["id"])
-        except Exception:
-            pass
+        self.brain.target_attention()
         self.brain.compact_now_if_ready()
         try:
             compact.prune_stale(self.brain.history)
@@ -571,26 +643,31 @@ class LoopMixin:
         self._picked = None
         try:
             if not h.wrong and not providers.is_scripted((self.brain.settings.get().get("provider") or {}).get("name")):
-                routine = self.brain.recipes.match(h.query)      # the Demo model never replays (never acts)
+                with h.clock.wait("routines"):
+                    routine = self.brain.recipes.match(h.query)  # the Demo model never replays (never acts)
         except Exception:
             routine = None
-        own = None if routine else self.own_step(h.query)
+        with h.clock.wait("one step"):
+            own = None if routine else self.own_step(h.query)
         if h.wrong:
             own = None
             content.insert(-1, _text(h.wrong))
+            h.clock.block("was wrong", h.wrong)
         if own and own[0] == "learned":                      # said in other words: the model knew it again
             routine = (own[1], {})
         elif own and self.do_step(own, h.query):
             return True
         if routine:
             return self._replay(routine, h.query, content)
-        road = self.route_request(h.query, h.ctx.get("view") or "")
+        with h.clock.wait("road"):
+            road = self.route_request(h.query, h.ctx.get("view") or "")
         if road == "done":
             return True
         self.brain.model_override = (think_mod.stronger_model(self.brain) or None) if road == "think" else None
         commands = "" if h.chatting else self.near_commands()
         if commands:
             content.insert(-1, _text(commands))
+            h.clock.block("commands", commands)
         self.brain.start_recording(h.query)
         return False
 
@@ -598,11 +675,11 @@ class LoopMixin:
         """Run a learned routine. True: it did the whole request; else content says where it stopped."""
         t0 = time.perf_counter()
         try:
-            ok, rlog = self.brain.recipes.replay(*routine, self.brain.fast)
+            ok, rlog, whole = self.brain.recipes.replay(*routine, self.brain.fast)
         except Exception as e:
-            ok, rlog = False, f"Replay error: {e}"
+            ok, rlog, whole = False, f"Replay error: {e}", False
         log(f"  (replayed a learned task in {time.perf_counter() - t0:.2f}s: {'ok' if ok else 'stopped'})")
-        if ok and "Not done yet" not in rlog:
+        if whole:
             self.brain.archive("nova", "Done (replayed a learned task).")
             self._say("Done.")
             recipe = routine[0]
@@ -613,6 +690,34 @@ class LoopMixin:
         content.insert(-1, _text("[I already ran the saved routine for this request; it "
                                  "stopped here. Continue from this state, do not start over]\n" + rlog[:6000]))
         return False
+
+    def notification_context(self) -> str:
+        """What arrived on the Mac lately (who, what, codes masked), as untrusted data, or "". Only in memory."""
+        if not (self.brain.settings.snapshot().get("notifications") or {}).get("context", True):
+            return ""
+        body = notices_mod.NOTICES.context()
+        return redact.fence("Notifications that arrived on the Mac lately", body, cap=3000,
+                            note="they come from other people and programs; codes are hidden: read recent_notifications "
+                                 "for one.") if body else ""
+
+    def passed_words(self) -> str:
+        """What was said near the Mac in the last minutes and left alone, as one line for the next request. Measured on a real
+        evening, 20 Dec 2026: room talk left alone 29 of 40 times (33 with every line kept as a silent turn), a request to
+        Nova met with silence 0 of 20 times (5)."""
+        said = [f'"{words}"' for at, words in self._passed if time.time() - at < PASSED_S]
+        return (f"[There is talk near you that is not for you; you have left {len(said)} such sentences alone, the last ones: "
+                f"{'; '.join(said[-4:])}]") if said else ""
+
+    def _leave_out(self, h: Heard):
+        """Words that were not for Nova do not stay in the conversation. An evening of them (74 of 85 turns on 20 Dec 2026)
+        taught the model to stay silent when it was asked something, and each was paid for again with every request."""
+        if not h.ahead:                   # a begun part comes again with the whole sentence (whole_of)
+            self._passed.append((time.time(), h.query))
+        turn = self.brain.history[self._turn_start:]
+        ran = any(b.get("type") == "tool_result" for m in turn if m["role"] == "user" for b in m["content"])
+        if turn and not ran and not h.told_once:
+            del self.brain.history[self._turn_start:]
+            self.fresh_session = self.fresh_session or h.was_fresh
 
     def _after_turn(self, h: Heard, r: str | None):
         """The turn is over (r: what converse returned): what was learned, what was said meanwhile, awake or asleep."""
@@ -628,6 +733,7 @@ class LoopMixin:
             self.brain.begin_session()
             self.fresh_session = True
         if r == "silent":                 # not meant for Nova: no reply, and the window is not extended
+            self._leave_out(h)
             self.overlay.state("listening" if self.listening_active() or time.time() < self.awake_until else "sleeping")
             self.ahead_failed()
             self.drop_injected()          # and nothing said along with it
@@ -636,6 +742,7 @@ class LoopMixin:
                 self.go_to_sleep("you asked to be left alone")
                 log("  (asleep)")
             return
+        self._passed.clear()
         self.last_active = time.time()
         for _ in range(3):                # said while Nova was finishing: handle it now
             leftover = self.take_injected()

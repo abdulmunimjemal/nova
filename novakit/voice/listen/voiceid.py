@@ -219,6 +219,35 @@ def ensure_model(models_dir: Optional[Path] = None, url: str = MODEL_URL) -> Pat
     return path
 
 
+def _drop_outlier(per: list, good: list):
+    """Each sample should sound like the others: drops the single worst when it is clearly off (marking it in
+    per). Returns (the samples kept, their mean agreement or None)."""
+    consistency = None
+    if len(good) >= 2:
+        E = np.stack([e for _, e in good])
+        sim = E @ E.T
+        k = len(good)
+        mean_other = (sim.sum(1) - 1.0) / (k - 1)
+        if k >= 3:
+            worst = int(np.argmin(mean_other))
+            # drop at most the single worst, and only if clearly off
+            if mean_other[worst] < ENROLL_MIN_CONSISTENCY or (
+                mean_other[worst] < np.median(mean_other) - 0.2
+            ):
+                i = good[worst][0]
+                per[i]["ok"] = False
+                per[i]["problem"] = (
+                    f"Recording {i + 1} sounded different from the others, maybe another voice "
+                    "or background talk. Please record it again."
+                )
+                good.pop(worst)
+                E = np.delete(E, worst, axis=0)
+                sim = E @ E.T
+                k = len(good)
+        consistency = float((sim.sum() - k) / (k * (k - 1))) if k >= 2 else None
+    return good, consistency
+
+
 class _Embedder:
     """CAM++ through sherpa-onnx. Thread safe (one compute at a time)."""
 
@@ -357,14 +386,6 @@ class VoiceID:
         """Threshold to use with verify(first_second, threshold=...) during barge-in."""
         return max(0.05, self.threshold - BARGE_IN_OFFSET)
 
-    def set_threshold(self, x: float) -> None:
-        x = float(x)
-        if not 0.0 < x < 1.0:
-            raise ValueError("The voice match threshold must be between 0 and 1.")
-        with self._lock:
-            self._meta["threshold"] = round(x, 4)
-            self._save_meta()
-
     def status(self) -> dict:
         with self._lock:
             return {
@@ -382,55 +403,8 @@ class VoiceID:
         Returns dict(ok, message, quality). Replaces any earlier voiceprint only on
         success. Raw audio is never stored.
         """
-        per = []
-        good: list[tuple[int, np.ndarray]] = []
-        for i, s in enumerate(samples or []):
-            n = i + 1
-            st = analyze(s)
-            info = {
-                "sample": n,
-                "seconds": round(st["seconds"], 2),
-                "speech_seconds": round(st["speech_seconds"], 2),
-                "snr_db": round(st["snr_db"], 1),
-                "ok": False,
-                "problem": None,
-            }
-            per.append(info)
-            why = sample_problem(st)
-            info["problem"] = why and f"Recording {n} {why}"
-            if info["problem"]:
-                continue
-            e, _ = self.embed(s)
-            if e is None:
-                info["problem"] = f"I could not hear a clear voice in recording {n}. Please try it again."
-                continue
-            info["ok"] = True
-            good.append((i, e))
-
-        # consistency: each sample should sound like the others
-        consistency = None
-        if len(good) >= 2:
-            E = np.stack([e for _, e in good])
-            sim = E @ E.T
-            k = len(good)
-            mean_other = (sim.sum(1) - 1.0) / (k - 1)
-            if k >= 3:
-                worst = int(np.argmin(mean_other))
-                # drop at most the single worst, and only if clearly off
-                if mean_other[worst] < ENROLL_MIN_CONSISTENCY or (
-                    mean_other[worst] < np.median(mean_other) - 0.2
-                ):
-                    i = good[worst][0]
-                    per[i]["ok"] = False
-                    per[i]["problem"] = (
-                        f"Recording {i + 1} sounded different from the others, maybe another voice "
-                        "or background talk. Please record it again."
-                    )
-                    good.pop(worst)
-                    E = np.delete(E, worst, axis=0)
-                    sim = E @ E.T
-                    k = len(good)
-            consistency = float((sim.sum() - k) / (k * (k - 1))) if k >= 2 else None
+        per, good = self._vet_samples(samples)
+        good, consistency = _drop_outlier(per, good)
 
         problems = [p["problem"] for p in per if p["problem"]]
         if consistency is not None and consistency < ENROLL_MIN_CONSISTENCY:
@@ -457,6 +431,42 @@ class VoiceID:
                 msg += " ".join(problems[:3])
             return {"ok": False, "message": msg.strip(), "quality": quality}
 
+        self._store_enrollment(good, quality)
+        msg = f"Got it, I learned your voice from {len(good)} recordings."
+        if problems:
+            msg += " I skipped some: " + " ".join(problems[:2])
+        return {"ok": True, "message": msg, "quality": quality}
+
+    def _vet_samples(self, samples: list):
+        """Check each recording and embed the good ones: (the report for each, [(index, embedding)])."""
+        per = []
+        good: list[tuple[int, np.ndarray]] = []
+        for i, s in enumerate(samples or []):
+            n = i + 1
+            st = analyze(s)
+            info = {
+                "sample": n,
+                "seconds": round(st["seconds"], 2),
+                "speech_seconds": round(st["speech_seconds"], 2),
+                "snr_db": round(st["snr_db"], 1),
+                "ok": False,
+                "problem": None,
+            }
+            per.append(info)
+            why = sample_problem(st)
+            info["problem"] = why and f"Recording {n} {why}"
+            if info["problem"]:
+                continue
+            e, _ = self.embed(s)
+            if e is None:
+                info["problem"] = f"I could not hear a clear voice in recording {n}. Please try it again."
+                continue
+            info["ok"] = True
+            good.append((i, e))
+        return per, good
+
+    def _store_enrollment(self, good: list, quality: dict) -> None:
+        """Keep the voiceprint (embeddings, anchor, meta) and switch to it."""
         E = np.stack([e for _, e in good])
         anchor = _unit(E.mean(0))
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -481,10 +491,6 @@ class VoiceID:
             self._adapted = anchor.copy()
             self._update_profile()
             self._last = None
-        msg = f"Got it, I learned your voice from {len(good)} recordings."
-        if problems:
-            msg += " I skipped some: " + " ".join(problems[:2])
-        return {"ok": True, "message": msg, "quality": quality}
 
     def verify(self, audio, threshold: Optional[float] = None) -> dict:
         """Is this the user? Returns dict(is_owner, score, confident, ...).

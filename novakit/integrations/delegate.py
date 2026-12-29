@@ -30,10 +30,12 @@ import threading
 import time
 from pathlib import Path
 from typing import Callable
-from novakit.core import paths, store
+from novakit.core import paths
 from novakit.core.log import log as nova_log
-from novakit.settings import background_model
+from novakit.brain.providers import background_model
 from novakit.setup import doctor, flow
+from novakit.integrations.connectors import google
+from novakit.integrations.connectors import google_gws as Ggws
 from novakit.integrations import delegate_folders, service_accounts, service_links, services as services_mod     # what the user connected
 from novakit.integrations.delegate_agents import CODERS, AgentsMixin, norm_agent
 from novakit.integrations.delegate_memory import MODEL_RE, LastRunMixin
@@ -43,14 +45,13 @@ from novakit.brain.decide.decide import quiet_thinking, thinking_from_error
 from novakit.brain.providers import wire
 
 DEFAULT_TIMEOUT, MAX_TIMEOUT = 3600, 4 * 3600   # one job: an hour by default, at most four
-OLD_DEFAULT_TIMEOUT = 300                       # the default before 18 Dec 2026, raised once
 DEFAULT_PARALLEL, MAX_PARALLEL = 4, 8
 DEFAULT_ROUNDS, MAX_ROUNDS = 1, 3
 
 
 def norm_mode(mode: str) -> str:
-    s = str(mode or "").strip().lower()
-    return "build" if s in ("build", "make", "create", "builder", "work") else "answer"
+    """The ask_agent mode: build, or answer for anything else."""
+    return "build" if str(mode or "").strip().lower() == "build" else "answer"
 
 
 def _clamp(value, default: int, lo: int, hi: int) -> int:
@@ -84,30 +85,22 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         self._short: set = set()         # short runs that are no job (what is new in the services, the scan)
         self._active = 0
         self._seq = 0
-        self.job: Job | None = None      # the last job started
+        self._limit_cache: tuple[float, int] | None = None
         self.last: Job | None = None     # the last job finished
         self.advise: Callable[..., dict] | None = None    # (system, what, schema) -> dict: the background model
         self.memory = None               # Nova's long-term memory (get() sets it): how each agent is to be run
         self.services = services_mod.Services(settings, run=self.service_run, status=self.account_status,
-                                              links=service_links.Links(home, self.codex_run, self.log), home=home, log=self.log)
+                                              links=service_links.Links(home, self.codex_run, self.log, google_places=self.google_places,
+                                                                        google_email=lambda name: google.emails().get(name, "")), home=home, log=self.log)
         self.services.claude_here = lambda: bool(self.finder("claude", self.env, self.home))
-        self._raise_old_timeout_once()
         atexit.register(self.shutdown)
 
-    def _raise_old_timeout_once(self) -> None:
-        """The time limit's default went from 300 s to an hour: a Mac still on the old default 300
-        moves to 3600, once (a marker file in Nova/agents/delegate/ says it was done). Any other value is kept."""
-        marker = self.dir / "timeout-raised"
-        try:
-            if marker.exists():
-                return
-            a = (self.settings.get() or {}).get("agents") or {}
-            if a.get("delegate_timeout_s") == OLD_DEFAULT_TIMEOUT:
-                self.settings.update({"agents.delegate_timeout_s": DEFAULT_TIMEOUT}, source="delegate")
-            marker.parent.mkdir(parents=True, exist_ok=True)
-            marker.write_text(store.now_iso() + "\n", encoding="utf-8")
-        except Exception:
-            pass
+    def google_places(self) -> list[dict]:
+        """The Google accounts signed in on this Mac, each a place Nova reaches by itself. Only for the real home folder."""
+        if Path(self.home).resolve() != Path.home().resolve():
+            return []
+        return [{"id": f"google:{n}", "name": "google" if n == Ggws.DEFAULT_NAME else f"google {n}", "agent": "google", "dir": "", "of": ""}
+                for n in google.signed_in()]
 
     # ---- settings -------------------------------------------------------------------------------------------
     def cfg(self) -> dict:
@@ -116,39 +109,26 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         except Exception:
             a = {}
         return {"on": bool(a.get("delegate", True)), "prefer": norm_agent(a.get("delegate_prefer") or "auto"),
-                "timeout": _clamp(a.get("delegate_timeout_s") or DEFAULT_TIMEOUT, DEFAULT_TIMEOUT, 1, MAX_TIMEOUT),
+                "timeout": _clamp(a.get("delegate_timeout_s"), DEFAULT_TIMEOUT, 1, MAX_TIMEOUT),
                 "can_edit": bool(a.get("delegate_can_edit")), "actions": bool(a.get("actions", True)),
                 "build": bool(a.get("build_jobs", True)), "work_dir": str(a.get("work_dir") or "").strip(),
                 "parallel": _clamp(a.get("max_parallel_jobs", DEFAULT_PARALLEL), DEFAULT_PARALLEL, 1, MAX_PARALLEL),
                 "rounds": _clamp(a.get("review_rounds", DEFAULT_ROUNDS), DEFAULT_ROUNDS, 0, MAX_ROUNDS)}
-
-    def _c(self, key: str, default):
-        """One value of cfg(), with a default when a stand-in cfg lacks it."""
-        return self.cfg().get(key, default)
-
-    def _time_limit(self, c: dict) -> int:
-        """Seconds one job may run, from these settings."""
-        return max(1, min(int(c["timeout"]), MAX_TIMEOUT))
-
-    def _rounds(self) -> int:
-        return _clamp(self._c("rounds", DEFAULT_ROUNDS), DEFAULT_ROUNDS, 0, MAX_ROUNDS)
 
     @property
     def dir(self) -> Path:
         return (self._data or paths.DATA) / "agents" / "delegate"
 
     def work_parent(self) -> Path:
-        w = self._c("work_dir", "")
+        w = self.cfg()["work_dir"]
         return Path(os.path.expanduser(w)) if w else self.home / "Documents" / "Nova Work"
 
     def _limit(self) -> int:
         """agents.max_parallel_jobs, read at most every two seconds (waiting jobs check it often)."""
         now = time.monotonic()
-        cached = getattr(self, "_limit_cache", None)
-        if cached is None or now - cached[0] > 2.0:
-            cached = (now, _clamp(self._c("parallel", DEFAULT_PARALLEL), DEFAULT_PARALLEL, 1, MAX_PARALLEL))
-            self._limit_cache = cached
-        return cached[1]
+        if self._limit_cache is None or now - self._limit_cache[0] > 2.0:
+            self._limit_cache = (now, self.cfg()["parallel"])
+        return self._limit_cache[1]
 
     def ask(self, question: str, agent: str = "", folder: str = "", front: dict | None = None,
             on_done: Callable[[Job], None] | None = None, on_progress: Callable[[Job, float], None] | None = None,
@@ -164,7 +144,7 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         if not question:
             return "What should it do? Give the whole question in words, with every detail it needs."
         mode = norm_mode(mode)
-        if mode == "build" and not c.get("build", True):
+        if mode == "build" and not c["build"]:
             return ("Build jobs are off in my settings (agents.build_jobs), so an agent cannot make files and run "
                     "commands for this. Ask it as a question instead (mode answer), or the user can turn build jobs "
                     "on in their own words.")
@@ -198,9 +178,9 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
         scratch = not folder                            # nothing named, nothing in front: a folder of its own
         if scratch:
             folder = str(self._scratch(jid))
-        timeout = self._time_limit(c)
+        timeout = c["timeout"]
         job = Job(jid, pick["id"], question, folder, can_edit, mode=mode, num=num, scratch=scratch)
-        job.fresh, job.model, job.account = build and not named, model, acct
+        job.fresh, job.model, job.account = build and not named, model, acct or pick.get("account")
         found = self.detect()
         backups = [] if agent else [found[k] for k in CODERS if k != pick["id"] and k in found
                                     and found[k]["state"] != "signed_out"]
@@ -242,10 +222,9 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
     def _started_words(self, job: Job, timeout: int, queued: bool) -> str:
         mins = f"up to {timeout // 60 or 1} min"
         if job.mode == "build":
-            rounds = self._c("rounds", DEFAULT_ROUNDS)
             verb = "building it in the background"
             detail = (f"in {self.short_path(job.folder)}; it may create files and run commands there"
-                      f"{', then a review pass checks the result' if rounds else ''}; {mins}")
+                      f"{', then a review pass checks the result' if self.cfg()['rounds'] else ''}; {mins}")
             like = f"I'll have {job.label} make it."
         else:
             verb = "working on it in the background"
@@ -322,9 +301,9 @@ class Delegator(AgentsMixin, RunMixin, LastRunMixin, ServicesMixin):
             f"{v['label']}: {words[v['state']]}" + (f", accounts {', '.join(accounts[k])}" if len(accounts.get(k, ())) > 1
                                                     else "") for k, v in found.items())
                 + f". Preference: {c['prefer'] or 'auto'}. They may change files: {'yes' if c['can_edit'] else 'no'}."
-                + (f" Build jobs: on, in {self.short_path(str(self.work_parent()))}." if c.get("build", True)
+                + (f" Build jobs: on, in {self.short_path(str(self.work_parent()))}." if c["build"]
                    else " Build jobs: off.")
-                + f" Up to {c.get('parallel', DEFAULT_PARALLEL)} jobs at once.")
+                + f" Up to {c['parallel']} jobs at once.")
 
 
 def get(brain) -> Delegator:

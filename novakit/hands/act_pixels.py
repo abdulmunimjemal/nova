@@ -23,7 +23,8 @@ def copy(run: ActRun, step: Step) -> str:
     if not run.pixel_ok:
         return run.stop("the screen may have changed since the stop: take a new look first")
     run.hands._check("copy", step.fields, None)
-    return run.next(run.hands.copy_region(*_region(step), dry_run=run.dry))
+    ok, said = run.hands.copy_region(*_region(step), dry_run=run.dry)
+    return run.next(said) if ok else (run.miss(said) or NEXT)
 
 
 def inspect(run: ActRun, step: Step) -> str:
@@ -31,8 +32,10 @@ def inspect(run: ActRun, step: Step) -> str:
     if not run.pixel_ok:
         return run.stop("the screen may have changed since the stop: take a new look first")
     text, img = run.hands.inspect(*_region(step))
-    if img:
-        run.hands.extra_images.append(img)
+    if not img:
+        run.miss(text)                   # the region could not be captured
+        return NEXT
+    run.hands.extra_images.append(img)
     return run.next(text)
 
 
