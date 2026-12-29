@@ -1,6 +1,7 @@
 """Settings for the model's drawings and the on-screen companion (merged into settings.DEFAULTS by novakit/settings).
 
-mascot.*     the mascot's face and look (the colour, the antenna tip, the cheeks)
+mascot.*     how Nova looks: the mascot or an avatar (novakit/settings/avatar.py), and the mascot's face and look
+             (the colour, the antenna tip, the cheeks)
 drawing.*    the model draws on screen (novakit/hands/draw.py, novakit/ui/overlay/companion.py)
 companion.*  the companion cursor: idle follow, flight speed, confirmation pill, transcript and reply bubble
 
@@ -14,7 +15,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from novakit.settings import schema, values
+from novakit.settings import avatar, schema, values
 from novakit.settings.schema import S, section
 
 SPEEDS = ("slow", "normal", "fast")
@@ -23,6 +24,7 @@ SPEEDS = ("slow", "normal", "fast")
 COLOURS = {"violet": "#9d8cfb", "blue": "#6aaefc", "teal": "#48d3c7", "green": "#72d288", "pink": "#f786d8",
            "orange": "#ffa45e"}
 TIPS = ("star", "heart", "dot", "none")
+STYLES = ("mascot", "avatar")
 
 
 def mascot_colour(key: str, value: Any, current: dict | None = None) -> tuple[str | None, str | None]:
@@ -37,10 +39,14 @@ def mascot_colour(key: str, value: Any, current: dict | None = None) -> tuple[st
 
 
 def mascot_look(settings: dict) -> dict:
-    """The mascot app's {"look": ...} from Nova's settings, with a colour name turned into its colour."""
+    """The mascot app's {"look": ...} from Nova's settings, with every colour name turned into its colour."""
     m = settings.get("mascot") or {}
     colour = m.get("colour") or "violet"
-    return {"colour": COLOURS.get(colour, colour), "tip": m.get("tip") or "star", "cheeks": bool(m.get("cheeks", True))}
+    out = {"colour": COLOURS.get(colour, colour), "tip": m.get("tip") or "star", "cheeks": bool(m.get("cheeks", True)),
+           "style": m.get("style") or "mascot"}
+    if out["style"] == "avatar":
+        out["avatar"] = avatar.look(m)
+    return out
 
 
 SETTINGS = section(
@@ -56,10 +62,12 @@ SETTINGS = section(
     S("companion.confirm_pill", True, values.on_off, "A countdown pill with Cancel and Now while Nova waits for a yes."),
     S("companion.confirm_seconds", 10, values.number(1, 10, int), "Seconds the pill waits."),
     S("companion.bubbles", True, values.on_off, "The transcript and reply bubble beside the companion."),
+    S("mascot.style", "mascot", values.choice(*STYLES), "What is on the screen: the mascot, or an avatar of a person."),
     S("mascot.feelings", True, values.on_off, "The mascot's face shows a feeling that fits what Nova says (the model on this Mac picks it)."),
     S("mascot.colour", "violet", mascot_colour, f"The mascot's colour: {', '.join(COLOURS)}, or any colour as #rrggbb."),
     S("mascot.tip", "star", values.choice(*TIPS), "What is on the tip of the mascot's antenna: star, heart, dot or none."),
     S("mascot.cheeks", True, values.on_off, "The mascot has pink cheeks."),
+    *avatar.SETTINGS,
 )
 DEFAULTS: dict[str, Any] = schema.defaults(SETTINGS)
 validate = schema.validator(SETTINGS)

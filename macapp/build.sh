@@ -27,6 +27,7 @@ cp "$BIN" "$NEW/Contents/MacOS/Nova"
 strip -x "$NEW/Contents/MacOS/Nova" 2>/dev/null || true
 ICON="$(find "$ROOT/assets/icon" -name '*.icns' -print -quit)"
 if [ -n "$ICON" ]; then cp "$ICON" "$NEW/Contents/Resources/Nova.icns"; fi
+cp "$ROOT/novakit/ui/avatar/parts.json" "$NEW/Contents/Resources/parts.json"    # the avatar's art (Panel/AvatarParts.swift)
 
 cat > "$NEW/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

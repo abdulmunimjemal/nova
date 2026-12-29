@@ -139,4 +139,5 @@ def pick(answers: dict[str, dict[str, float]], opts: dict[str, tuple], limit: fl
     else:
         do_it = opts[best] if over > 0 and now else None
     return {"do": do_it, "best": opts[best], "what": best, "sure": round(sure, 2), "over": round(over, 2),
-            "talk": round(do.get(ANSWER, 0.0) + do.get(NOTHING, 0.0), 2), "show": round(show, 2)}
+            "talk": round(do.get(ANSWER, 0.0) + do.get(NOTHING, 0.0), 2), "show": round(show, 2),
+            "to_me": round(who["The computer"], 2)}

@@ -13,7 +13,8 @@ import re
 
 from novakit import settings as settings_mod
 from novakit.settings import _flatten
-from novakit.settings.drawing import COLOURS
+from novakit.settings import avatar
+from novakit.settings.drawing import COLOURS, mascot_look
 from novakit.ui.overlay.drawkit import intersects
 from novakit.voice.listen import hotkeys
 
@@ -58,7 +59,7 @@ def floating_origin(size, visible_frame, gap: float = 12):
 # ------------------------------------------------------------------------------------ settings panel
 GROUPS = [
     ("profile", "About you", "What Nova calls you."),
-    ("look", "Nova's look", "How the mascot on your screen looks."),
+    ("look", "Nova's look", "How Nova looks on your screen."),
     ("speed", "Speed and pacing", "How fast Nova acts and how long it waits for apps."),
     ("safety", "Safety and confirmations", "When Nova asks before acting."),
     ("modes", "Modes", "How Nova acts: on screen, in the background, dry run or guide."),
@@ -109,10 +110,12 @@ LABELS = {
     "hands.input_mode": ("How Nova works on your Mac", "drive: with the mouse and keyboard, as you would. background: without taking "
                          "the mouse where it can. guide: shows you where to click. dry_run: only says what it would do."),
     "drawing.enabled": ("Draw on the screen", "Circles and arrows, to show you something."),
+    "mascot.style": ("Style", "The mascot, or an avatar of a person that you dress."),
     "mascot.colour": ("Colour", "Pick one, or choose your own."),
     "mascot.tip": ("Antenna tip", ""),
     "mascot.cheeks": ("Pink cheeks", ""),
     "mascot.feelings": ("Feelings on its face", "The face shows a feeling that fits what Nova says."),
+    **{avatar.PREFIX + name: (slot["name"], "") for name, slot in avatar.SLOTS.items()},
     "companion.follow_cursor": ("Mascot follows the pointer", ""),
     "companion.bubbles": ("Show words beside the mascot", ""),
     "catch_up.enabled": ("Catch up after sleep", "Tells you once what came due while the Mac was asleep."),
@@ -247,9 +250,16 @@ def swatches() -> list[dict]:
     return [{"id": name, "name": name.capitalize(), "hex": hex_} for name, hex_ in COLOURS.items()]
 
 
+# A setting that means something only while another has a value.
+SHOWN_IF = {**{key: ("mascot.style", "mascot") for key in ("mascot.colour", "mascot.tip", "mascot.cheeks")},
+            **{avatar.PREFIX + name: ("mascot.style", "avatar") for name in avatar.SLOTS}}
+
+
 def kind_of(key: str, default, choices) -> str:
     if key == "mascot.colour":
         return "colour"                  # swatches, and a picker for any other colour
+    if key.startswith(avatar.PREFIX) and "palette" in avatar.SLOTS[key.removeprefix(avatar.PREFIX)]:
+        return "swatches"                # these colours only
     if key in SHORTCUT_KEYS:
         return "shortcut"                # a recorder in the window: press the key, or a modifier on its own
     if choices:
@@ -297,7 +307,8 @@ def probe_choices(key: str, default) -> list | None:
 
 
 def prefs_schema(values: dict) -> dict:
-    """The settings with a plain name, as {key, group, label, help, kind, value, default, choices, min, max, step}, grouped."""
+    """The settings with a plain name, as {key, group, label, help, kind, value, default, choices, min, max, step}, grouped,
+    with the look as it is now."""
     flat_values = _flatten(values)
     by_group: dict[str, list] = {}
     for key, default in _flatten(settings_mod.DEFAULTS).items():
@@ -310,10 +321,18 @@ def prefs_schema(values: dict) -> dict:
                 "default": default, "choices": list(choices) if choices else None}
         if item["kind"] == "colour":
             item["swatches"] = swatches()
+        if key.startswith(avatar.PREFIX):
+            picks = avatar.options(key.removeprefix(avatar.PREFIX))
+            item["names"] = [picks[c]["name"] for c in item["choices"]]
+            if item["kind"] == "swatches":
+                item["swatches"] = [{"id": i, "name": p["name"], "hex": p["hex"]} for i, p in picks.items()]
+        if key in SHOWN_IF:
+            item["show_if"] = dict(zip(("key", "value"), SHOWN_IF[key]))
         if key in RANGES:
             item["min"], item["max"], item["step"] = RANGES[key]
         elif item["kind"] == "slider":
             item["min"], item["max"], item["step"] = 0, 1, 0.5
         by_group.setdefault(item["group"], []).append(item)
     groups = [{"id": g, "title": t, "about": a, "items": by_group[g]} for g, t, a in GROUPS if by_group.get(g)]
-    return {"groups": groups}
+    # The look as the app draws it, and a random avatar, so the window can show one and offer the other.
+    return {"groups": groups, "look": mascot_look(values), "surprise": avatar.surprise()}

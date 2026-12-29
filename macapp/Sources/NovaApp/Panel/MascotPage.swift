@@ -1,7 +1,8 @@
 import AppKit
 import QuartzCore
 
-/// The mascot, drawn with Core Animation layers. It looks and moves like novakit/ui/overlay/nova.html.
+/// The mascot, drawn with Core Animation layers. It looks and moves like novakit/ui/overlay/nova.html. With an avatar
+/// chosen, that stands in the character's place (AvatarPage.swift) and moves the same way.
 ///
 /// Nothing here runs frame by frame. Each moving property has a function of time. When something changes, the whole
 /// movement until it comes to rest is worked out once, and steady motion becomes a repeating animation; the render
@@ -11,8 +12,9 @@ final class MascotPage: NSView {
     var character: CGRect {
         let t = now
         let s = scale(t), y = springs[.cy]!.value(t)
-        return CGRect(x: (110 - 40 * s).rounded(), y: (y - 54 * s).rounded(), width: (80 * s).rounded(),
-                      height: (92 * s).rounded())
+        let (half, above, height) = avatarArt == nil ? (40.0, 54.0, 92.0) : (44.0, 50.0, 104.0)
+        return CGRect(x: (110 - half * s).rounded(), y: (y - above * s).rounded(), width: (2 * half * s).rounded(),
+                      height: (height * s).rounded())
     }
 
     private(set) var state = MascotState.sleeping
@@ -20,6 +22,12 @@ final class MascotPage: NSView {
     private(set) var feeling: Feeling?
     var shownFeeling: Feeling? { state == .sleeping || state == .error ? nil : feeling }
     private(set) var look = MascotLook()
+    /// The avatar as it is drawn now, and the face it is moving from and to (AvatarPage.swift).
+    private(set) var avatarArt: AvatarArt?
+    var faceFrom, faceTo: AvatarFace?
+    var faceName: String?
+    var avatarMouth: CAShapeLayer?, avatarLids: [CAShapeLayer] = [], extraLayers: [String: CALayer] = [:]
+    var blinkers: [CALayer] = []
     private var previousStable = MascotState.sleeping
     private var stateSince = 0.0
     private var springs = Dictionary(uniqueKeysWithValues: Param.allCases.map { ($0, $0.spring) })
@@ -124,8 +132,9 @@ final class MascotPage: NSView {
     /// False when it already looks like this.
     private func set(look new: MascotLook) -> Bool {
         guard new != look else { return false }
+        let redrawn = new.avatar != look.avatar
         look = new
-        paint()
+        if redrawn { rebuild() } else { paint() }
         return true
     }
 
@@ -133,14 +142,25 @@ final class MascotPage: NSView {
     func talkLevel(at time: Double) -> Double { talk.value(time) }
 
     /// How far the mouth is open at `time`.
-    func mouthOpen(at time: Double) -> Double {
+    func mouthOpen(at time: Double) -> Double { min(1, voiceOpen(at: time) + clamp(v(.gape, time))) }
+
+    /// How far the voice alone has it open.
+    func voiceOpen(at time: Double) -> Double {
         let voice = min(1, talk.value(time) * 1.15) * 0.85 * (1 - clamp(v(.hush, time)))
         let open = switch state {
         case .waking: max(voice, 0.35 * clamp(1 - (time - stateSince) / 0.9))
         case .error: max(voice, 0.08 + 0.05 * sin(time * 9))
         default: voice
         }
-        return min(1, open + clamp(v(.gape, time)))
+        return min(1, open)
+    }
+
+    /// Where a spring is at `time`, and starting one over from nothing, for the avatar's face.
+    func progress(_ param: Param, _ time: Double) -> Double { v(param, time) }
+    func restart(_ param: Param, at time: Double) {
+        springs[param] = param.spring
+        springs[param]!.aim(0, at: time - 60)
+        springs[param]!.aim(1, at: time)
     }
 
     /// False when nothing about the state changed.
@@ -171,6 +191,7 @@ final class MascotPage: NSView {
             after(2.6) { $0.apply(["state": .string(back.rawValue)]) }
         default: previousStable = new
         }
+        aimFace(at: t)
         blink()
         return true
     }
@@ -192,6 +213,7 @@ final class MascotPage: NSView {
         guard new != nil || name.isEmpty, new != feeling, state != .sleeping || new == nil else { return false }
         feeling = new
         aimAtTargets(at: t)
+        aimFace(at: t)
         if shownFeeling == .surprised { springs[.squash]!.aim(springs[.squash]!.target, at: t, bouncy: true, kick: -3.5) }
         if shownFeeling == .loving { floatHeart() }
         return true
@@ -207,7 +229,7 @@ final class MascotPage: NSView {
 
     // MARK: Layers
 
-    private struct Inputs: OptionSet {
+    struct Inputs: OptionSet {
         let rawValue: Int
         static let spring = Inputs(rawValue: 1), level = Inputs(rawValue: 2), talk = Inputs(rawValue: 4)
         static let all: Inputs = [.spring, .level, .talk]
@@ -224,7 +246,7 @@ final class MascotPage: NSView {
         let value: (Double) -> Any
     }
 
-    private func drive(_ layer: CALayer, _ keyPath: String, _ inputs: Inputs = .spring, period: Double? = nil,
+    func drive(_ layer: CALayer, _ keyPath: String, _ inputs: Inputs = .spring, period: Double? = nil,
                        every: (() -> Double)? = nil, live: @escaping () -> Bool = { true },
                        _ value: @escaping (Double) -> Any) {
         drivers.append(Driver(layer: layer, keyPath: keyPath, inputs: inputs,
@@ -248,7 +270,7 @@ final class MascotPage: NSView {
     private func eyeY(_ t: Double) -> Double { v(.ly, t) * 2.4 }
 
     /// A layer whose sublayers use the page's coordinates, turning and scaling about `point`.
-    private func group(in parent: CALayer, about point: CGPoint = .zero) -> CALayer {
+    func group(in parent: CALayer, about point: CGPoint = .zero) -> CALayer {
         let layer = CALayer()
         layer.bounds = CGRect(origin: point, size: .zero)
         layer.position = point
@@ -256,7 +278,7 @@ final class MascotPage: NSView {
         return layer
     }
 
-    private func shape(in parent: CALayer, _ path: CGPath? = nil, width: Double = 0) -> CAShapeLayer {
+    func shape(in parent: CALayer, _ path: CGPath? = nil, width: Double = 0) -> CAShapeLayer {
         let layer = CAShapeLayer()
         layer.path = path
         layer.fillColor = nil
@@ -267,7 +289,7 @@ final class MascotPage: NSView {
         return layer
     }
 
-    private func image(in parent: CALayer, _ frame: CGRect) -> CALayer {
+    func image(in parent: CALayer, _ frame: CGRect) -> CALayer {
         let layer = CALayer()
         layer.frame = frame
         parent.addSublayer(layer)
@@ -288,7 +310,7 @@ final class MascotPage: NSView {
     private var waveLines: [CAShapeLayer] = []
     private var stalk = CAShapeLayer(), tipStar = CAShapeLayer(), armL = CAShapeLayer(), armR = CAShapeLayer()
     private var cursor = CAShapeLayer(), cheeks: [CAShapeLayer] = [], brows: [CAShapeLayer] = []
-    private var eyes: [(open: CALayer, dark: CALayer, lights: [CAShapeLayer], closed: CAShapeLayer, blink: CALayer)] = []
+    private var eyes: [(open: CALayer, dark: CALayer, lights: [CAShapeLayer], closed: CAShapeLayer)] = []
     private var mouth = CAShapeLayer(), tongue = CAShapeLayer(), tongueOut = CAShapeLayer(), sweat = CAShapeLayer()
     private var dotShapes: [CAShapeLayer] = [], zLetter = CAShapeLayer()
     private var shimmer = CAGradientLayer()
@@ -296,10 +318,33 @@ final class MascotPage: NSView {
     private var arcs: [CAShapeLayer] = [], lids: [CAShapeLayer] = []
     private var captionLayer = CALayer()
 
+    /// Every layer again, for another character.
+    private func rebuild() {
+        stage.sublayers = nil
+        stage.removeFromSuperlayer()
+        (drivers, shapes, waveLines, cheeks, brows, eyes, dotShapes, arcs, lids) = ([], [], [], [], [], [], [], [], [])
+        (blinkers, avatarLids, extraLayers, avatarMouth) = ([], [], [:], nil)
+        (faceFrom, faceTo, faceName, isBlinking) = (nil, nil, nil, false)
+        // A layer that only one of the two characters has keeps no picture of the other's.
+        (halo, modeRing, shine, bodyImage, errBody) = (CALayer(), CALayer(), CALayer(), CALayer(), CALayer())
+        (under, tipHalo, alarmNear, alarmFar) = (CALayer(), CALayer(), CALayer(), CALayer())
+        (stalk, tipStar, armL, armR, cursor) = (CAShapeLayer(), CAShapeLayer(), CAShapeLayer(), CAShapeLayer(), CAShapeLayer())
+        (mouth, tongue, tongueOut, sweat, zLetter) = (CAShapeLayer(), CAShapeLayer(), CAShapeLayer(), CAShapeLayer(), CAShapeLayer())
+        shimmer = CAGradientLayer()
+        build()
+        paint()
+        render(.all)
+        for shape in shapes { shape.contentsScale = window?.backingScaleFactor ?? 2 }
+        if isAlarmed { pulseAlarm() }
+        blink()
+    }
+
     private func build() {
+        avatarArt = look.avatar.flatMap { chosen in AvatarParts.shared.map { AvatarArt(parts: $0, look: chosen) } }
+        aimFace(at: now)
         stage.frame = bounds
         stage.isGeometryFlipped = true
-        root.addSublayer(stage)
+        root.insertSublayer(stage, at: 0)
         // The page's drawing starts 40 points left of its own zero.
         let drawing = group(in: stage)
         drawing.position = CGPoint(x: 40, y: 0)
@@ -342,8 +387,8 @@ final class MascotPage: NSView {
         alarmFar.opacity = 0
 
         let haloAt = group(in: whole, about: CGPoint(x: 70, y: 72))
-        halo = image(in: haloAt, Self.haloBox)
-        drive(haloAt, "opacity", .all) { 0.12 + self.glow($0) * 0.32 }
+        halo = image(in: haloAt, avatarArt == nil ? Self.haloBox : Self.haloBox.insetBy(dx: -16, dy: -16))
+        drive(haloAt, "opacity", .all) { (self.avatarArt == nil ? 0.12 : 0.36) + self.glow($0) * 0.32 }
         drive(haloAt, "transform", .all) { t in
             let extra = self.glow(t) * 4 + self.heard(t) * 6
             return CATransform3DMakeScale((38 + extra) / 40, (34 + extra) / 36, 1)
@@ -353,12 +398,18 @@ final class MascotPage: NSView {
         drive(modeRing, "opacity") { self.clamp(self.v(.mode, $0)) * (self.state == .sleeping ? 0.2 : 0.6) }
 
         buildWaves(in: whole)
-        buildAntenna(in: whole)
-        buildArms(in: whole)
-        buildBody(in: whole)
-        let face = group(in: whole)
-        drive(face, "position") { CGPoint(x: 0, y: -self.v(.chin, $0)) }
-        buildFace(in: face)
+        if let avatarArt {
+            buildAvatar(in: whole, avatarArt)
+            // What Nova works with is held beside the shoulder, as the mascot's hand holds it.
+            buildCursor(in: group(in: whole))
+        } else {
+            buildAntenna(in: whole)
+            buildArms(in: whole)
+            buildBody(in: whole)
+            let face = group(in: whole)
+            drive(face, "position") { CGPoint(x: 0, y: -self.v(.chin, $0)) }
+            buildFace(in: face)
+        }
 
         // Thinking dots orbit above the head.
         let dots = group(in: whole)
@@ -369,7 +420,7 @@ final class MascotPage: NSView {
             let angle = { (t: Double) in t * 3.2 + Double(i) * 2 * .pi / 3 }
             let shows = { self.target(.dots) > 0 }
             drive(dot, "position", period: 2 * .pi / 3.2, live: shows) { t in
-                CGPoint(x: 70 + cos(angle(t)) * 34, y: 30 + sin(angle(t)) * 7)
+                CGPoint(x: 70 + cos(angle(t)) * 34, y: (self.avatarArt == nil ? 30 : 20) + sin(angle(t)) * 7)
             }
             drive(dot, "path", period: 2 * .pi / 3.2, live: shows) { t in
                 let r = 2.7 + sin(angle(t)) * 0.8
@@ -384,7 +435,7 @@ final class MascotPage: NSView {
         let drift = group(in: z)
         let turning = group(in: drift, about: CGPoint(x: 100, y: 36))
         zLetter = shape(in: turning, MascotArt.letterZ)
-        zLetter.position = CGPoint(x: 98, y: 40)
+        zLetter.position = avatarArt == nil ? CGPoint(x: 98, y: 40) : CGPoint(x: 105, y: 38)
         let zp = { (t: Double) in t.truncatingRemainder(dividingBy: 4.5) / 4.5 }
         let asleep = { self.target(.zzz) > 0 }
         drive(drift, "transform", period: 4.5, live: asleep) { CATransform3DMakeTranslation(zp($0) * 8, -zp($0) * 14, 0) }
@@ -399,7 +450,7 @@ final class MascotPage: NSView {
         hearts = group(in: whole)
 
         captionLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-        captionLayer.opacity = 0
+        if captionLayer.superlayer == nil { captionLayer.opacity = 0 }
         stage.addSublayer(captionLayer)
     }
 
@@ -415,7 +466,9 @@ final class MascotPage: NSView {
             line.lineCap = .round
             waveLines.append(line)
             let loud = { (t: Double) in self.clamp(self.level.value(t) * 1.4) }
-            drive(moved, "position", [.spring, .level]) { CGPoint(x: side * loud($0) * 3.5, y: 0) }
+            // An avatar is wider than the mascot: its sound waves start further out.
+            let room = avatarArt == nil ? 0.0 : 13
+            drive(moved, "position", [.spring, .level]) { CGPoint(x: side * (room + loud($0) * 3.5), y: 0) }
             drive(line, "opacity", [.spring, .level], period: .pi / 2,
                   live: { !outer && self.target(.waves) > 0 }) { t in
                 outer ? self.clamp(loud(t) * 1.3 - 0.15) * 0.8
@@ -456,7 +509,11 @@ final class MascotPage: NSView {
         drive(leftAt, "transform.rotation.z", [.spring, .talk]) { t in
             (25 + sin(t * 5) * 8 * self.talk.value(t)) * .pi / 180
         }
-        let right = group(in: parent)
+        buildCursor(in: group(in: parent))
+    }
+
+    /// The hand that works, with the pointer in it. The avatar shows the pointer without the hand.
+    private func buildCursor(in right: CALayer) {
         let clicking = group(in: right)
         let press = { (t: Double) -> Double in
             let phase = t.truncatingRemainder(dividingBy: 0.9) / 0.9
@@ -465,10 +522,10 @@ final class MascotPage: NSView {
         let working = { self.target(.act) > 0 }
         drive(right, "position") { CGPoint(x: 0, y: -self.clamp(self.v(.act, $0)) * 3) }
         drive(clicking, "position", period: 0.9, live: working) { CGPoint(x: 0, y: press($0) * 1.2) }
-        armR = shape(in: clicking, MascotArt.ellipse(104, 84, 5, 7.5, turned: -25))
+        if avatarArt == nil { armR = shape(in: clicking, MascotArt.ellipse(104, 84, 5, 7.5, turned: -25)) }
         let held = group(in: clicking)
         drive(held, "opacity") { self.clamp(self.v(.act, $0)) }
-        drive(held, "position") { CGPoint(x: 103 - (1 - self.clamp(self.v(.act, $0))) * 6, y: 85) }
+        drive(held, "position") { CGPoint(x: 103 - (1 - self.clamp(self.v(.act, $0))) * 6, y: self.avatarArt == nil ? 85 : 100) }
         cursor = shape(in: held, MascotArt.cursor, width: 1.2)
         cursor.lineJoin = .round
         drive(cursor, "position", period: 0.9, live: working) { CGPoint(x: 0, y: -press($0) * 1.5) }
@@ -580,7 +637,8 @@ final class MascotPage: NSView {
             drive(lid, "opacity") { self.clamp(self.v(.lid, $0)) }
             drive(lid, "position") { CGPoint(x: 0, y: -8.4 * self.clamp(self.v(.eye, $0), 0, 1.3) + 0.6) }
             lids.append(lid)
-            eyes.append((open, dark, [big, small], closed, blinking))
+            eyes.append((open, dark, [big, small], closed))
+            blinkers.append(blinking)
         }
         buildMouth(in: parent)
     }
@@ -650,9 +708,13 @@ final class MascotPage: NSView {
         let purple = RGB(159 / 255, 134 / 255, 1), cyan = RGB(110 / 255, 220 / 255, 1)
         let pink = RGB(1, 120 / 255, 150 / 255)
         // What Nova does keeps its own colour; only the resting violet follows the look.
-        let color = kept(look.recolour(purple).mix(cyan, target(.act) * 0.6).mix(pink, clamp(target(.err))))
-        return MascotArt.blurred(Self.haloBox, color: color, sigma: 7) {
-            $0.addPath(MascotArt.ellipse(70, 72, 40, 36))
+        let resting = avatarArt == nil ? look.recolour(purple) : purple
+        let color = kept(resting.mix(cyan, target(.act) * 0.6).mix(pink, clamp(target(.err))))
+        // An avatar is larger than the mascot's body, and its light reaches as far past it.
+        let avatar = avatarArt != nil
+        return MascotArt.blurred(avatar ? Self.haloBox.insetBy(dx: -16, dy: -16) : Self.haloBox, color: color,
+                                 sigma: avatar ? 9 : 7) {
+            $0.addPath(MascotArt.ellipse(70, 72, avatar ? 43 : 40, avatar ? 43 : 36))
             $0.fillPath()
         }
     }
@@ -682,6 +744,17 @@ final class MascotPage: NSView {
             $0.strokePath()
         }
         for line in waveLines { line.strokeColor = colour(RGB(0xc9bbff)) }
+        cursor.fillColor = colour(RGB(0xffffff))
+        cursor.strokeColor = colour(RGB(0x1b1540))
+        for dot in dotShapes {
+            dot.fillColor = colour(RGB(0xf3efff))
+            dot.strokeColor = colour(RGB(0x6a57e6))
+        }
+        zLetter.fillColor = colour(RGB(avatarArt == nil ? 0xd9d0ff : 0x8b74f0))
+        if avatarArt == nil { paintMascot() }
+    }
+
+    private func paintMascot() {
         stalk.strokeColor = colour(RGB(0x8a77f2))
         tipStar.strokeColor = kept(RGB(0xfff6cf)).cg()
         tipStar.path = switch look.tip {
@@ -699,8 +772,6 @@ final class MascotPage: NSView {
         }
         armL.fillColor = colour(RGB(0x8f7df5))
         armR.fillColor = armL.fillColor
-        cursor.fillColor = colour(RGB(0xffffff))
-        cursor.strokeColor = colour(RGB(0x1b1540))
 
         func body(_ stops: [(Double, Int)], _ shade: (RGB) -> RGB) -> CGImage? {
             let gradient = MascotArt.gradient(stops.map { ($0.0, shade(RGB($0.1)), 1) })
@@ -754,11 +825,6 @@ final class MascotPage: NSView {
         tongueOut.strokeColor = kept(RGB(0xe0507f)).cg()
         sweat.fillColor = kept(RGB(0xbfe8ff)).cg()
         sweat.strokeColor = kept(RGB(0xffffff)).cg()
-        for dot in dotShapes {
-            dot.fillColor = colour(RGB(0xf3efff))
-            dot.strokeColor = colour(RGB(0x6a57e6))
-        }
-        zLetter.fillColor = colour(RGB(0xd9d0ff))
     }
 
     // MARK: Movement
@@ -834,10 +900,10 @@ final class MascotPage: NSView {
         }
         times.append(1)
         values.append(1)
-        for eye in eyes {
-            eye.blink.removeAnimation(forKey: "blink")
+        for eye in blinkers {
+            eye.removeAnimation(forKey: "blink")
             if shouldBlink {
-                add(values, to: eye.blink, key: "blink", keyPath: "transform.scale.y", duration: round, rate: 30) {
+                add(values, to: eye, key: "blink", keyPath: "transform.scale.y", duration: round, rate: 30) {
                     $0.keyTimes = times
                     $0.repeatCount = .infinity
                 }
@@ -979,8 +1045,9 @@ final class MascotPage: NSView {
             layer.removeAnimation(forKey: "pulse")
             layer.opacity = isAlarmed ? Float(low) : 0
             layer.contents = isAlarmed ? MascotArt.blurred(Self.glowBox, color: RGB(0xff3b3b), sigma: sigma) { c in
-                for path in [MascotArt.body, MascotArt.ellipse(36, 84, 5, 7.5, turned: 25),
-                             MascotArt.ellipse(104, 84, 5, 7.5, turned: -25), MascotArt.ellipse(75, 17, 6, 6)] {
+                for path in avatarArt != nil ? avatarSilhouette
+                        : [MascotArt.body, MascotArt.ellipse(36, 84, 5, 7.5, turned: 25),
+                           MascotArt.ellipse(104, 84, 5, 7.5, turned: -25), MascotArt.ellipse(75, 17, 6, 6)] {
                     c.addPath(path)
                     c.fillPath()
                 }

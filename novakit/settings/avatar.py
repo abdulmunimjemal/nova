@@ -1,0 +1,86 @@
+"""The avatar the user may wear instead of the mascot: its settings, its concrete colours and "surprise me".
+
+The art and every choice there is come from novakit/ui/avatar/parts.json, which the web page and the app read too.
+Colour names become colours here and only here, so neither of them does any colour arithmetic.
+
+mascot.avatar.<slot>   one part or colour of the avatar (skin, hair, glasses ...)
+"""
+from __future__ import annotations
+
+import json
+import random
+from pathlib import Path
+
+from novakit.settings import values
+from novakit.settings.schema import S
+
+PARTS_FILE = Path(__file__).resolve().parents[1] / "ui" / "avatar" / "parts.json"
+PARTS: dict = json.loads(PARTS_FILE.read_text(encoding="utf-8"))
+SLOTS: dict[str, dict] = {slot["id"]: slot for slot in PARTS["slots"]}
+PREFIX = "mascot.avatar."
+
+
+def options(slot: str) -> dict[str, dict]:
+    """What can be picked for one slot, by id: parts, or the colours of its palette."""
+    s = SLOTS[slot]
+    return PARTS["palettes"][s["palette"]] if "palette" in s else s["options"]
+
+
+SETTINGS = tuple(S(PREFIX + name, slot["default"], values.choice(*options(name)),
+                   f"The avatar's {slot['name'].lower()}: {', '.join(options(name))}.")
+                 for name, slot in SLOTS.items())
+
+
+def chosen(mascot: dict) -> dict[str, str]:
+    """Every slot's pick from the mascot settings; what is missing or unknown is the default."""
+    picked = mascot.get("avatar") or {}
+    return {name: picked[name] if picked.get(name) in options(name) else slot["default"] for name, slot in SLOTS.items()}
+
+
+def _mix(a: str, b: str, t: float) -> str:
+    pairs = zip((int(a[i:i + 2], 16) for i in (1, 3, 5)), (int(b[i:i + 2], 16) for i in (1, 3, 5)))
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in pairs)
+
+
+def roles(slot: str, pick: str) -> dict[str, str]:
+    """The colour roles one colour pick gives: the colour itself, its shades and what its palette says besides."""
+    role, entry = SLOTS[slot]["role"], options(slot)[pick]
+    shades = {name: _mix(entry["hex"], other, amount) for name, (other, amount) in PARTS["shades"].get(role, {}).items()}
+    own = {k: v for k, v in entry.items() if k not in ("name", "hex")}
+    return {role: entry["hex"], **shades, **own}
+
+
+def colour_slots() -> list[str]:
+    """The colour slots, the one that wins last: the skin (the first) may override the brow the hair gives."""
+    return [name for name, slot in reversed(SLOTS.items()) if "palette" in slot]
+
+
+def look(mascot: dict) -> dict:
+    """{"parts": {slot: pick}, "colours": {role: "#rrggbb"}} for the app."""
+    parts = chosen(mascot)
+    colours: dict[str, str] = {}
+    for name in colour_slots():
+        colours.update(roles(name, parts[name]))
+    return {"parts": parts, "colours": colours}
+
+
+def catalogue() -> dict:
+    """Everything the web page needs to draw any avatar: the parts, and the colours of every colour pick."""
+    return {"parts": PARTS, "colour_slots": colour_slots(),
+            "colours": {name: {pick: roles(name, pick) for pick in options(name)} for name in colour_slots()}}
+
+
+def surprise(rng: random.Random | None = None) -> dict[str, str]:
+    """A whole avatar at random, as a settings patch. Slots marked "mostly" usually keep that pick."""
+    rng = rng or random.Random()
+    picks = {name: slot["mostly"] if slot.get("mostly") and rng.random() < 0.6 else rng.choice(list(options(name)))
+             for name, slot in SLOTS.items()}
+    for name, pick in list(picks.items()):
+        for other in options(name)[pick].get("surprise_without", ()):
+            picks[other] = SLOTS[other]["default"]
+    return {"mascot.style": "avatar", **{PREFIX + name: pick for name, pick in picks.items()}}
+
+
+def described() -> str:
+    """The choices in one line each, for the settings tool."""
+    return "; ".join(f"{name} ({', '.join(options(name))})" for name in SLOTS)

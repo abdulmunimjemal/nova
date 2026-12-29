@@ -210,3 +210,13 @@ def test_wanting_to_be_shown_is_never_light_chat(tmp_path, show, chat):
     real = n.model.choose
     n.model.choose = lambda state, qs: {**real(state, qs), "how": {"Do it for them": 1 - show, "Show them where or how": show}}
     assert n.light_chat("where is the new tab button") is chat
+
+
+def test_talk_to_someone_else_stays_light_even_when_it_sounds_like_showing(tmp_path):
+    """Only a request to Nova is kept off the light path for showing; talk with someone else in the room is not."""
+    n = Talk(tmp_path, direct.ANSWER)
+    n._seen = lambda: True
+    real = n.model.choose
+    n.model.choose = lambda state, qs: {**real(state, qs), "how": {"Do it for them": 0.1, "Show them where or how": 0.9},
+                                        "who": {"The computer": 0.1, "Somebody else, or themselves": 0.9}}
+    assert n.light_chat("here it is, how much cash was it")

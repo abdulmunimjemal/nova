@@ -56,6 +56,8 @@ nonisolated enum Param: CaseIterable {
     case tongueOut, sweat, wobble, bob, hover, drag, mode
     /// Only feelings move these; at zero the face is the plain one.
     case arc, lid, gape, hush, browLift, browRight, arch, blush, smirk, mouthSide, chin, tilt, bounce
+    /// The avatar's way from one face to the next: 0 to 1.
+    case face
 
     static let feelingOnly: [Param] = [.squash, .arc, .lid, .gape, .hush, .browLift, .browRight, .arch, .blush, .smirk,
                                        .mouthSide, .chin, .tilt, .bounce]
@@ -82,6 +84,7 @@ nonisolated enum Param: CaseIterable {
         case .hover: Spring(0, 200, 20)
         case .drag: Spring(0, 200, 18)
         case .mode: Spring(0, 90, 18)
+        case .face: Spring(1, 170, 22)
         case .arc, .lid, .gape, .hush, .browLift, .browRight, .arch, .blush, .smirk, .mouthSide, .chin, .tilt, .bounce:
             Spring(0, 120, 17)
         }

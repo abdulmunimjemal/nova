@@ -900,6 +900,7 @@
       if (r.changed) toast(r.message || 'Saved');
       else if (r.cancelled) toast('Cancelled.');
       else toast(r.message || 'Nothing changed.', !r.ok);
+      if (r.changed && key.startsWith('mascot.')) render({ soft: true });      // the preview and which rows show follow
       return r;
     } catch (e) { toast(e.message, true); return { ok: false }; }
   }
@@ -950,6 +951,10 @@
     const label = it.label;
     const v = it.value;
     if (it.kind === 'shortcut') return shortcutControl(it, label);
+    if (it.kind === 'swatches') {
+      return it.swatches.map((c) => h('button', { class: 'swatch' + (c.id === v ? ' on' : ''), type: 'button', title: c.name, 'aria-label': c.name,
+        'aria-pressed': c.id === v ? 'true' : 'false', style: `--c:${c.hex}`, onclick: () => savePref(it.key, c.id) }));
+    }
     if (it.kind === 'colour') {
       const hex = (it.swatches.find((c) => c.id === v) || {}).hex || v;
       const own = h('input', { type: 'color', class: 'swatch-own', value: hex, 'aria-label': 'Your own colour' });
@@ -974,7 +979,7 @@
       return b;
     }
     if (it.kind === 'select' || it.kind === 'microphone') {
-      let opts = (it.choices || []).map((c) => [c, String(c).replace(/_/g, ' ') || 'Default']);
+      let opts = (it.choices || []).map((c, i) => [c, (it.names || [])[i] || String(c).replace(/_/g, ' ') || 'Default']);
       if (it.kind === 'microphone') opts = [['', 'System default']].concat((mics || []).map((m) => [m.name, m.name]));
       if (!opts.some((o) => String(o[0]) === String(v))) opts.push([v, String(v || 'System default')]);
       const s = h('select', { class: 'field', 'aria-label': label }, opts.map(([val, txt]) => h('option', { value: String(val), text: txt.charAt(0).toUpperCase() + txt.slice(1), selected: String(val) === String(v) })));
@@ -1046,6 +1051,17 @@
         return row(s.name, [g.via, SERVICE_STATE[s.state]].filter(Boolean).join('. '), b);
       }))];
   }
+  function avatarPreview(cat, look) {
+    const surprise = async () => {
+      try {
+        const r = await api('/api/prefs', { method: 'PATCH', body: { set: cat.surprise } });
+        toast(r.message || 'Saved', !r.ok);
+        render({ soft: true });
+      } catch (e) { toast(e.message, true); }
+    };
+    return h('div', { class: 'row avatar-preview' }, NovaAvatar.node(cat, look.avatar.parts, 'happy', { label: 'Your avatar' }),
+      h('button', { class: 'btn', type: 'button', text: 'Surprise me', onclick: surprise }));
+  }
   async function renderSettings() {
     const [prefs, perms, login, upd, mics, conns] = await Promise.all([
       api('/api/prefs'), api('/api/permissions'), api('/api/login'),
@@ -1074,9 +1090,13 @@
       row(`Nova ${upd.version || ''}`, upd.can_rollback ? `You can go back to ${upd.previous}.` : 'Updates are signed; Nova checks the signature before installing.',
         [h('button', { class: 'btn', type: 'button', text: 'Check for updates', onclick: (e) => updateAction('check', e.currentTarget) }),
           upd.can_rollback ? h('button', { class: 'btn', type: 'button', text: `Go back to ${upd.previous}`, onclick: (e) => updateAction('rollback', e.currentTarget) }) : null])) : null;
+    const values = Object.fromEntries(prefs.groups.flatMap((g) => g.items).map((it) => [it.key, it.value]));
+    const shown = (it) => !it.show_if || values[it.show_if.key] === it.show_if.value;
+    const avatar = values['mascot.style'] === 'avatar' ? await api('/api/avatar') : null;
     const groups = prefs.groups.map((g) => [
       h('h2', { class: 'group-title', text: g.title }),
-      h('div', { class: 'group' }, g.items.map((it) => row(it.label, it.help || null, prefControl(it, mics.microphones), 'pref')))]);
+      h('div', { class: 'group' }, g.id === 'look' && avatar ? avatarPreview(avatar, prefs.look) : null,
+        g.items.filter(shown).map((it) => row(it.label, it.help || null, prefControl(it, mics.microphones), 'pref')))]);
     return h('div', { class: 'page narrow' },
       h('div', { class: 'page-head' }, h('div', { class: 'grow' },
         h('h1', { text: 'Settings' }),

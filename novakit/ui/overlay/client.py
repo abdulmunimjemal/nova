@@ -230,7 +230,7 @@ class Overlay(Child):
         self._push({"feel": str(name or "")})
 
     def look(self, look: dict) -> None:
-        """How the mascot looks: {colour, tip, cheeks} (settings/drawing.py mascot_look)."""
+        """How Nova looks on screen: the mascot's colour and parts, or the avatar's (settings/drawing.py mascot_look)."""
         self._push({"look": look})
 
     def caption(self, text: str) -> None:

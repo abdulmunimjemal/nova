@@ -47,10 +47,10 @@ def until(check):
 def test_the_app_gets_the_look_at_the_start_and_at_each_change(tmp_path):
     settings, pipe = S.Settings(tmp_path / "settings.json"), Pipe()
     act.follow_look(pipe, settings)
-    assert pipe.sent == [{"look": {"colour": "#9d8cfb", "tip": "star", "cheeks": True}}]
+    assert pipe.sent == [{"look": {"colour": "#9d8cfb", "tip": "star", "cheeks": True, "style": "mascot"}}]
     settings.update({"mascot.colour": "green", "mascot.cheeks": "off"})
     assert until(lambda: len(pipe.sent) == 2)
-    assert pipe.sent[-1] == {"look": {"colour": "#72d288", "tip": "star", "cheeks": False}}
+    assert pipe.sent[-1] == {"look": {"colour": "#72d288", "tip": "star", "cheeks": False, "style": "mascot"}}
     S.Settings(tmp_path / "settings.json").update({"mascot.tip": "dot"})       # saved by the window's process
     assert until(lambda: len(pipe.sent) == 3) and pipe.sent[-1]["look"]["tip"] == "dot"
 
@@ -93,4 +93,5 @@ def test_setup_saves_the_look_and_skipping_changes_nothing(tmp_path, monkeypatch
     at_look()
     out = su.act({"action": "next", "look": {"colour": "#123ABC", "tip": "heart", "cheeks": False, "other": 1}})
     assert out["step"] == "ready" and not out["look"]["is_default"]
-    assert drawing.mascot_look(settings.get()) == {"colour": "#123abc", "tip": "heart", "cheeks": False}
+    assert drawing.mascot_look(settings.get()) == {"colour": "#123abc", "tip": "heart", "cheeks": False,
+                                                  "style": "mascot"}

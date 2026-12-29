@@ -286,9 +286,34 @@ body.shot *, body.shot *::before { transition: none !important; }
 .su-swatches, .su-tips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .su-swatch { width: 26px; height: 26px; border-radius: 999px; border: 0; padding: 0; background: var(--c);
   box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.18); cursor: pointer; }
-.su-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--c); }
+.su-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px color-mix(in srgb, var(--c) 70%, var(--ink)); }
 .su-swatch.own { position: relative; background: var(--c, conic-gradient(#ff6b6b, #ffd36b, #6fe08a, #6ab8ff, #c78bff, #ff6b6b)); }
 .su-swatch.own input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .su-swatch.own:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
 .su-tip { border: 0; border-radius: 8px; padding: 5px 12px; background: var(--fill); color: var(--ink-2); font: inherit; font-size: 13px; }
 .su-tip.on { background: var(--accent); color: #fff; }
+
+/* ------------------------------------------------------------------ the avatar in place of the mascot */
+.su-mascot.avatar > svg:not(.su-avatar) { display: none; }
+.su-mascot.avatar .su-avatar { filter: none; animation: breathe 3.6s ease-in-out infinite; }
+.su-card[data-step="look"] .su-mascot.avatar, .su-card[data-step="look"] .su-mascot.avatar .su-avatar { width: 156px; height: 156px; }
+/* The avatar stays in sight while its parts are picked further down. */
+.su-card[data-step="look"] .su-hero:has(.su-mascot.avatar) { position: sticky; top: 0; z-index: 5; min-height: 0; padding: 6px 0 2px; margin-top: -2px; }
+.su-card[data-step="look"] .su-hero:has(.su-mascot.avatar)::before { content: ""; position: absolute; inset: 0 -40px; z-index: -1;
+  /* the page's own background, fixed to the window like the page's, so the two line up and no edge shows */
+  background: radial-gradient(1200px 520px at 50% -140px, var(--accent-soft-2), transparent 70%) no-repeat fixed, var(--bg);
+  -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+.su-card[data-step="look"] .su-hero:has(.su-mascot.avatar) .su-bubble { display: none; }
+.av-eye { transform-box: fill-box; transform-origin: center; animation: blink 5.5s infinite; }
+.su-style { justify-content: center; }
+.su-style .su-tip { min-width: 110px; padding: 7px 14px; }
+.su-tabs { gap: 6px; }
+.su-slot { flex-direction: column; align-items: flex-start; text-align: left; gap: 8px; }
+.su-parts { display: flex; flex-wrap: wrap; gap: 8px; }
+.su-part { width: 74px; border: 0; border-radius: 12px; padding: 6px 2px 5px; background: var(--fill); color: var(--ink-2); font: inherit;
+  cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.su-part.on { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); color: var(--ink); }
+.su-part svg { width: 62px; height: 62px; }
+.su-part .av-eye { animation: none; }
+.su-part small { font-size: 11px; line-height: 1.2; }
+@media (prefers-reduced-motion: reduce) { .av-eye { animation: none !important; } }

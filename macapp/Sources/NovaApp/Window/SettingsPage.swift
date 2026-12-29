@@ -79,6 +79,9 @@ private struct SettingsList: View {
             let at = out.firstIndex { $0.id == "accounts" } ?? out.endIndex
             out.insert(Prefs.Group(id: "meetings", title: "Meetings", about: "", items: meetings), at: at)
         }
+        // What means nothing now is left out.
+        let values = Dictionary(all.prefs.groups.flatMap(\.items).map { ($0.key, $0.value) }, uniquingKeysWith: { a, _ in a })
+        for i in out.indices { out[i].items.removeAll { $0.showIf.map { values[$0.key] != $0.value } ?? false } }
         return out.filter { !$0.items.isEmpty }
     }
 
@@ -91,6 +94,11 @@ private struct SettingsList: View {
     @ViewBuilder private func group(_ group: Prefs.Group) -> some View {
         switch group.id {
         case "meetings": MeetingSettings(model: model, items: group.items, microphones: all.microphones)
+        case "look":
+            TitledGroup(title: group.title) {
+                LookPreview(model: model, look: all.prefs.look, surprise: all.prefs.surprise)
+                rows(group.items)
+            }
         case "advanced" where !showsAdvanced:
             TitledGroup(title: group.title) {
                 Row(title: "More settings", help: "For when you want to change how a part of Nova works.") {
@@ -131,8 +139,13 @@ struct PrefRow: View {
         switch item.kind {
         case "colour":
             ColourChoice(swatches: item.swatches ?? [], value: item.value.string ?? "", label: item.title) { put(.string($0)) }
+        case "swatches":
+            ColourChoice(swatches: item.swatches ?? [], value: item.value.string ?? "", label: item.title,
+                         takesOwn: false) { put(.string($0)) }
         case "select":
-            picker((item.choices ?? []).map { ($0, Prefs.Item.word($0)) })
+            picker((item.choices ?? []).enumerated().map { i, choice in
+                (choice, item.names.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? Prefs.Item.word(choice))
+            })
         case "microphone":
             picker([("", "System default")] + microphones.map { ($0, $0) })
         case "slider":
@@ -176,11 +189,49 @@ struct PrefRow: View {
     }
 }
 
+/// Nova as she will be on the screen, moving, and for an avatar a way to try another at random.
+private struct LookPreview: View {
+    let model: AppModel
+    let look: JSONValue?
+    let surprise: [String: JSONValue]?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            CharacterView(look: look ?? .null)
+                .frame(width: MascotPlace.size.width, height: MascotPlace.size.height)
+                .accessibilityLabel("How Nova looks")
+            if look?["style"]?.string == "avatar", let surprise {
+                Button("Surprise me") {
+                    Task { await model.change("PATCH", "prefs", ["set": .object(surprise)], done: "Saved") }
+                }
+                .buttonStyle(.nova)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .modifier(RowSpace())
+    }
+}
+
+/// The floating character's own drawing, here to look at.
+private struct CharacterView: NSViewRepresentable {
+    let look: JSONValue
+
+    func makeNSView(context: Context) -> MascotPage {
+        let page = MascotPage()
+        page.apply(["look": look])
+        page.apply(["state": "listening"])
+        return page
+    }
+
+    func updateNSView(_ page: MascotPage, context: Context) { page.apply(["look": look]) }
+}
+
 /// The named colours as dots, and the system's picker for any other.
 private struct ColourChoice: View {
     let swatches: [Prefs.Swatch]
     let value: String
     let label: String
+    var takesOwn = true
     let save: (String) -> Void
     @ViewState private var own = Color.clear
     @ViewState private var waiting: Task<Void, Never>?
@@ -198,7 +249,9 @@ private struct ColourChoice: View {
                 .accessibilityLabel(swatch.name)
                 .accessibilityAddTraits(value == swatch.id ? .isSelected : [])
             }
-            ColorPicker(label, selection: Binding(get: { own }, set: pick), supportsOpacity: false).labelsHidden()
+            if takesOwn {
+                ColorPicker(label, selection: Binding(get: { own }, set: pick), supportsOpacity: false).labelsHidden()
+            }
         }
         .onAppear(perform: show)
         .onChange(of: value, show)

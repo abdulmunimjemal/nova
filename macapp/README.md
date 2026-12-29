@@ -45,6 +45,8 @@ It is the look of the old window (`novakit/ui/web/`), made native. When somethin
 - The floating mascot looks and moves like `novakit/ui/overlay/nova.html`, drawn with Core Animation layers in
   `Panel/Mascot*.swift`. No code of ours runs while it moves: a change works out the whole movement once, and steady
   motion repeats on the render server. Where it was dragged is in `overlay.json`, as before.
+- The avatar a user may choose instead is drawn from `novakit/ui/avatar/parts.json`, the one file of its art, which the web
+  page reads too (`Panel/Avatar*.swift`). Colours arrive worked out by the engine; `build.sh` copies the file into the app.
 - `{"talk": {"in": s, "every": s, "levels": [...]}}` on the pipe is the loudness of the voice about to be heard; the
   mouth follows it while the state is speaking.
 - The colours in `Look/Palette.swift` are those at the top of `style.css`. Titles are rounded. One accent colour.
@@ -56,6 +58,7 @@ It is the look of the old window (`novakit/ui/web/`), made native. When somethin
 ## Look at it without Nova
 
     NOVA_MASCOT_SHOTS=/tmp/mascot macapp/build.sh --test                  # pictures of the mascot, no window
+    .venv/bin/python -m novakit.ui.avatar_shots /tmp/looks.json            # then add NOVA_AVATAR_LOOKS=/tmp/looks.json
 
     NOVA_DATA_DIR=/tmp/nv .venv/bin/python -m novakit.ui.server --fake
     NOVA_DATA_DIR=/tmp/nv macapp/build/Nova.app/Contents/MacOS/Nova --shot --open --section tasks --appearance dark
