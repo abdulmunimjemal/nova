@@ -642,7 +642,7 @@ class ConversationMixin(AheadMixin):
     def light_chat(self, query: str) -> bool:
         """Plain conversation that needs nothing from the screen (chat.light_context, on by default): the model on this Mac
         says so when it looks for the one step (direct.py). Wanting to be shown something is never that: showing is drawn
-        on the screen, with the tools."""
+        on the screen, with the tools. Only a request to Nova counts as that: talk to someone else stays light."""
         try:
             if not (self.brain.settings.get().get("chat") or {}).get("light_context", True):
                 return False
@@ -652,4 +652,5 @@ class ConversationMixin(AheadMixin):
             got = ask.wait() if ask is not None else None
         except Exception:
             return False
-        return bool(got) and got["talk"] >= direct.TALK_P and got.get("show", 0.0) < direct.SHOW_P
+        shown = got.get("show", 0.0) >= direct.SHOW_P and got.get("to_me", 1.0) >= 0.5 if got else False
+        return bool(got) and got["talk"] >= direct.TALK_P and not shown
