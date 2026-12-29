@@ -141,6 +141,7 @@ class Hands:
 def nova(tmp_path, monkeypatch):
     monkeypatch.setattr(paths, "DATA", tmp_path)
     monkeypatch.setattr(axmenu, "menu_commands", lambda pid: [])    # never the real Mac's menus (an app may be open)
+    monkeypatch.setattr(screen_run_view, "notify", lambda *a: None)  # the first screen look's notice: never a real one
     one = {"index": 1, "id": 1, "main": True, "name": "Built-in", "x": 0, "y": 0, "w": 1440, "h": 900}
     monkeypatch.setattr(screen_run_view, "screen_layout", lambda *a: {"displays": [one], "windows": [], "active": one,
                                                                       "pointer": one, "under_pointer": None})

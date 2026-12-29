@@ -86,6 +86,7 @@ def test_keys_of():
     assert keys_of("Return") == {"return"}
 
 
+@pytest.mark.realtime
 def test_fast_and_never_raises():
     cases = [("type", {"text": "x" * 2000}), ("left_click", {}), ("key", {"text": "cmd+t"}), ("type", {"text": "a\nb\n" * 300})]
     for name, inp in cases:
