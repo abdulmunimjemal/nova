@@ -6365,6 +6365,106 @@
    "location.source must be one of: device, timezone, manual."
   ]
  },
+ "mascot.cheeks": {
+  "": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "-1": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "0": [
+   false,
+   null
+  ],
+  "08:30": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "1.5": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "5": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "99999999": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "high": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "low": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "nonsense": [
+   null,
+   "mascot.cheeks must be on or off."
+  ],
+  "off": [
+   false,
+   null
+  ],
+  "on": [
+   true,
+   null
+  ]
+ },
+ "mascot.colour": {
+  "": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "-1": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "0": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "08:30": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "1.5": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "5": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "99999999": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "high": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "low": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "nonsense": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "off": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ],
+  "on": [
+   null,
+   "mascot.colour takes violet, blue, teal, green, pink, orange or a colour like #33aa88."
+  ]
+ },
  "mascot.feelings": {
   "": [
    null,
@@ -6413,6 +6513,56 @@
   "on": [
    true,
    null
+  ]
+ },
+ "mascot.tip": {
+  "": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "-1": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "0": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "08:30": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "1.5": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "5": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "99999999": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "high": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "low": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "nonsense": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "off": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
+  ],
+  "on": [
+   null,
+   "mascot.tip must be one of: star, heart, dot, none."
   ]
  },
  "mcp.drive_consent": {

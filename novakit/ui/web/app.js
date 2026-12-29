@@ -950,6 +950,20 @@
     const label = it.label;
     const v = it.value;
     if (it.kind === 'shortcut') return shortcutControl(it, label);
+    if (it.kind === 'colour') {
+      const hex = (it.swatches.find((c) => c.id === v) || {}).hex || v;
+      const own = h('input', { type: 'color', class: 'swatch-own', value: hex, 'aria-label': 'Your own colour' });
+      const dots = it.swatches.map((c) => h('button', { class: 'swatch' + (c.id === v ? ' on' : ''), type: 'button', title: c.name,
+        'aria-label': c.name, 'aria-pressed': c.id === v ? 'true' : 'false', style: `--c:${c.hex}` }));
+      const mark = (on) => dots.forEach((d, i) => {
+        d.classList.toggle('on', it.swatches[i].id === on); d.setAttribute('aria-pressed', it.swatches[i].id === on ? 'true' : 'false');
+      });
+      dots.forEach((d, i) => d.addEventListener('click', async () => {
+        if ((await savePref(it.key, it.swatches[i].id)).ok) { mark(it.swatches[i].id); own.value = it.swatches[i].hex; }
+      }));
+      own.addEventListener('change', async () => { if ((await savePref(it.key, own.value)).ok) mark(own.value); });
+      return [...dots, own];
+    }
     if (it.kind === 'switch') {
       const b = h('button', { class: 'switch' + (v ? ' on' : ''), type: 'button', role: 'switch', 'aria-checked': v ? 'true' : 'false', 'aria-label': label });
       b.addEventListener('click', async () => {

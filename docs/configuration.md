@@ -281,6 +281,9 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `companion.confirm_seconds` | `10` | Seconds the pill waits. |
     | `companion.bubbles` | on | The transcript and reply bubble beside the companion. |
     | `mascot.feelings` | on | The mascot's face shows a feeling that fits what Nova says (the model on this Mac picks it). |
+    | `mascot.colour` | `violet` | The mascot's colour: violet, blue, teal, green, pink, orange, or any colour as #rrggbb. |
+    | `mascot.tip` | `star` | What is on the tip of the mascot's antenna: star, heart, dot or none. |
+    | `mascot.cheeks` | on | The mascot has pink cheeks. |
     | `hands.input_mode` | `drive` | drive: real keys and clicks, the app comes to the front; background: inside the app; dry_run: plans only; guide: never acts. |
     | `hands.pointer_tolerance` | `standard` | How far your pointer may drift before Nova stops: sensitive (any travel), standard, assistive (48 points). |
     | `hands.coordinate_space` | `auto` | How the model writes coordinates: pixels, norm1000 or auto (by model name). |

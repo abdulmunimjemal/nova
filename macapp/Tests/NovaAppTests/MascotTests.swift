@@ -163,6 +163,79 @@ import Testing
         #expect(abs(page.character.minY - 12) <= 1)
     }
 
+    private func look(_ colour: String = "#9d8cfb", tip: String = "star", cheeks: Bool = true) -> [String: JSONValue] {
+        ["look": .object(["colour": .string(colour), "tip": .string(tip), "cheeks": .bool(cheeks)])]
+    }
+
+    @Test func readsALookFromThePipe() {
+        let line = Data(##"{"look":{"colour":"#48d3c7","tip":"none","cheeks":false}}"##.utf8)
+        guard case .look(let value)? = EnginePipe.parse(line).first else {
+            Issue.record("no look")
+            return
+        }
+        #expect(MascotLook(value) == MascotLook(colour: RGB(0x48d3c7), tip: .bare, cheeks: false))
+        #expect(MascotLook(.object(["colour": "nonsense", "tip": "crown"])) == MascotLook())
+    }
+
+    @Test func theDefaultLookChangesNoColour() {
+        let page = MascotPage()
+        page.apply(look())
+        #expect(page.look == MascotLook())
+        for hex in [0xfbf8ff, 0x9d8cfb, 0x6a57e6, 0x1b1540, 0xc9bbff, 0xffffff] {
+            #expect(MascotLook().recolour(RGB(hex)) == RGB(hex))
+        }
+    }
+
+    @Test func everyPartFollowsTheChosenColourTheSameWay() {
+        let teal = MascotLook(colour: RGB(0x48d3c7))
+        // The body's main colour becomes the chosen one; black and white stay.
+        #expect(near(teal.recolour(MascotLook.violet), RGB(0x48d3c7)))
+        #expect(near(teal.recolour(RGB(0)), RGB(0)) && near(teal.recolour(RGB(0xffffff)), RGB(0xffffff)))
+        let turn = teal.colour.hsl.h - MascotLook.violet.hsl.h
+        for hex in [0x6a57e6, 0x8f7df5, 0x3a2c86, 0x2a1f66, 0xd9d0ff] {
+            let was = RGB(hex).hsl, now = teal.recolour(RGB(hex)).hsl
+            #expect(abs((was.h + turn + 360).truncatingRemainder(dividingBy: 360) - now.h) < 0.5)
+        }
+        // Lighter stays lighter.
+        let shades = [0x6a57e6, 0x9d8cfb, 0xd4c8ff, 0xfbf8ff].map { teal.recolour(RGB($0)).hsl.l }
+        #expect(shades == shades.sorted())
+    }
+
+    @Test func aVeryDarkColourStillLeavesAFaceToSee() {
+        let dark = MascotLook(colour: RGB(0x14213d))
+        #expect(dark.recolour(MascotLook.violet).hsl.l > 0.5)
+    }
+
+    @Test func theLayersTakeTheColourTheTipAndTheCheeks() {
+        let page = MascotPage()
+        func shapes(_ layer: CALayer) -> [CAShapeLayer] {
+            (layer as? CAShapeLayer).map { [$0] } ?? [] + (layer.sublayers ?? []).flatMap(shapes)
+        }
+        func filled(_ rgb: RGB) -> [CAShapeLayer] { shapes(page.root).filter { $0.fillColor == rgb.cg() } }
+        let arm = RGB(0x8f7df5), cheek = RGB(0xff8cb6)
+        #expect(filled(arm).count == 2 && filled(cheek).allSatisfy { !$0.isHidden })
+        #expect(shapes(page.root).contains { $0.path == MascotArt.star })
+        page.apply(look("#48d3c7", tip: "heart", cheeks: false))
+        #expect(filled(arm).isEmpty && filled(MascotLook(colour: RGB(0x48d3c7)).recolour(arm)).count == 2)
+        #expect(filled(cheek).count == 2 && filled(cheek).allSatisfy(\.isHidden))     // pink still, and not shown
+        #expect(shapes(page.root).contains { $0.path == MascotArt.tipHeart })
+        #expect(!shapes(page.root).contains { $0.path == MascotArt.star })
+        page.apply(look())
+        #expect(filled(arm).count == 2 && filled(cheek).allSatisfy { !$0.isHidden })
+    }
+
+    @Test func aProblemLooksTheSameInEveryColour() {
+        let page = MascotPage(), plain = MascotPage()
+        page.apply(look("#72d288"))
+        for one in [page, plain] { one.apply(["state": "listening", "alarm": "No answer."]) }
+        func fills(_ layer: CALayer) -> [CGColor] {
+            ((layer as? CAShapeLayer)?.fillColor.map { [$0] } ?? []) + (layer.sublayers ?? []).flatMap(fills)
+        }
+        #expect(fills(page.root) == fills(plain.root))
+    }
+
+    private func near(_ a: RGB, _ b: RGB) -> Bool { abs(a.r - b.r) + abs(a.g - b.g) + abs(a.b - b.b) < 0.01 }
+
     /// Development: NOVA_MASCOT_SHOTS=/some/folder writes the pictures there.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["NOVA_MASCOT_SHOTS"] != nil))
     func drawsThePictures() throws {

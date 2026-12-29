@@ -100,6 +100,9 @@ def _arrange(su, name: str) -> str:
                                "listening": name in ("voice-learning", "voice-test", "voice-again"), **page}
         su.voice = lambda do, fn=type(su).voice: fn(SimpleNamespace(fake=False, nova=su.nova, permission_cards=su.permission_cards), do)
         return ""
+    if name == "look":
+        at("look", choices=dict(base))
+        return ""
     if name == "ready":
         job.state, job.done = "done", job.total
     at("ready", choices=dict(base))
@@ -130,6 +133,7 @@ SCENES = [   # (name, caption)
     ("voice-learned", "8c. It was you. Learned."),
     ("voice-again", "8d. The test failed: learned once more, from the start."),
     ("voice-failed", "8e. It failed twice: skipped, nothing kept, and a ready report if you want to send one."),
+    ("look", "8f. Optional: the mascot's colour, antenna tip and cheeks, shown as you pick them."),
     ("ready-wait", "9. Nova tries out every part of itself, and waits for the download when it is not done yet."),
     ("ready", "9a. Everything works. Start Talking: Nova speaks first, and the rest of the setup is a conversation."),
 ]

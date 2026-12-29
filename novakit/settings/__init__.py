@@ -368,6 +368,8 @@ SETTINGS_TOOLS: list[dict] = [
             "covers a whole job. safety.remember_yes: a routine step they said yes to once runs next time without asking. Key "
             "'safety.ask_again' makes Nova ask again: value part of the step (app, site, button), 'all', or empty to "
             "list what they said yes to. "
+            "mascot.* is how the mascot on screen looks: colour (violet, blue, teal, green, pink, orange or #rrggbb), "
+            "tip (star, heart, dot or none) and cheeks (on or off). "
             "decider.* is the local decision model on this Mac (\"turn the local decider off\": decider.intent and "
             "decider.steps off). decider.steps lets it do simple one-step requests by itself. "
             "decider.intent is the quick local check of short speech (stop, yes, no, "

@@ -229,6 +229,10 @@ class Overlay(Child):
         """The feeling on the mascot's face (happy, sad, ...); "" for none."""
         self._push({"feel": str(name or "")})
 
+    def look(self, look: dict) -> None:
+        """How the mascot looks: {colour, tip, cheeks} (settings/drawing.py mascot_look)."""
+        self._push({"look": look})
+
     def caption(self, text: str) -> None:
         """Short line under the mascot (auto-hides). Empty string hides it."""
         self._push({"caption": fit(text, 60)})

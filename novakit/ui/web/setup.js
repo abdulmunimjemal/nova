@@ -86,10 +86,87 @@
     try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) { /* fine */ }
   }
 
+  // ------------------------------------------------------------------ the mascot's look
+  // The same recolouring as the app's (macapp/Sources/NovaApp/Panel/MascotLook.swift): the hue turns from violet's
+  // to the chosen colour's, saturation follows, and lightness moves so violet lands on the chosen colour while
+  // black stays black and white stays white. The page draws the mascot in violet.
+  const VIOLET = '#9d8cfb';
+  const TIPS = [['star', 'Star'], ['heart', 'Heart'], ['dot', 'Dot'], ['none', 'None']];
+  const TIP_PATHS = {
+    star: 'M36 4.2c.5 2.2.9 2.6 3.2 3.2-2.3.5-2.7.9-3.2 3.2-.5-2.3-.9-2.7-3.2-3.2 2.3-.6 2.7-1 3.2-3.2Z',
+    heart: 'M36 10.6C34.3 9.3 32.9 8.1 32.9 6.8C32.9 4.9 35.3 4.6 36 6.2C36.7 4.6 39.1 4.9 39.1 6.8C39.1 8.1 37.7 9.3 36 10.6Z',
+    dot: 'M36 5.2a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 1 0 0-4.4Z',
+    none: '',
+  };
+  // Everything of the drawing that follows the colour; cheeks, the tip and its light stay as they are.
+  const THEMED = [['#sBody stop', 'stop-color'], ['.m-antenna', 'stroke'], ['.m-hand', 'stroke'], ['.m-eyes', 'fill'],
+    ['.m-happy', 'stroke'], ['.m-worry', 'stroke'], ['.m-mouth', 'stroke'], ['.m-grin', 'fill'], ['.m-frown', 'stroke']];
+  function hsl(hex) {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const hi = Math.max(r, g, b), lo = Math.min(r, g, b), d = hi - lo, l = (hi + lo) / 2;
+    if (!d) return [0, 0, l];
+    const h = hi === r ? (g - b) / d : hi === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, d / (1 - Math.abs(2 * l - 1)), l];
+  }
+  function hex(h, s, l) {
+    const a = s * Math.min(l, 1 - l);
+    return '#' + [0, 8, 4].map((n) => {
+      const k = (n + h / 30) % 12;
+      return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0');
+    }).join('');
+  }
+  function recolour(colour, to) {
+    if (to === VIOLET) return colour;
+    const [h, s, l] = hsl(colour), [bh, bs, bl] = hsl(VIOLET), [th, ts, tl] = hsl(to);
+    const aim = Math.min(Math.max(tl, 0.55), 0.8);       // the dark face stays readable on any body
+    return hex((h + th - bh + 360) % 360, Math.min(1, s * ts / bs), l <= bl ? l * aim / bl : aim + (l - bl) * (1 - aim) / (1 - bl));
+  }
+  const hexOf = (look, name) => (look.colours.find((c) => c.id === name) || {}).hex || name;
+  function paintMascot() {
+    const look = S.look || (S.v && S.v.look);
+    if (!look) return;
+    const m = $('mascot');
+    // A problem looks the same in every colour: the red is made from violet.
+    const to = m.classList.contains('alarm') ? VIOLET : hexOf(look, look.colour);
+    for (const [selector, attr] of THEMED) {
+      for (const el of m.querySelectorAll(selector)) {
+        const key = 'was' + attr.replace('-', '');
+        el.dataset[key] = el.dataset[key] || el.getAttribute(attr);
+        el.setAttribute(attr, recolour(el.dataset[key], to));
+      }
+    }
+    m.querySelector('svg').style.setProperty('--shadow', recolour('#6250de', to));
+    m.querySelector('.m-star').setAttribute('d', TIP_PATHS[look.tip]);
+    m.querySelector('.m-glow').style.display = look.tip === 'none' ? 'none' : '';
+    for (const c of m.querySelectorAll('.m-cheek')) c.style.display = look.cheeks ? '' : 'none';
+    m.dataset.tip = look.tip;
+  }
+
+  function lookPicker(v) {
+    const look = S.look || (S.look = { ...v.look });
+    const pick = (change) => { Object.assign(look, change); show(S.v); };
+    const named = look.colours.some((c) => c.id === look.colour);
+    const swatch = (on, colour, label, onclick) => h('button', { class: 'su-swatch' + (on ? ' on' : ''), type: 'button', role: 'radio',
+      'aria-checked': on ? 'true' : 'false', 'aria-label': label, title: label, style: `--c:${colour}`, onclick });
+    const own = h('input', { type: 'color', value: hexOf(look, look.colour), 'aria-label': 'Your own colour', title: 'Your own colour',
+      oninput: (e) => { look.colour = e.target.value; paintMascot(); }, onchange: () => show(S.v) });
+    const row = (title, control) => h('div', { class: 'su-item' }, h('div', { class: 'grow' }, h('b', { text: title })), control);
+    return h('div', { class: 'su-items su-look' },
+      row('Colour', h('div', { class: 'su-swatches', role: 'radiogroup', 'aria-label': 'Colour' },
+        look.colours.map((c) => swatch(look.colour === c.id, c.hex, c.name, () => pick({ colour: c.id }))),
+        h('label', { class: 'su-swatch own' + (named ? '' : ' on'), style: named ? null : `--c:${look.colour}` }, own))),
+      row('Antenna tip', h('div', { class: 'su-tips', role: 'radiogroup', 'aria-label': 'Antenna tip' },
+        TIPS.map(([id, name]) => h('button', { class: 'su-tip' + (look.tip === id ? ' on' : ''), type: 'button', role: 'radio',
+          'aria-checked': look.tip === id ? 'true' : 'false', text: name, onclick: () => pick({ tip: id }) })))),
+      row('Pink cheeks', h('button', { class: 'switch' + (look.cheeks ? ' on' : ''), type: 'button', role: 'switch',
+        'aria-checked': look.cheeks ? 'true' : 'false', 'aria-label': 'Pink cheeks', onclick: () => pick({ cheeks: !look.cheeks }) })));
+  }
+
   // ------------------------------------------------------------------ mascot
   function mascot(mood, say, red) {
     const m = $('mascot');
     m.className = 'su-mascot ' + (mood || '');
+    paintMascot();
     const b = $('bubble');
     b.textContent = say || '';
     b.classList.toggle('show', !!say);
@@ -377,6 +454,15 @@
         mood: p.all_ok ? 'happy' : 'nod', say: p.all_ok ? 'All set here.' : 'One switch each.', body: rows,
         primary: ['Continue', () => act('next')] };
     },
+    look(v) {
+      const keep = () => {
+        const look = { ...(S.look || v.look) };
+        act('next', { look: { colour: look.colour, tip: look.tip, cheeks: look.cheeks } });
+      };
+      return { title: 'Make Nova yours', sub: 'Pick how she looks on your screen. You can change this any time in Settings, or just ask her.',
+        mood: 'nod', say: 'How do I look?', body: lookPicker(v), primary: ['Continue', keep],
+        skip: v.look.is_default ? 'Skip, keep the default' : 'Skip, keep it as it is' };
+    },
     ready(v) {
       const r = v.ready, d = r.download || {}, bad = r.items.find((i) => i.state === 'bad');
       if (!r.ok) startPoll();
@@ -458,6 +544,8 @@
   // ------------------------------------------------------------------ render
   function show(v, moved) {
     const prev = S.v && S.v.step;
+    if (v.step !== 'look') S.look = null;               // picks not kept are forgotten
+    $('card').dataset.step = v.step;
     S.v = v;
     $('sample').hidden = !v.sample;
     $('sound').classList.toggle('muted', v.sound === false);
@@ -475,7 +563,7 @@
     nav.replaceChildren(...[
       v.can_back ? h('button', { class: 'su-link', type: 'button', text: 'Back', onclick: () => act('back') }) : null,
       h('span', { class: 'grow' }),
-      v.can_skip && !st.noskip ? h('button', { class: 'su-link', type: 'button', text: 'Skip for now', onclick: () => act('skip') }) : null,
+      v.can_skip && !st.noskip ? h('button', { class: 'su-link', type: 'button', text: st.skip || 'Skip for now', onclick: () => act('skip') }) : null,
       btn(st.primary[0], st.primary[1], 'su-btn', { disabled: st.primary[2] ? true : null })].filter(Boolean));
     if (v.step !== prev || moved) {
       mascot(st.mood, st.say, st.red);

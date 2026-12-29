@@ -16,6 +16,7 @@ from novakit.integrations import delegate, mcp_server  # other agents use Nova's
 from novakit.integrations import service_accounts  # what the user connected to programs of theirs
 from novakit.platform.mac.notify import notify
 from novakit.speech.gate import Say, SayKind
+from novakit.settings import drawing as drawing_settings
 from novakit.ui import companion_wiring
 from novakit.app import notice_wiring
 from novakit.ui.overlay_state import NullOverlay, StateTap
@@ -41,6 +42,13 @@ def setup_overlay(nova) -> None:
     nova.ui_state = "sleeping"
     nova.overlay = StateTap(nova.overlay, nova._publish_state)
     nova.overlay.state("sleeping")
+
+def follow_look(overlay, settings) -> None:
+    """The mascot gets its look now, and again whenever a mascot setting changes, by voice or in a window."""
+    def send(snap):
+        overlay.look(drawing_settings.mascot_look(snap))
+    send(settings.snapshot())
+    settings.subscribe("mascot", send)
 
 def setup_keyboard_layout(nova) -> None:
     """The keyboard layout is read on the main thread only (Text Input Sources)."""

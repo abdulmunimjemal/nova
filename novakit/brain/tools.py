@@ -374,7 +374,8 @@ declare(schema("copy_region", "Copy part of the screen to the clipboard as a pic
      {"x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"}},
      ["x", "y", "w", "h"], strict=False), _wired("copy_region"), "act")
 declare(schema("guide", "Teach instead of doing: when the user asks 'show me how to', 'teach me', 'walk me through' or 'where "
-     "is', call see first, then plan steps using ids from that view only (call guide right away; ids expire). Nova "
+     "is'. Never for something they asked you to do: then do it yourself with act, even when it is hard or failed "
+     "once. Call see first, then plan steps using ids from that view only (call guide right away; ids expire). Nova "
      "boxes each control on screen, says the line, waits until the user does it, then moves on; you never act. "
      "Each step: say is one short spoken line; expect click (they click it), type (they type into it; text is what "
      "to type if known) or any (a key or click, for keyboard shortcuts; id may be omitted). Controls that appear "

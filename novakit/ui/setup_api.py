@@ -38,6 +38,7 @@ from novakit.setup import flow as setup_flow
 from novakit.setup import models as models_mod
 from novakit.core import user as user_profile
 from novakit import settings as settings_mod
+from novakit.ui import panels
 from novakit.brain.providers import keydoctor
 from novakit.brain.providers import keys
 from novakit.setup import doctor
@@ -71,6 +72,8 @@ def report_url(title: str, facts: dict) -> str:
 
 
 
+
+LOOK = ("colour", "tip", "cheeks")     # the mascot.* settings the look step saves
 
 class Setup(SetupKeys):
     """Setup for one window server. `backend` is ui.backend.Backend (fake or real)."""
@@ -183,7 +186,7 @@ class Setup(SetupKeys):
         s = self.store().setup()
         keys = dict(s.get("keys") or {})
         out.update({"sample": self.fake, "choices": c, "consent": f["consent"], "mascot": dict(self.mascot),
-                    "sound": s.get("sound", True)})
+                    "sound": s.get("sound", True), "look": self.look()})
         step = flow.step
         if step == "provider":
             out["providers"] = [{"id": k, "name": models_mod.PROVIDERS[k]["name"], "line": models_mod.PROVIDERS[k]["line"]}
@@ -225,6 +228,13 @@ class Setup(SetupKeys):
             out["ready"] = self.ready()
             out["talk_key"] = self.talk_key()
         return out
+
+    def look(self) -> dict:
+        """The mascot's look as chosen so far, with the colours to pick from: every step draws the mascot in it."""
+        settings = self._prefs()
+        chosen = settings["mascot"]
+        return {**{k: chosen[k] for k in LOOK}, "colours": panels.swatches(),
+                "is_default": all(chosen[k] == settings_mod.DEFAULTS["mascot"][k] for k in LOOK)}
 
     def _have_key(self, vendor: str) -> bool:
         """A key of this company is in the Keychain already."""
@@ -270,6 +280,8 @@ class Setup(SetupKeys):
             f, step = self.facts(), flow.step
             if action == "next" and flow.step == "name" and "name" in body:
                 self._save_name(body.get("name"))
+            if action == "next" and flow.step == "look" and isinstance(body.get("look"), dict):
+                self._save_look(body["look"])
             ok = {"next": lambda: flow.next(f), "back": lambda: flow.back(f), "skip": lambda: flow.skip(f),
                   "go": lambda: flow.go(str(body.get("step") or ""), f),
                   "finish": lambda: flow.next(f) if flow.step == "ready" else False}[action]()
@@ -298,6 +310,11 @@ class Setup(SetupKeys):
             raise BadRequest("That doesn't look like a name. Try just your first name.")
         self._apply({"user.name": name})
 
+    def _save_look(self, look: dict) -> None:
+        why = self._apply({f"mascot.{k}": look[k] for k in LOOK if k in look})
+        if why:
+            raise BadRequest(why)
+
     def _choose(self, body: dict) -> dict:
         if "name" in body:
             self._save_name(body["name"])
@@ -316,10 +333,12 @@ class Setup(SetupKeys):
         self.store().update(choices=c)
         return self.view()
 
-    def _apply(self, patch: dict) -> None:
-        """Write settings: the throwaway copy in sample mode, the real settings otherwise."""
-        if not self.b.save_settings(self.b._prefs_store(), patch):
+    def _apply(self, patch: dict) -> str:
+        """Write settings: the throwaway copy in sample mode, the real settings otherwise. "" or why not."""
+        why = self.b.save_settings(self.b._prefs_store(), patch)
+        if not why:
             self.b.bump("settings")
+        return why
 
 
     # -- the user's voice ----------------------------------------------------------------------------------------

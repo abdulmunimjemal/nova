@@ -9,6 +9,7 @@ from novakit.speech.gate import Say, SayKind
 from novakit.core.types import Origin, Turn
 from novakit.assistant import proactive
 from novakit.hands import act_result
+from novakit.hands import appnames
 from novakit.hands import computer
 from novakit.hands.displays import image_block, smaller_jpeg
 from novakit.app import instant
@@ -65,6 +66,13 @@ def _question_up(app: str, wait_s: float = 0.35, elements=None) -> bool:
     return any(e.get("layer") in ("sheet", "dialog") for e in els)
 
 
+
+
+def spoken_name(what: str) -> str:
+    """A control as a person says it: "On the screen: Button '\u200eMy notes (You)'" -> "My notes (You)". Never the
+    role, the quotes or invisible format marks."""
+    m = re.search(r"""(['"])(.*)\1""", what.split(": ", 1)[-1])
+    return appnames.plain(m.group(2) if m else what.split(": ", 1)[-1])
 
 class CommandsMixin:
     """Nova: quick steps and scheduled requests."""
@@ -373,7 +381,7 @@ class CommandsMixin:
     def show_control(self, cid: str, query: str) -> bool:
         """Point at a control instead of using it (they asked where it is or how): guide mode draws it, says its name
         and waits for their click. Nothing is clicked. False: the model takes the request."""
-        name = str((self._picked or {}).get("what") or "").split(": ", 1)[-1]
+        name = spoken_name(str((self._picked or {}).get("what") or ""))
         try:
             out = self.brain.run_guide({"action": "start", "done_say": "", "quiet": True,
                                         "steps": [{"id": cid, "say": name or "Here.", "label": name, "expect": "click"}]})

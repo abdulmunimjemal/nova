@@ -152,6 +152,7 @@ nonisolated struct Prefs: Decodable, Equatable, Sendable {
     struct Group: Decodable, Identifiable, Equatable, Sendable {
         var id: String; var title: String; var about: String; var items: [Item]
     }
+    struct Swatch: Decodable, Identifiable, Equatable, Sendable { var id: String; var name: String; var hex: String }
     struct Item: Decodable, Identifiable, Equatable, Sendable {
         var key: String
         var label: String
@@ -163,6 +164,8 @@ nonisolated struct Prefs: Decodable, Equatable, Sendable {
         var max: Double?
         var step: Double?
         var display: String?
+        /// The named colours of a "colour" setting.
+        var swatches: [Swatch]?
         var id: String { key }
     }
     var groups: [Group]

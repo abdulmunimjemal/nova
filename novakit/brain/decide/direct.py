@@ -134,7 +134,8 @@ def pick(answers: dict[str, dict[str, float]], opts: dict[str, tuple], limit: fl
     now = list(answers["when"].values())[1] < LATER_P
     show = list(answers["how"].values())[1] if "how" in answers else 0.0
     if show >= SHOW_P:                       # shown, never done: a control on the screen is pointed at, the rest is the model's
-        do_it = ("show", opts[best][1]) if opts[best][0] == "click" and mine >= SHOW_SHARE and now else None
+        # As sure as a step that is done: a guess shown on the screen puts Nova in guide mode, where nothing is done.
+        do_it = ("show", opts[best][1]) if opts[best][0] == "click" and mine >= SHOW_SHARE and over > 0 and now else None
     else:
         do_it = opts[best] if over > 0 and now else None
     return {"do": do_it, "best": opts[best], "what": best, "sure": round(sure, 2), "over": round(over, 2),

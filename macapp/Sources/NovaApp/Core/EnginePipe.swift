@@ -5,6 +5,8 @@ import Foundation
 nonisolated enum EnginePipe {
     enum Line: Equatable, Sendable {
         case mood(Mood), level(Double), caption(String), alarm(String), mode(active: Bool), show, quit
+        /// How the mascot is to look (MascotLook).
+        case look(JSONValue)
         /// A feeling by name; empty clears it.
         case feel(String)
         /// The loudness of a piece of Nova's voice: it starts `start` seconds from now, one value every `every`.
@@ -21,6 +23,7 @@ nonisolated enum EnginePipe {
            case .array(let values)? = talk["levels"] {
             out.append(.talk(start: start, every: every, levels: values.compactMap(\.number)))
         }
+        if let look = line["look"] { out.append(.look(look)) }
         if let name = line["feel"]?.string { out.append(.feel(name)) }
         if let text = line["caption"]?.string { out.append(.caption(text)) }
         if let text = line["alarm"]?.string { out.append(.alarm(text)) }

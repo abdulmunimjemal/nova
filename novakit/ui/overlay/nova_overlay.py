@@ -11,6 +11,9 @@ stdin, one object per line, any subset of keys:
     {"show": true}             end a "Hide for an hour" snooze early
     {"quit": true}
 
+The native app, which speaks the same lines (novakit/ui/native.py), also takes "talk", "feel" and "look"
+({"colour": "#rrggbb", "tip": "star", "cheeks": true}); this page ignores them.
+
 Malformed lines are ignored. The process exits when stdin closes.
 
 The window is click-through except over the character itself. The user can

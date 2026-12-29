@@ -21,6 +21,7 @@ class Nova(hear.HearMixin, speak.SpeakMixin, decide.DecideMixin, act.ActMixin, r
         self._t0 = time.perf_counter()
         act.setup_overlay(self)
         hear.setup_ears(self)
+        act.follow_look(self.overlay, self._settings())     # once the settings exist
         speak.setup_voice(self)
         decide.setup_brain(self)
         act.setup_keyboard_layout(self)           # macOS main thread only

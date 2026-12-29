@@ -176,6 +176,18 @@ def test_asked_where_a_control_is_it_is_shown_and_never_clicked(tmp_path):
     assert not [r for r in n.ran if r[0] == "act"]
 
 
+def test_a_guess_is_never_shown():
+    """Showing needs the sureness doing needs: a guessed control boxed on the screen puts Nova in guide mode, where it
+    can no longer do what was asked (it once boxed a chat for "attach this file to my notes")."""
+    opts, sure = asked_to_show("On the screen: " + local.short_line({"id": "e7", "role": "button", "title": "Export"}))
+    assert direct.pick(sure, opts, limit=99)["do"] is None
+
+
+def test_a_shown_control_is_said_in_plain_words():
+    assert commands.spoken_name("On the screen: Button '\u200eMy notes (You)'") == "My notes (You)"
+    assert commands.spoken_name('On the screen: Link "Settings" disabled') == "Settings"
+
+
 def test_asked_how_to_do_something_that_is_not_a_control_on_screen_the_model_takes_it():
     opts, sure = asked_to_show("Undo")
     assert direct.pick(sure, opts)["do"] is None
