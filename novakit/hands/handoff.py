@@ -94,6 +94,10 @@ class Handoff:
                         "at": self.clock(), "bundle": str((state or {}).get("bundle") or ""),
                         "title": str((state or {}).get("title") or ""), "armed": holds_secret(state)}
 
+    def expired(self) -> bool:
+        """They did not come back in time, whatever else was said or happened."""
+        return bool(self.pending) and self.clock() - self.pending["at"] > self.patience
+
     def holds(self, task: int | None) -> bool:
         """The task is waiting for the user (its run ended without it being done)."""
         return bool(self.pending) and (task is None or self.pending["task"] in (None, task))
@@ -105,10 +109,10 @@ class Handoff:
         p = self.pending
         if not p:
             return ""
+        if self.expired():
+            return "timeout"
         if int(turn) > p["turn"]:
             return "spoke"
-        if self.clock() - p["at"] > self.patience:
-            return "timeout"
         state = state or {}
         need = p["need"]
         if need.bundle:                                       # a system prompt: gone when it is no longer in front

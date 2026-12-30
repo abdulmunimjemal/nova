@@ -59,7 +59,6 @@ INTENT = {
              ["Stop", "Yes", "No", "Go to sleep", "A command", "A question", "Not meant for Nova"]),
     "who": ("Who are the words for?", ["Nova, the voice assistant", "Somebody else or nobody"]),
 }
-CACHE_BYTES = 256 * 1024**2                 # what MLX may keep between questions
 
 
 def installed(folder: Path | None = None) -> bool:
@@ -116,7 +115,6 @@ def load(folder: str):
     m.load_weights(list(weights.items()), strict=True)
     m.eval()
     mx.eval(m.parameters())
-    mx.set_cache_limit(CACHE_BYTES)
     names = json.loads((at / "tokenizer_config.json").read_text())
     tok = PreTrainedTokenizerFast(tokenizer_file=str(at / "tokenizer.json"),
                                   **{k: names[k] for k in ("bos_token", "eos_token", "pad_token") if isinstance(names.get(k), str)})

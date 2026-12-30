@@ -42,6 +42,9 @@ class SafetyGlueMixin:
     # -------------------------------------------------------- approvals: one spoken yes per action
     def note_user_turn(self, text, yes=False):
         """A real user utterance: counted, and kept with its meaning (a yes to Nova's question or not)."""
+        end_guide = getattr(self, "end_guide", None)
+        if end_guide is not None:
+            end_guide()
         self.user_turns += 1
         self.said = (self.said + [(self.user_turns, str(text or ""), time.time(), bool(yes))])[-6:]
         if self.approvals is not None:
@@ -73,6 +76,23 @@ class SafetyGlueMixin:
         if self.approvals is not None and self.approvals.pending:
             self.approvals.drop()
             log(f"  (dropped the action waiting for a yes{': ' + why if why else ''})")
+
+    def end_waits(self, why=""):
+        """A stop or a sleep they asked for: the yes, the go-ahead, the guide, the task paused for the user and the draft
+        Nova just asked about all end."""
+        self.drop_approval(why)
+        end_guide = getattr(self, "end_guide", None)
+        if end_guide is not None:
+            end_guide()
+        handoff = getattr(self, "handoff", None)
+        if handoff is not None:
+            if handoff.pending:
+                log(f"  (no longer waiting for them: {why})")
+                handoff.end(resume=False)
+            handoff.resumed = None
+        drafts = getattr(self, "pending_drafts", None) or {}
+        for draft in [d for d, turn in drafts.items() if turn >= self.user_turns]:
+            del drafts[draft]
 
     def task_words(self):
         """The user's words for the task: the last thing they said that is not just a yes."""

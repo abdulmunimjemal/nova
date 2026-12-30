@@ -10,7 +10,7 @@ import re
 from typing import Iterator
 
 from .http import ProviderError, safe_error_text, sse_json
-from .wire import SearchOff, data_url, prefix_key, result_text, schema_clean, search_source, system_text
+from .wire import SearchOff, data_url, prefix_key, result_text, schema_clean, search_source, system_text, tool_args
 from .wire import with_search_fallback
 
 
@@ -200,12 +200,8 @@ class Responses:
                         order.append(iid)
                     c["name"] = item.get("name") or c["name"]
                     c["arguments"] = item.get("arguments") or c["arguments"]
-                    try:
-                        args = json.loads(c["arguments"]) if c["arguments"].strip() else {}
-                    except json.JSONDecodeError:
-                        args = {}
                     c["sent"] = True
-                    yield ("tool", c["call_id"], c["name"], args if isinstance(args, dict) else {})
+                    yield ("tool", c["call_id"], c["name"], tool_args(c["arguments"]))
             elif kind == "response.completed":
                 usage = (event.get("response") or {}).get("usage") or {}
                 yield usage_event(usage)

@@ -68,7 +68,6 @@ body.tall .su-main { padding-bottom: 0; }
   border-radius: 9px; text-decoration: none; }
 .su-link:hover { background: var(--accent-soft); }
 .su-link.small { font-size: 12.5px; padding: 4px 6px; }
-.su-link.inline { padding: 2px 4px; margin-left: -4px; }
 
 /* choice cards */
 .su-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -87,22 +86,26 @@ body.tall .su-main { padding-bottom: 0; }
 .su-choice.on .tick { display: grid; }
 .su-choice .tick svg { width: 13px; height: 13px; }
 
+/* once one is picked the cards shrink to a row each, so what connects it fits below */
+.su-grid.compact .su-choice { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; }
+.su-grid.compact .su-choice-head { margin: 0; }
+.su-grid.compact .su-choice small { display: none; }
+.su-grid.compact .su-choice b { font-size: 14px; }
+.su-grid.compact .su-choice .tick { top: 50%; transform: translateY(-50%); }
+.su-connect { margin-top: 16px; }
+.su-more-rows { margin-top: 12px; }
+
 /* company marks: a neutral tile, the company's own logo inside */
 .su-mark { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none;
   background: #fff; box-shadow: 0 0 0 0.5px rgba(29, 27, 43, 0.16), 0 1px 2px rgba(29, 27, 43, 0.06); }
 .su-mark img { width: 20px; height: 20px; display: block; }
 .su-mark.sm { width: 26px; height: 26px; border-radius: 7px; }
 .su-mark.sm img { width: 15px; height: 15px; }
-.su-mark.blank { background: var(--fill); box-shadow: none; }
 .su-mark.letter { background: var(--fill); box-shadow: none; color: var(--ink-2); font: 600 13px/1 var(--font); }
-.su-mark.glyph { background: var(--fill); box-shadow: none; color: var(--ink-2); }
-.su-mark.glyph svg { width: 20px; height: 20px; }
-.su-mark.glyph.lg { width: 52px; height: 52px; border-radius: 14px; margin: 0 auto 12px; color: var(--accent-ink); background: var(--accent-soft); }
-.su-mark.glyph.lg svg { width: 26px; height: 26px; }
 @media (prefers-color-scheme: dark) {
   .su-mark { background: rgba(255, 255, 255, 0.07); box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12); }
   .su-mark.mono img { filter: invert(1) brightness(1.6); }
-  .su-mark.blank, .su-mark.glyph, .su-mark.letter { background: var(--fill); box-shadow: none; }
+  .su-mark.letter { background: var(--fill); box-shadow: none; }
 }
 
 /* tags and notes */
@@ -306,6 +309,16 @@ body.shot *, body.shot *::before { transition: none !important; }
 .su-card[data-step="look"] .su-hero:has(.su-mascot.avatar) .su-bubble { display: none; }
 .av-eye { transform-box: fill-box; transform-origin: center; animation: blink 5.5s infinite; }
 .su-style { justify-content: center; }
+.su-voices { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; }
+.su-voice { display: flex; align-items: center; gap: 8px; border: 0; border-radius: 12px; padding: 9px 10px; background: var(--fill);
+  color: var(--ink-2); font: inherit; text-align: left; cursor: pointer; }
+.su-voice.on { box-shadow: 0 0 0 2px var(--accent); background: var(--accent-soft); color: var(--ink); }
+.su-voice b { display: block; font-size: 13.5px; font-weight: 600; }
+.su-voice small { display: block; font-size: 11.5px; color: var(--ink-3); }
+.su-voice .play { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--surface); color: var(--accent-ink); }
+.su-voice .play svg { width: 13px; height: 13px; }
+.su-look p.su-note { margin: 0; justify-content: center; }
+@media (max-width: 620px) { .su-voices { grid-template-columns: 1fr 1fr; } }
 .su-style .su-tip { min-width: 110px; padding: 7px 14px; }
 .su-tabs { gap: 6px; }
 .su-slot { flex-direction: column; align-items: flex-start; text-align: left; gap: 8px; }

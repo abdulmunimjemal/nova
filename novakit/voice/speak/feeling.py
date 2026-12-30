@@ -28,6 +28,10 @@ OPTIONS = {                       # the words the model reads -> the face (macap
 SURE = 0.5                        # below this the face stays plain (bench/feelings_bench.py, 29 Dec: 30 of 34 right, 3 wrong shown)
 WAIT_S = 2.0                      # how long a late answer may still be shown
 HOLD_S = 3.0                      # a feeling stays at least this long before another one replaces it
+# How each feeling colours the voice: (speed, pitch in semitones, loudness). Gentle on purpose: a tone, not acting.
+TONES = {"happy": (1.04, 0.8, 1.0), "laughing": (1.06, 1.2, 1.0), "surprised": (1.05, 1.5, 1.0),
+         "curious": (1.02, 0.6, 1.0), "proud": (1.0, 0.4, 1.0), "loving": (0.96, 0.3, 0.9),
+         "sorry": (0.96, -0.5, 0.88), "sad": (0.93, -1.0, 0.85)}
 
 
 def situation(line: str, asked: str = "") -> str:
@@ -64,6 +68,14 @@ class Feelings:
             a = None
         if a is not None:
             self._asks[line] = a
+
+    def tone(self, line: str) -> tuple[float, float, float] | None:
+        """The voice's tone for the line if the model has already picked its feeling; None (plain) otherwise. Never
+        waits: the first line of a reply is made before its feeling is known, and plays plain."""
+        a = self._asks.get(line)
+        if a is None or not getattr(a, "done", None) or not a.done.is_set():
+            return None
+        return TONES.get(pick(a.result))
 
     def show(self, line: str, starts_in: float) -> None:
         """Change the face when the line starts to play, if the model picked a feeling and the last one had its time."""

@@ -7,6 +7,7 @@ import threading
 import time
 from collections import deque
 import numpy as np
+from novakit.core import telemetry
 from novakit.core.log import log
 from novakit.platform import mic_users
 from novakit.platform.mac.notify import notify
@@ -28,10 +29,6 @@ try:
     from novakit.voice.listen.voiceid import VoiceID
 except Exception:
     VoiceID = None
-try:
-    from novakit.ui import control as ui_control
-except Exception:
-    ui_control = None
 
 
 def setup_ears(nova) -> None:
@@ -172,6 +169,9 @@ class HearMixin:
     def _on_call_start(self, app: str, sure: bool = True):
         """A call: Nova is called by its name or the talk key only, and silent. Its microphone: novakit/voice/listen/mic_turn.py."""
         self.call_app = app
+        session = getattr(self, "live_session", None)
+        if session is not None:
+            session.stop("a call started")
         if self.listen_mode.active:
             self._mode_before_call = listen_mode.ACTIVE
             self.listen_mode.set(listen_mode.PASSIVE, f"in a call on {app}", source="meeting")
@@ -190,7 +190,9 @@ class HearMixin:
         if getattr(self, "meetings", None) is not None:
             self.meetings.call_ended()
         if self._mode_before_call == listen_mode.ACTIVE and not self.listen_mode.active:
+            quiet = self.quiet_until       # back to how it listened; a silence asked for in the call stays
             self.listen_mode.set(listen_mode.ACTIVE, "the call ended", source="meeting")
+            self.quiet_until = quiet
         self._mode_before_call = None
         self._publish_state(self.ui_state)
 
@@ -199,6 +201,7 @@ class HearMixin:
         mascot red until speech works again, never a silent drop."""
         msg = speech_engines.failure_message(self.ears.name, e)
         log(f"  [speech error] {speech_engines.failure_reason(e)}")
+        telemetry.error("speech", e)
         self.problem("speech", msg)
         if awake:
             self.outbox.offer(Say(msg, SayKind.PROBLEM))
@@ -288,8 +291,8 @@ class HearMixin:
     def _meeting_key(self, slot: str):
         """A meeting shortcut: what do I say, catch me up, or show and hide the meeting window."""
         if slot == "meeting_panel":
-            threading.Thread(target=ui_control.send, daemon=True,
-                             args=({"cmd": "meeting_panel"}, ui_control.menubar_socket_path(), 0.5)).start()
+            threading.Thread(target=control.send, daemon=True,
+                             args=({"cmd": "meeting_panel"}, control.menubar_socket_path(), 0.5)).start()
         elif self.meetings is not None:
             self.meetings.help("say" if slot == "meeting_say" else "catch_up")
     def _approval_token(self):
@@ -355,11 +358,18 @@ class HearMixin:
             self.overlay.mode(mode)
         except Exception:
             pass
-        if mode == listen_mode.ACTIVE:
+        if mode == listen_mode.ACTIVE and not getattr(self, "paused", False):
+            self.called()                  # asked to listen: a sleep or a silence they asked for before is over
+            self.quiet_until = 0.0
             self.awake_until = max(self.awake_until, time.time() + self.follow_up_s())
             self.listener.show_level = True
             if self.ui_state in ("sleeping", "waking"):
                 self.overlay.state("listening")
+        elif mode == listen_mode.PASSIVE:  # only when called: from now, not after the window
+            self.awake_until = 0
+            self.listener.show_level = False
+            if self.ui_state == "listening":
+                self.overlay.state("sleeping")
         self._publish_state(self.ui_state)
 
     def _hotkey_open(self):
@@ -391,8 +401,10 @@ class HearMixin:
         log(f"  [{'Return' if yes else 'Esc'} key: {text}]")
         done = threading.Event()
         done.set()
-        self.events.put(("speech", np.zeros(MIC_RATE // 10, dtype=np.float32), False,
-                         {"done": done, "text": text, "ptt": True, "typed": True}))
+        ev = ("speech", np.zeros(MIC_RATE // 10, dtype=np.float32), False,
+              {"done": done, "text": text, "ptt": True, "typed": True, "answer": yes})
+        # A question asked while the task still runs: the answer goes to the task, not behind it.
+        (self.side_q if getattr(self, "busy", False) and self._question_waiting() else self.events).put(ev)
     def follow_up_s(self) -> float:
         """How long Nova keeps listening without its name after the last exchange (setting stay_awake_min).
         In a call: none, so what is said on the call is never taken as a request without the name or the key."""
@@ -409,9 +421,14 @@ class HearMixin:
     def models_in_use(self) -> bool:
         """Nothing may be unloaded now: another app records from the microphone, a call or meeting is on, Nova speaks or
         works, or the owner is talking."""
-        own, meetings = self.own_pids(), getattr(self, "meetings", None)
-        return bool(self.owner_occupied() or self.audio.speaking or meetings and meetings.state != "off"
+        own = self.own_pids()
+        return bool(self.owner_occupied() or self.audio.speaking or self.meeting_on()
                     or any(u["pid"] not in own for u in mic_users.recording()))
+
+    def meeting_on(self) -> bool:
+        """A meeting is followed or its notes are being written."""
+        meetings = getattr(self, "meetings", None)
+        return bool(meetings and meetings.state != "off")
 
     def other_listener(self) -> str:
         """Another app the user may be talking to instead of Nova: one that records from the microphone now (a dictation, a
@@ -439,10 +456,10 @@ class HearMixin:
             self.wiring.state(state)            # "acting" shows the companion's stop pill
         if getattr(self, "ui", None):
             self.ui.publish("state", {"state": state, "mode": self._mode_name()})
-        if ui_control and getattr(self, "menubar", None):
-            threading.Thread(target=ui_control.send, daemon=True, args=(
+        if getattr(self, "menubar", None):
+            threading.Thread(target=control.send, daemon=True, args=(
                 {"cmd": "state", "state": state, "listening": not self.paused, "mode": self._mode_name()},
-                ui_control.menubar_socket_path(), 0.5)).start()
+                control.menubar_socket_path(), 0.5)).start()
     def _mode_name(self) -> str:
         lm = getattr(self, "listen_mode", None)
         try:
@@ -457,6 +474,8 @@ class HearMixin:
 
     def _cmd_listen_mode(self, cmd: dict) -> dict:
         """The menu bar's "Listen to everything"."""
+        if self.paused:
+            return {"ok": False, "error": "Listening is paused. Resume it from the menu first."}
         want = str(cmd.get("mode") or "")
         if want not in listen_mode.MODES:
             want = listen_mode.PASSIVE if self.listen_mode.active else listen_mode.ACTIVE
@@ -473,6 +492,7 @@ class HearMixin:
 
     def _cmd_resume_listening(self, cmd: dict) -> dict:
         self.paused = False
+        self.outbox.rest()                      # the face, the window and the menu bar say so too
         log("  (listening resumed)")
         return {"ok": True}
 

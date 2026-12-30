@@ -304,7 +304,7 @@ def _is_assignment(w: str) -> bool:
 def effective(argv: list) -> list:
     """The command the words run: leading assignments, and runner programs with their options and numbers, dropped
     (`env -i sh`, `nohup bash`, `timeout 5 xargs -0 sh -c`)."""
-    a = [w for w in argv]
+    a = list(argv)
     while a and _is_assignment(a[0]):
         a.pop(0)
     while a and _base(a[0]) in RUNNERS:
@@ -449,7 +449,7 @@ def _resolve(path: str, cwd: str) -> str:
 def _chain(argv: list) -> list:
     """The command lists a command line runs, one per program of a runner chain: for `sudo env rm -rf x` the lists
     that start at sudo, at env and at rm."""
-    a = [w for w in argv]
+    a = list(argv)
     out = []
     while a and _is_assignment(a[0]):
         a.pop(0)

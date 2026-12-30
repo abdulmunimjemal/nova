@@ -88,15 +88,13 @@ class DemoAdapter:
             yield ("stop", "refusal")       # callers treat a refusal as "nothing to do"
             return
         req = normalize(kw)
-        text = BACKGROUND_REPLY if background else reply_text(req)
-        for piece in chunks(text):
-            yield ("text", piece)
-        yield ("usage", 0, max(1, len(text) // 4))
-        yield ("stop", "end_turn")
+        yield from self._say(BACKGROUND_REPLY if background else reply_text(req))
 
     def stream(self, model: str, req: dict) -> Iterator[tuple]:
         """The adapter interface the other providers share (an already normalized request)."""
-        text = reply_text(req)
+        yield from self._say(reply_text(req))
+
+    def _say(self, text: str) -> Iterator[tuple]:
         for piece in chunks(text):
             yield ("text", piece)
         yield ("usage", 0, max(1, len(text) // 4))

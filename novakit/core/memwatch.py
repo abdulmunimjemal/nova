@@ -71,8 +71,6 @@ def watch(what: str, say=log):
             grew = (after.phys_footprint - before.phys_footprint) // _MB
             peak = (after.lifetime_max_phys_footprint - before.lifetime_max_phys_footprint) // _MB
             if grew >= JUMP_MB or peak >= JUMP_MB:
-                try:
+                with contextlib.suppress(Exception):
                     say(f"  (memory: {what} raised Nova from {before.phys_footprint // _MB} to "
                         f"{after.phys_footprint // _MB} MB, peak {after.lifetime_max_phys_footprint // _MB} MB)")
-                except Exception:
-                    pass

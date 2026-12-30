@@ -119,7 +119,7 @@ def test_the_screen_moving_on_starts_the_same_task_again_by_itself(tmp_path):
     assert b.nova.events.empty()                                              # the user is still typing
     b.screen = state(title="Your account")                                    # the field is left, the page changed
     b.handoff_tick()
-    name, text = b.nova.events.get_nowait()
+    name, text, _at = b.nova.events.get_nowait()
     assert name == "handoff_done" and "log in" in text and "window: Your account" in text and b.handoff.pending is None
     b.begin_run(text)
     b.refuse = None

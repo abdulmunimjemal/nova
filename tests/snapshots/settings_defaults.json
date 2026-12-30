@@ -214,6 +214,7 @@
     "outfit": "violet",
     "skin": "tan"
    },
+   "avatar_follows_voice": true,
    "cheeks": true,
    "colour": "violet",
    "feelings": true,
@@ -263,6 +264,9 @@
    "gather_per_hour": 12,
    "read": true,
    "surface": true
+  },
+  "persona": {
+   "pronouns": "auto"
   },
   "pointer": {
    "allow_cleartext": false,
@@ -360,6 +364,11 @@
    "when_mic_in_use": "close"
   },
   "stay_awake_min": 3,
+  "telemetry": {
+   "enabled": false,
+   "host": "",
+   "posthog_key": ""
+  },
   "updates": {
    "check_daily": false,
    "source": ""
@@ -375,7 +384,8 @@
    "cloud_timeout_s": 3.0,
    "cloud_voice": "",
    "engine": "local",
-   "name": "alba",
+   "feelings": true,
+   "name": "fantine",
    "output": "auto",
    "rate": 1.0,
    "replies": true,
@@ -505,6 +515,7 @@
   "voice.replies",
   "voice.name",
   "voice.rate",
+  "voice.feelings",
   "voice.volume",
   "voice.output",
   "voice.engine",
@@ -570,6 +581,7 @@
   "mascot.colour",
   "mascot.tip",
   "mascot.cheeks",
+  "mascot.avatar_follows_voice",
   "mascot.avatar.skin",
   "mascot.avatar.eyes",
   "mascot.avatar.brows",
@@ -596,6 +608,7 @@
   "location.recheck_min",
   "location.share_city_with_search",
   "location.geocoder",
+  "persona.pronouns",
   "chat.style",
   "chat.light_context",
   "chat.screen_every_s",
@@ -676,6 +689,9 @@
   "setup.speak_problems",
   "setup.sounds",
   "downloads.connections",
+  "telemetry.enabled",
+  "telemetry.posthog_key",
+  "telemetry.host",
   "user.name",
   "router.enabled",
   "router.mode",
@@ -683,6 +699,8 @@
   "smart_model.model"
  ],
  "user_only": [
-  "safety.block_remote_scripts"
+  "safety.block_remote_scripts",
+  "telemetry.host",
+  "telemetry.posthog_key"
  ]
 }

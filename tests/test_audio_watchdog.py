@@ -384,3 +384,100 @@ def test_sound_that_never_starts_still_ends_in_a_clear_error(monkeypatch):
     with pytest.raises(RuntimeError, match="did not start"):
         audio_io.AudioIO()
     assert len(starts) == audio_io.START_TRIES + 1          # the first start, then each try
+
+
+# ---- a helper that is alive but no longer reads ---------------------------------------------------------------------
+class HungProc(FakeProc):
+    """Its stdin takes nothing until the process is killed, like a full pipe."""
+    def __init__(self):
+        super().__init__()
+        self.stdin, self.gone = self, audio_io.threading.Event()
+
+    def write(self, b):
+        self.gone.wait()
+        raise BrokenPipeError
+
+    def wait(self, timeout=None):
+        if not self.gone.wait(timeout):
+            raise audio_io.subprocess.TimeoutExpired("nova_audio", timeout)
+        return self.rc
+
+    def kill(self):
+        self.rc = self.returncode = -9
+        self.gone.set()
+
+
+def test_a_hung_helper_blocks_nobody_and_is_replaced(monkeypatch):
+    import numpy as np
+    monkeypatch.setattr(audio_io, "WRITE_S", 0.3, raising=False)
+    monkeypatch.setattr(audio_io, "QUIT_S", 0.1)
+    a, spawned = make(monkeypatch)
+    old = a.proc = HungProc()
+    a.last_frame = time.time() + 100                              # frames still arrive: only its stdin is stuck
+    done = audio_io.threading.Event()
+
+    def talk():
+        for _ in range(20):
+            a.play(np.zeros(48000, dtype=np.float32))
+        a.flush()
+        done.set()
+    audio_io.threading.Thread(target=talk, daemon=True).start()
+    ok = done.wait(2)
+    t0 = time.time()
+    while a.proc is old and time.time() - t0 < 5:
+        time.sleep(0.05)
+    a._closing = True
+    old.kill()
+    assert ok, "play() waited on a helper that does not read"
+    assert a.proc is not old and len(spawned) == 2
+
+
+def test_the_watchdog_outlives_a_failed_start_and_tries_again(monkeypatch):
+    a, spawned = make(monkeypatch)
+    good, broken = audio_io.AudioIO._spawn, {"left": 1}
+
+    def spawn(self):
+        if broken["left"]:
+            broken["left"] -= 1
+            raise OSError(35, "Resource temporarily unavailable")
+        good(self)
+    monkeypatch.setattr(audio_io.AudioIO, "_spawn", spawn)
+    a.proc = dead = FakeProc(rc=1)
+    t0 = time.time()
+    while a.proc is dead and time.time() - t0 < 10:
+        time.sleep(0.05)
+    a._closing = True
+    assert a.proc is not dead and a.proc.poll() is None
+
+
+def test_a_slow_start_is_waited_for(monkeypatch):
+    a, spawned = make(monkeypatch)
+    a.ready = audio_io.threading.Event()                          # not ready yet, and no frames
+    a.proc = FakeProc()
+    a.last_frame = time.time()
+    time.sleep(2.0)                                               # well past SILENT_S
+    a._closing = True
+    assert len(spawned) == 1
+
+
+def test_a_device_list_that_keeps_changing_does_not_defeat_the_backoff(monkeypatch):
+    a, slept = make_idle(monkeypatch, [None])
+    looks = []
+    a._devices = lambda: (looks.append(1), ("a", len(looks) % 2))[1]
+    a._backoff.quick = audio_io.STORM_AFTER
+    assert a._pause(1.0, storm=True) is True                     # a real change: one prompt retry
+    a._backoff.quick = audio_io.STORM_AFTER
+    slept.clear()
+    assert a._pause(1.0, storm=True) is False                    # from then on the list may change as it likes
+    assert sum(slept) == audio_io.STORM_WAIT_S and a._backoff.storm()
+    a._closing = True
+
+
+def test_the_microphone_queue_never_grows_without_a_listener():
+    """Nobody reading (a listener thread that died): the queue keeps the newest frames and never grows past its bound
+    (unbounded, it would grow about 230 MB an hour)."""
+    import queue
+    q = queue.Queue(audio_io.MIC_FRAMES_KEPT)
+    for n in range(audio_io.MIC_FRAMES_KEPT * 3):
+        audio_io.keep_newest(q, n)
+    assert q.qsize() == audio_io.MIC_FRAMES_KEPT and q.get_nowait() == audio_io.MIC_FRAMES_KEPT * 2

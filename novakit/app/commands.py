@@ -4,6 +4,7 @@ import re
 import threading
 import time
 from datetime import datetime
+from novakit.core import telemetry
 from novakit.core import user as user_profile
 from novakit.speech.gate import Say, SayKind
 from novakit.core.types import Origin, Turn
@@ -28,7 +29,6 @@ from novakit.brain.decide import direct, handover
 from novakit.brain.decide import local as local_mod
 from novakit.brain.decide import road as road_mod
 from novakit.brain.decide import router as router_mod
-
 
 
 def look_words(picks: list[str], n: int = 2) -> list[str]:
@@ -66,8 +66,6 @@ def _question_up(app: str, wait_s: float = 0.35, elements=None) -> bool:
     return any(e.get("layer") in ("sheet", "dialog") for e in els)
 
 
-
-
 def spoken_name(what: str) -> str:
     """A control as a person says it: "On the screen: Button '\u200eMy notes (You)'" -> "My notes (You)". Never the
     role, the quotes or invisible format marks."""
@@ -89,8 +87,17 @@ class CommandsMixin:
     def on_schedule(self, item, at, words, kind):
         """Something the user scheduled is due. Runs on the main loop, so never in the middle of a task."""
         now = self.schedules.get(item["id"])
+        deferred = item.get("deferred")
+        if deferred and not (now and now.get("deferred")):
+            return                                         # removed or changed while it waited: it never runs
         if now and now.get("paused") or kind == "again" and not (now and now.get("waiting")):
+            if deferred:
+                self.schedules.settle(item["id"])
             return                                         # changed or done while it waited
+        if deferred:
+            item = now
+            if self.schedules.too_late(item):
+                return self._too_late(item, at)
         log(f"  [schedule {item['id']}] {kind}: {item['title']}")
         if kind == "due" and item.get("do"):
             return self._do_scheduled(item, at)
@@ -104,19 +111,28 @@ class CommandsMixin:
         """Carry out a scheduled request, as a turn of its own. What they said when they set it up counts as their word for
         it, as with any request: the safety gate judges each step against that."""
         if not self.free_for_work(wakes=bool(item.get("wakes"))):
+            item = self.schedules.defer(item, at)
             if all(i["id"] != item["id"] for i, *_ in self._later):
                 self._later.append((item, at, "", "due"))
             return
+        if item.get("deferred"):
+            self.schedules.settle(item["id"])            # before it runs: a restart midway does not run it twice
         self.brain.drop_approval("a scheduled request starts")
         self.brain.turn = Turn(Origin.SCHEDULED)      # their words from when they set it up
         self.brain.note_user_turn(item.get("asked") or item["do"])
         late = (datetime.now() - at).total_seconds() / 60
         self.overlay.state("thinking")
-        self.converse([*self.context_block(False),
+        self.own_turn([*self.context_block(False),
                        {"type": "text", "text": f"[scheduled] Schedule {item['id']}, \"{item['title']}\", due {at:%H:%M}"
                         + (f", {late:.0f} minutes ago" if late >= 5 else "") + user_profile.fill(
                             f". {{User}} asked for this earlier: \"{item.get('asked') or item['do']}\" Do it now, without asking "
                             "whether to: ") + item["do"]}])
+
+    def _too_late(self, item, at):
+        self.schedules.settle(item["id"])
+        log(f"  [schedule {item['id']}] not done: it could not run for too long after {at:%H:%M}")
+        line = f"Not done: {item['title']}, due {at:%H:%M}. I could not run it in time."
+        self.outbox.show(Say(line, SayKind.SCHEDULE, title=item["title"], context=f"schedule {item['id']}: {line}"))
 
     def on_catch_up(self, p):
         """While you were away (novakit/assistant/catchup.py): one grouped line about what came due while the Mac
@@ -159,15 +175,17 @@ class CommandsMixin:
             scripted = False
         if scripted:
             # The Demo model never acts (Freefall forces a dry run): instant commands only say what they would do.
-            reply = f"Demo model: I would have {desc}, but nothing moved. Pick a real model in Settings to act."
-            log(f"you: {query}   (instant, demo: {desc})")
-            self.brain.archive("user", query)
-            self._say(reply)
-            self.brain.archive("nova", reply)
-            self.last_active = time.time()
-            self.awake_until = time.time() + self.follow_up_s()
+            self._say_only(query, f"Demo model: I would have {desc}, but nothing moved. Pick a real model in Settings "
+                                  "to act.", False)
             return True
         handswire.wire(self.brain)                # kill switch and hands settings, also before any act
+        mode = getattr(getattr(self.brain, "fast", None), "mode", "")
+        wiring = getattr(self.brain, "wiring", None)
+        if mode == "guide" or wiring is not None and wiring.refuses("act", {}):
+            return False                          # guide mode never acts: the model shows it
+        if mode == "dry_run":
+            self._say_only(query, f"Dry run: I would have {desc}, but nothing moved.", heard)
+            return True
         c = self.brain.computer
         reply = None
         gated = None if approved else self.brain.gate_instant((kind, arg, desc), query)
@@ -221,6 +239,16 @@ class CommandsMixin:
         self.listener.show_level = True
         self.overlay.state("listening")
         return True
+
+    def _say_only(self, query: str, reply: str, heard: bool):
+        """An instant command that only says what it would do (the Demo model, a dry run)."""
+        log(f"you: {query}   (instant, not done)")
+        if not heard:
+            self.brain.archive("user", query)
+        self._say(reply)
+        self.brain.archive("nova", reply)
+        self.last_active = time.time()
+        self.awake_until = time.time() + self.follow_up_s()
 
     def quiet_for(self, minutes: float | None):
         """Say nothing and answer nothing without the name, the talk key or the command box, for so long (None: until told;
@@ -346,14 +374,25 @@ class CommandsMixin:
     def do_step(self, do: tuple, query: str, beside: bool = False) -> bool:
         """Run what own_step picked. False: it did not work out and the model takes the request. beside: a task is running
         and stays the one that talks, so a step that needs a yes goes to it instead."""
+        self._gated = False
+        ok = self._run_step(do, query, beside)
+        if not ok:
+            outcome = "handed"
+        elif self._gated:                    # it waits for their yes, or was refused
+            outcome = "asked" if self.brain.approvals is not None and self.brain.approvals.pending else "refused"
+        else:
+            outcome = "shown" if do[0] == "show" else "done"
+        telemetry.emit("nova_turn", outcome=outcome, path="guide" if do[0] == "show" else "local_step")
+        return ok
+
+    def _run_step(self, do: tuple, query: str, beside: bool) -> bool:
         kind, what = do
-        if kind == "show":
-            return self.show_control(what, query)
+        if kind == "show":                  # beside a task, guide mode would disarm it: its model hears the words instead
+            return not beside and self.show_control(what, query)
         if kind == "step":
             if beside and safety_gate.instant_actions(*what[:2]) and self.brain.gate_instant(what, query):
                 self.brain.drop_approval("a task is running")
                 return False
-            self._gated = False
             ok = self.run_instant(what, query, heard=True)
             if ok and not self._gated:
                 self._note_did(query, self._picked, own=True)

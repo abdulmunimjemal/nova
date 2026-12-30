@@ -23,4 +23,4 @@ class NullOverlay:
     def state(self, *_):
         pass
 
-    level = caption = close = alarm = mode = voice = feel = look = state
+    level = caption = close = alarm = mode = voice = feel = look = show = state

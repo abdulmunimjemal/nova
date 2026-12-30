@@ -7,12 +7,12 @@ check and shown as not verified, so a gateway user can always finish setup.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Callable
 
 import requests
 
 from .http import check_base_url
+from .keydoctor import VENDORS
 
 VALID, LIMITED, REFUSED, UNREACHABLE, NOT_VERIFIED = "valid", "limited", "refused", "unreachable", "not_verified"
 
@@ -30,40 +30,24 @@ def saves(verdict: str) -> bool:
     return verdict in (VALID, LIMITED, NOT_VERIFIED)
 
 
-@dataclass
-class Route:
-    base: str
-    path: str
-    headers: Callable[[str], dict]
-
-
-def _bearer(k: str) -> dict:
-    return {"Authorization": f"Bearer {k}"}
-
-
-ROUTES = {
-    "openai": Route("https://api.openai.com/v1", "/models", _bearer),
-    "anthropic": Route("https://api.anthropic.com/v1", "/models",
-                       lambda k: {"x-api-key": k, "anthropic-version": "2023-06-01"}),
-    "gemini": Route("https://generativelanguage.googleapis.com/v1beta", "/models", lambda k: {"x-goog-api-key": k}),
-    "openrouter": Route("https://openrouter.ai/api/v1", "/key", _bearer),
-}
+CHECKED = ("openai", "anthropic", "gemini", "openrouter")    # the keys a brain can use, saved from the terminal
 
 
 def plan(vendor: str, key: str, base_url: str | None = None):
     """("send", url, headers, custom) | ("save_unchecked",) | ("none",)."""
     k = (key or "").strip()
-    r = ROUTES.get(vendor)
-    if not k or r is None:
+    if not k or vendor not in CHECKED:
         return ("none",)
+    v = VENDORS[vendor]
+    base, path = v.url.rsplit("/", 1)
     custom = (base_url or "").strip().strip("/")
-    is_custom = bool(custom) and custom != r.base
+    is_custom = bool(custom) and custom != base
     if is_custom:
         try:
             check_base_url(vendor, custom)
         except ValueError:
             return ("save_unchecked",)
-    return ("send", (custom if is_custom else r.base) + r.path, r.headers(k), is_custom)
+    return ("send", f"{custom if is_custom else base}/{path}", v.headers(k), is_custom)
 
 
 def verdict(status: int | None, custom: bool = False) -> str:

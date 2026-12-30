@@ -6,6 +6,7 @@ Ported from Freefall (MIT license: the notice is in novakit/safety/rules.py).
 
 from __future__ import annotations
 
+import contextlib
 import time
 
 # ---- Stale-frame refusal for pixel actions (FreefallCore Safety.swift FrameHistory, dispatch.py stale) ----
@@ -77,10 +78,8 @@ class FrameWatch:
 
         def screenshot():
             jpeg = orig()
-            try:
+            with contextlib.suppress(Exception):
                 self.record(jpeg, (computer.display or {}).get("id"), computer.size)
-            except Exception:
-                pass
             return jpeg
 
         computer.screenshot = screenshot

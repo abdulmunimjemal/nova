@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Iterator
 
 from .http import ProviderError, redact, sse_json
-from .wire import SearchOff, data_url, prefix_key, result_text, schema_clean, search_source, system_text
+from .wire import SearchOff, data_url, prefix_key, result_text, schema_clean, search_source, system_text, tool_args
 from .wire import with_search_fallback
 from novakit.core import paths
 
@@ -181,15 +181,9 @@ def tool_choice(tc) -> object | None:
     if not isinstance(tc, dict):
         return None
     t = tc.get("type")
-    if t == "auto":
-        return "auto"
-    if t == "any":
-        return "required"
-    if t == "none":
-        return "none"
     if t == "tool":
         return {"type": "function", "function": {"name": tc.get("name")}}
-    return None
+    return {"auto": "auto", "any": "required", "none": "none"}.get(t)
 
 
 def usage_event(usage: dict) -> tuple:
@@ -418,9 +412,5 @@ class ChatCompletions:
         for _, c in sorted(calls.items()):
             if not c["name"]:
                 continue
-            try:
-                args = json.loads(c["arguments"]) if c["arguments"].strip() else {}
-            except json.JSONDecodeError:
-                args = {}
-            yield ("tool", c["id"] or None, c["name"], args if isinstance(args, dict) else {})
+            yield ("tool", c["id"] or None, c["name"], tool_args(c["arguments"]))
         yield ("stop", "tool_use" if any(c["name"] for c in calls.values()) else FINISH.get(finish or "stop", "end_turn"))

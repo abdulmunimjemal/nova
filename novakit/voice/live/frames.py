@@ -37,15 +37,6 @@ def _image(jpeg: bytes):
     return Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
 
 
-def size(jpeg: bytes) -> tuple[int, int] | None:
-    if Quartz is None:
-        return None
-    img = _image(jpeg)
-    if img is None:
-        return None
-    return int(Quartz.CGImageGetWidth(img)), int(Quartz.CGImageGetHeight(img))
-
-
 def luma(jpeg: bytes, w: int = THUMB_W) -> tuple[np.ndarray, int, int] | None:
     """(h x w uint8 grayscale thumbnail, full width, full height), or None."""
     if Quartz is None:

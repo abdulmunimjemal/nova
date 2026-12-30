@@ -40,11 +40,13 @@ enum MascotShots {
 
     /// Each named colour (novakit/settings/drawing.py), a colour of the user's own, each antenna tip, no cheeks,
     /// and a problem in another colour.
-    static var lookShots: [Shot] {
+    /// The colours' shades come from the engine, like the avatar's looks.
+    static func lookShots(_ looks: [String: JSONValue]) -> [Shot] {
         func shot(_ name: String, _ colour: String = "#9d8cfb", tip: String = "star", cheeks: Bool = true,
                   then more: [String: JSONValue] = ["state": "listening", "level": .number(0.6)]) -> Shot {
-            Shot(name: name, lines: [["look": .object(["colour": .string(colour), "tip": .string(tip),
-                                                        "cheeks": .bool(cheeks)])], more])
+            var look: [String: JSONValue] = ["tip": .string(tip), "cheeks": .bool(cheeks)]
+            look["shades"] = looks[colour]?["shades"]
+            return Shot(name: name, lines: [["look": .object(look)], more])
         }
         return [shot("violet"), shot("blue", "#6aaefc"), shot("teal", "#48d3c7"), shot("green", "#72d288"),
                 shot("pink", "#f786d8"), shot("orange", "#ffa45e"), shot("own-red", "#e5484d"),
@@ -61,9 +63,8 @@ enum MascotShots {
     }
 
     /// The avatar's sheet: people, feelings, mouth shapes, sleep and the sizes on screen, light and dark. The looks come
-    /// from the engine (novakit/ui/avatar_shots.py), in NOVA_AVATAR_LOOKS.
-    static func avatarSheet(looks file: URL, to target: URL) throws {
-        let looks = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: file))
+    /// from the engine (novakit/ui/avatar_shots.py).
+    static func avatarSheet(_ looks: [String: JSONValue], to target: URL) throws {
         func voice(_ level: Double) -> [String: JSONValue] {
             ["talk": .object(["in": .number(0), "every": .number(0.1),
                               "levels": .array(Array(repeating: .number(level / 0.98), count: 80))])]
@@ -126,17 +127,19 @@ enum MascotShots {
         if let image = context.makeImage() { try png(image, to: target) }
     }
 
+    /// The colour and avatar sheets need the engine's looks, in NOVA_AVATAR_LOOKS (novakit/ui/avatar_shots.py).
     static func write(to folder: URL, scale: Double = 3) throws {
-        let looks = folder.appendingPathComponent("looks")
-        try sheet(try write(lookShots, to: looks, scale: scale), scale: scale, to: looks.appendingPathComponent("looks.png"))
+        if let file = ProcessInfo.processInfo.environment["NOVA_AVATAR_LOOKS"] {
+            let engine = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+            let looks = folder.appendingPathComponent("looks")
+            try sheet(try write(lookShots(engine), to: looks, scale: scale), scale: scale, to: looks.appendingPathComponent("looks.png"))
+            try avatarSheet(engine, to: folder.appendingPathComponent("avatar.png"))
+        }
         _ = try write(shots, to: folder, scale: scale)
         let feelings = folder.appendingPathComponent("feelings")
         let listening = try write(feelingShots(under: "listening"), to: feelings, scale: scale)
         let speaking = try write(feelingShots(under: "speaking"), to: feelings, scale: scale)
         try sheet(listening + speaking, scale: scale, to: feelings.appendingPathComponent("feelings.png"))
-        if let looks = ProcessInfo.processInfo.environment["NOVA_AVATAR_LOOKS"] {
-            try avatarSheet(looks: URL(fileURLWithPath: looks), to: folder.appendingPathComponent("avatar.png"))
-        }
     }
 
     private static func write(_ shots: [Shot], to folder: URL, scale: Double) throws -> [(String, CGImage)] {

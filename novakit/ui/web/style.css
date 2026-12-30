@@ -449,8 +449,6 @@ select.field { padding: 4px 26px 4px 10px; -webkit-appearance: none; appearance:
 .locked-card h1 { font: 680 22px/1.25 var(--round); margin: 0 0 10px; }
 .locked-card p { color: var(--ink-2); margin: 0; font-size: 14px; line-height: 1.55; }
 
-.skeleton { color: var(--ink-3); padding: 60px 0; text-align: center; }
-
 /* ------------------------------------------------------------- responsive */
 @media (max-width: 1060px) {
   :root { --side-w: 212px; }
@@ -546,34 +544,7 @@ pre.log { font: 12px/1.5 ui-monospace, "SF Mono", Menlo, monospace; white-space:
 .steps-detail li { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
 .hist-detail .actions { display: flex; gap: 8px; margin-top: 18px; }
 
-/* -------------------------------------------------------------------- setup */
-.setup .ob-pos { color: var(--accent-ink); font-size: 12px; font-weight: 600; margin: 0 0 4px; }
-.ob-tabs { display: flex; gap: 6px; margin: -6px 0 18px; }
-.ob-tab { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px; border-radius: 999px; background: var(--fill); color: var(--ink-3); font-size: 12px; font-weight: 500; }
-.ob-tab b { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: var(--fill-2); font-size: 11px; }
-.ob-tab.on { background: var(--accent-soft-2); color: var(--accent-ink); }
-.ob-tab.on b { background: var(--accent); color: #fff; }
-.ob-nav { display: flex; gap: 8px; align-items: center; margin-top: 26px; }
-.ob-nav .grow { flex: 1; }
 .btn[disabled] { opacity: 0.45; }
-.setup .actions { margin: 12px 0 0; }
-.setup .demo-pick .btn.quiet, .setup .demo-on .btn.quiet { margin-left: -8px; }
-.setup .demo-on { margin-top: 16px; }
-.setup .demo-on .mem-hint { margin: 8px 0 0; }
-.practice { background: var(--fill); border-radius: 14px; padding: 22px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-.pr-app { width: 340px; background: var(--surface); border-radius: 10px; box-shadow: var(--shadow-2); overflow: hidden; }
-.pr-bar { display: flex; align-items: center; gap: 5px; padding: 8px 10px; border-bottom: 0.5px solid var(--line); font-size: 11.5px; color: var(--ink-3); }
-.pr-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--fill-2); }
-.pr-bar span { margin-left: 8px; }
-.pr-search { display: flex; gap: 8px; padding: 12px; }
-.pr-field { flex: 1; height: 26px; border-radius: 6px; border: 0.5px solid var(--line-2); padding: 3px 8px; font-size: 13px; transition: box-shadow 160ms; }
-.pr-btn { height: 26px; padding: 3px 12px; border-radius: 6px; background: var(--fill-2); font-size: 12.5px; font-weight: 500; transition: background 160ms; }
-.practice[data-phase="clickField"] .pr-field, .practice[data-phase="typing"] .pr-field { box-shadow: 0 0 0 3px var(--accent-soft-2); border-color: var(--accent); }
-.practice[data-phase="pressSearch"] .pr-btn { background: var(--accent); color: #fff; }
-.pr-list { list-style: none; margin: 0; padding: 0 12px 12px; font-size: 13px; }
-.pr-list li { padding: 5px 6px; border-radius: 6px; }
-.pr-list li.hit { background: var(--accent-soft-2); font-weight: 600; }
-.pr-cap { margin: 0; color: var(--ink-2); font-size: 13px; min-height: 20px; }
 
 /* The key recorder (Settings, Hotkeys): the talk key and the other shortcuts */
 .btn.kbd-rec { min-width: 7.5em; font-variant-numeric: tabular-nums; }

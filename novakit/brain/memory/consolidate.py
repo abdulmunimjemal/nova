@@ -175,13 +175,8 @@ def _tidy(memory: Memory, client_factory: Callable[[], Any], model: str) -> dict
     system = user_profile.fill(PROMPT.replace("{cue_rule}", CUE_RULE.split(":", 1)[-1].strip().rstrip(".")))
     gen = memory.forget_gen()           # something forgotten while the model reads must not come back
     try:
-        resp = client_factory().messages.create(
-            model=model, max_tokens=MAX_TOKENS, system=system,
-            messages=[{"role": "user", "content": f"Today is {today()}.\n\n" + "\n\n".join(parts)}],
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}})
-        out["usage"] = wire.usage_line(getattr(resp, "usage", None))
-        text = next((b.text for b in getattr(resp, "content", []) if getattr(b, "type", "") == "text"), "")
-        data = wire.loads_json(text) or {}
+        data = wire.ask_json(client_factory(), out, SCHEMA, model=model, max_tokens=MAX_TOKENS, system=system,
+                             messages=[{"role": "user", "content": f"Today is {today()}.\n\n" + "\n\n".join(parts)}])
     except Exception as e:
         out["error"] = type(e).__name__
         log.warning("memory's daily pass failed: %s", out["error"])

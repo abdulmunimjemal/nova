@@ -21,6 +21,8 @@ from pathlib import Path
 
 from novakit.core import paths
 from novakit.core import autorelease
+from novakit.core import infer
+from novakit.core import telemetry
 
 # Before the rest of Nova loads:
 os.umask(0o077)                                   # every file Nova writes is readable by its user only
@@ -38,6 +40,7 @@ from novakit.app import single  # noqa: E402
 
 _instance_lock = None
 from novakit.setup import flow as setup_flow  # noqa: E402
+from novakit.settings import Settings  # noqa: E402
 from novakit.voice.speak import pocket  # noqa: E402
 
 
@@ -55,14 +58,20 @@ def _tighten_permissions():
             pass
 
 
-def main():
+def _prepare_process():
+    """What the whole process needs before anything starts."""
     quitting.install_sigterm_handler()    # SIGTERM quits like Ctrl+C, and the launcher does not restart Nova
     autorelease.every_thread()            # each thread frees the macOS objects it made when it ends
+    infer.limit_cache()                   # before any model runs: MLX's spare buffers stay small (core/infer.py)
     try:                                  # kill -USR1 <pid> writes every thread's stack to the log (a hang)
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     except Exception:
         pass
     _tighten_permissions()
+
+
+def main():
+    _prepare_process()
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"])
@@ -83,16 +92,25 @@ def main():
     global _instance_lock
     _instance_lock = single.take_lock()   # one Nova at a time: an older one still running is stopped first
     single.watch_parent()                 # started by Nova.app: stop with it, never stay behind as an orphan
+    telemetry.start(Settings().snapshot)  # anonymous reports: nothing without a key and the switch on
+    telemetry.watch_threads()
+    telemetry.emit("nova_started")
     try:
         nova = Nova(args)
     except KeyboardInterrupt:             # quit while starting up
         sys.exit(quitting.QUIT_EXIT_CODE)
+    except Exception as e:
+        telemetry.crash("main", e)
+        raise
     quit_on_purpose = False
     try:
         nova.run()
     except KeyboardInterrupt:             # menu bar Quit (control "quit"), SIGTERM or Ctrl+C
         quit_on_purpose = True
         log("\nBye.")
+    except Exception as e:
+        telemetry.crash("main", e)
+        raise
     finally:
         # A second stop signal while closing (the launcher and `nova stop` both send one) must not cut the
         # cleanup short with a traceback; `nova stop` still kills Nova if closing hangs.
@@ -128,5 +146,6 @@ def main():
                 closer()
             except Exception:
                 pass
+        telemetry.flush(1.0)
     if quit_on_purpose:
         sys.exit(quitting.QUIT_EXIT_CODE)  # Nova.app's launcher stops too, instead of starting Nova again

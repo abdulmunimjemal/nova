@@ -17,10 +17,20 @@ from novakit.settings import schema, values
 from novakit.settings.schema import S, External, section
 
 LISTEN_MODES = ("passive", "active")
-VOICES = ("alba", "javert", "cosette", "fantine")   # the model's ready-made voices (kyutai/tts-voices lists each licence)
+# The model's ready-made voices (kyutai/tts-voices lists each licence) and the pitch of each, the median over six spoken
+# sentences in Hz, measured 31 Dec 2026 with scripts/voice_samples.py. Never go by a voice's name: measure.
+VOICE_HZ = {"alba": 126, "javert": 88, "cosette": 188, "fantine": 203}
+VOICES = tuple(VOICE_HZ)
+DEFAULT_VOICE = "fantine"
+HIGH_FROM_HZ = 165                     # about where lower and higher speaking voices part
 VOICE_ENGINES = ("auto", "openrouter", "openai", "local")
 ACT_EARLY = ("off", "stop", "work")
 RATE_MIN, RATE_MAX = 0.7, 1.4
+
+
+def voice_range(name: str | None) -> str:
+    """"low" or "high": which default look goes with a voice (parts.json "looks"). Unknown: the default voice's."""
+    return "high" if VOICE_HZ.get(name, VOICE_HZ[DEFAULT_VOICE]) >= HIGH_FROM_HZ else "low"
 _ID = values.matching(r"[A-Za-z0-9._:/@+\-]{0,120}", "a model or voice id like elevenlabs/eleven-flash-v2.5")
 
 # The speech engines know their languages and the loopback rule, the talk key knows which shortcuts clash: those
@@ -77,8 +87,9 @@ SETTINGS = (
     *section(
         "Hearing and speaking",
         S("voice.replies", True, values.on_off, "Speak replies out loud (off: written in the Nova window only)."),
-        S("voice.name", "alba", values.choice(*VOICES), "Which voice: alba, javert, cosette or fantine."),
+        S("voice.name", DEFAULT_VOICE, values.choice(*VOICES), "Which voice: alba, javert, cosette or fantine."),
         S("voice.rate", 1.0, values.number(RATE_MIN, RATE_MAX), "Speaking speed, 0.7 to 1.4."),
+        S("voice.feelings", True, values.on_off, "The voice takes a gentle tone of the line's feeling (brighter when happy, softer when sad)."),
         # The loudest Nova speaks, as a place on the Mac's volume slider (novakit/voice/speak/loudness.py).
         S("voice.volume", 100, values.number(0, 100, int),
           "The loudest Nova speaks, as a place on the Mac's volume slider; 100 is as loud as the Mac."),

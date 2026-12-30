@@ -192,7 +192,7 @@ def test_a_short_line_is_kept_when_speech_recognition_fails(tmp_path, monkeypatc
     n = speaker(tts, "alba")
     n.ears = SimpleNamespace(ready=True, transcribe=broken)
     n._load_acks()
-    assert n.on_it is not None and len(n.fillers) == 5
+    assert n.on_it is not None and sum(map(len, n.fillers.values())) == 4
 
 
 def test_a_loaded_speech_model_works_on_any_thread():
@@ -231,14 +231,14 @@ def test_short_lines_are_made_once_per_voice_and_kept(tmp_path, monkeypatch):
     for voice in ("alba", "javert"):
         me = speaker(TTS(), voice)
         nova_runtime.Nova._load_acks(me)
-        assert me.ack is not None and me.here is not None and me.on_it is not None and len(me.fillers) == 5
+        assert me.ack is not None and me.here is not None and me.on_it is not None and sum(map(len, me.fillers.values())) == 4
         assert set(me.mode_clips) == {"active", "passive"}           # the listening mode confirmations
-    assert len(made) == 22 and {v for v, _ in made} == {"alba", "javert"}
+    assert len(made) == 18 and {v for v, _ in made} == {"alba", "javert"}
     assert ("alba", "I'm here.") in made and ("javert", "One sec.") in made
     assert ("alba", "Listening to everything.") in made and ("javert", "Only when you call me.") in made
     me = speaker(TTS(), "alba")
     nova_runtime.Nova._load_acks(me)
-    assert len(made) == 22                                  # kept on disk: nothing made again
+    assert len(made) == 18                                  # kept on disk: nothing made again
 
 
 def test_context_survives_an_idle_close():

@@ -2,6 +2,24 @@
 
 What changed for the people who use Nova. The release page shows the part of its version.
 
+## 0.2.0 - 2026-12-31
+
+- Nova has a face of her own: a native mascot that moves her mouth with her voice and shows how she feels, at a
+  fraction of the old one's cost (about 0.1% CPU at rest).
+- Or build your own avatar instead: skin tone, eyes, brows, hair and its colour, glasses, beard, headwear, earrings
+  and clothes, with a live preview and "Surprise me". The mascot can take another colour, tip and cheeks.
+- Her face and her voice follow each sentence's feeling: brighter when happy, softer when sad. Switch it off any time.
+- A personality of her own, in plain words you can rewrite. She, he or they: it follows the voice until you choose.
+- Setup is shorter, 7 steps instead of 11, with voice and look on one page. A new Nova starts with the fantine voice.
+- Ask where something is and Nova shows it on the screen with an arrow and a box instead of clicking it, and only when
+  she is sure. Asked to do something, she does it.
+- With several monitors, Nova looks at the one the mouse is on.
+- The short word before an answer fits the request: none for talk, "Sure" for doing, "Let me see" for thinking.
+- Faster speech recognition, with the same accuracy.
+- Much steadier: "stop" ends everything Nova was waiting on, nothing speaks while she sleeps or is paused, a stuck or
+  broken audio device no longer freezes her, and her memory use can no longer run away.
+- Anonymous reports of what breaks, off until you turn them on. Every field sent is listed in the docs.
+
 ## 0.1.1 - 2026-12-20
 
 - What you connected in Codex, Claude Code, OpenCode or any other program with MCP servers works in Nova as it is. Setup shows

@@ -114,7 +114,7 @@ class AheadMixin:
         utt = self.listener.utt
         seen = self._ahead if self._ahead and self._ahead["utt"] == utt else None
         if getattr(self, "call_app", "") or getattr(self, "paused", False) \
-                or (seen is None and (self.busy or self._ahead_running)):
+                or (seen is None and (self.busy or self._ahead_running or self._question_waiting())):
             return                                       # talk during an older task: handled at its end, as always
         if seen is None and not named and not self.listener.ptt_active and self.other_listener():
             return                                       # another app hears them too: first know whom they talk to
@@ -141,10 +141,13 @@ class AheadMixin:
             log(f"  (begun while you are talking: {new[:100]})")
             self.add_words(new, ahead=True, named=a["named"], ptt=self.listener.ptt_active)
 
-    def add_words(self, text: str, **spec):
-        """Words for Nova: into the running task, or to the main loop when nothing runs."""
+    def add_words(self, text: str, counted=None, **spec):
+        """Words for Nova: into the running task, or to the main loop when nothing runs. counted: run when they join the
+        task, which the main loop never does for them (the main loop counts its own)."""
         with self.inject_lock:
             if self.busy or self._ahead_running:
+                if counted is not None:
+                    counted()
                 self.injected.append(text)
                 return
             if spec.get("ahead"):

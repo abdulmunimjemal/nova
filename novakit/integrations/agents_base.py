@@ -1,6 +1,7 @@
 """What every other agent's memory files share: secret paths that are never read, text and hashes, safe writes, and the Agent base class."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -99,10 +100,8 @@ def atomic_write(path: Path, text: str, mode: int | None = None) -> None:
         os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
-        try:
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
-        except OSError:
-            pass
         raise
 
 

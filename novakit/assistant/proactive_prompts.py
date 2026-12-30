@@ -1,6 +1,7 @@
 """What the model is told for a check and a brief, and the shapes it answers in."""
 from __future__ import annotations
 
+import contextlib
 import logging
 
 import json
@@ -204,16 +205,12 @@ def make_think(client_factory: Callable[[], Any], model: str | Callable[[], str]
             )
         except Exception as e:
             if on_failure is not None:
-                try:
+                with contextlib.suppress(Exception):
                     on_failure(e)
-                except Exception:
-                    pass
             raise
         if on_success is not None:
-            try:
+            with contextlib.suppress(Exception):
                 on_success()
-            except Exception:
-                pass
         if getattr(resp, "stop_reason", None) == "refusal":
             log.warning("think(%s) refused; treating as nothing", kind)
             return {"decision": "nothing", "reason": "refused", "items": []} if kind == "check" else {}

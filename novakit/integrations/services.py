@@ -75,7 +75,7 @@ class Services(ScanMixin):
         self.agreed: Callable[[], bool] = lambda: True   # the yes of setup: before it nothing is started and no name is sent
         self.ask: Callable | None = None
         self.advise: Callable[..., dict] | None = None
-        self.read_elsewhere = read_elsewhere or (lambda: [])
+        self.read_elsewhere = read_elsewhere or list
         self._scan_lock = threading.Lock()
         self._busy = threading.Event()
         self._fresh = threading.Event()              # something was read that no check has seen yet

@@ -18,14 +18,6 @@ from typing import Any, Callable, Iterator, Protocol, Sequence
 
 import numpy as np
 
-# $ per 1M tokens (Freefall research/08-pricing.md, paid tier, 2026-12-14).
-# Keys: in_text, in_audio, in_image, out_text, out_audio.
-PRICES: dict[str, dict[str, float]] = {
-    "gemini-4-live": dict(in_text=0.75, in_audio=3.00, in_image=1.00, out_text=4.50, out_audio=12.00),
-    "gpt-realtime-2.1": dict(in_text=4.00, in_audio=32.00, in_image=5.00, out_text=24.00, out_audio=64.00),
-    "gpt-realtime-2.1-mini": dict(in_text=0.60, in_audio=10.00, in_image=0.80, out_text=2.40, out_audio=20.00),
-}
-
 OUTPUT_RATE = 24_000          # both Gemini Live and OpenAI Realtime speak PCM16 at 24 kHz
 
 
@@ -48,27 +40,13 @@ def scrub(text: str, secrets: Sequence[str] = ()) -> str:
 
 @dataclass
 class Usage:
-    """Token counts by modality, summed over a session."""
+    """Token counts by modality."""
 
     in_text: int = 0
     in_audio: int = 0
     in_image: int = 0
     out_text: int = 0
     out_audio: int = 0
-
-    def add(self, other: "Usage") -> None:
-        for k in self.__dataclass_fields__:
-            setattr(self, k, getattr(self, k) + getattr(other, k))
-
-    def cost(self, model: str) -> float:
-        p = PRICES.get(model)
-        if p is None:
-            return 0.0
-        return sum(getattr(self, k) * p[k] for k in p) / 1e6
-
-    def total(self) -> int:
-        return sum(getattr(self, k) for k in self.__dataclass_fields__)
-
 
 @dataclass
 class LiveEvent:

@@ -53,9 +53,7 @@ def _excluded(rel: str, is_dir: bool) -> bool:
     if any("/".join(parts[: i + 1]) in EXCLUDE_PATHS for i in range(len(parts))):
         return True
     name = parts[-1]
-    if not is_dir and (name in EXCLUDE_NAMES or name.startswith(".env") or name.endswith(EXCLUDE_SUFFIXES)):
-        return True
-    return False
+    return bool(not is_dir and (name in EXCLUDE_NAMES or name.startswith(".env") or name.endswith(EXCLUDE_SUFFIXES)))
 
 
 def tracked(root: Path) -> set[str] | None:

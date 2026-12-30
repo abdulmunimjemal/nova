@@ -6,9 +6,9 @@ recorded, saved to the Keychain or imported, and settings go to a throwaway copy
 
 Routes (all need the window token, see server.py):
   GET  setup                         the whole view for the current step
-  POST setup  {action, ...}           next {name?} | back | skip | go {step} | agree | demo | reset
+  POST setup  {action, ...}           next {name?, look?} | back | skip | go {step} | agree | demo | reset
                                       | finish {talk?} (talk: Nova starts the first talk)
-                                      | choose {provider?, model?, name?}
+                                      | choose {provider?, model?, name?, reports?}
   POST setup/key   {vendor, key}      test the key (one free request), save it in the Keychain when it works;
                                       a problem turns the mascot red (window and overlay) and says the fix
   POST setup/signin                   is the ChatGPT plan signed in (the Codex app's own status command)
@@ -39,7 +39,7 @@ from novakit.setup import models as models_mod
 from novakit.core import user as user_profile
 from novakit import settings as settings_mod
 from novakit.ui import panels
-from novakit.settings import avatar
+from novakit.settings import avatar, chat, drawing, speech
 from novakit.brain.providers import keydoctor
 from novakit.brain.providers import keys
 from novakit.setup import doctor
@@ -163,9 +163,7 @@ class Setup(SetupKeys):
     def facts(self, c: dict | None = None) -> dict:
         c = c if c is not None else self.choices()
         st = self.store().load()
-        seen = (st.get("setup") or {}).get("seen") or []
-        return {"consent": bool(st.get("consent")), "provider": c.get("provider") or "", "demo": bool(c.get("demo")),
-                "needs_download": self.need() > 0 or "download" in seen}      # shown once: it stays
+        return {"consent": bool(st.get("consent")), "provider": c.get("provider") or "", "demo": bool(c.get("demo"))}
 
     def flow(self) -> setup_flow.Flow:
         """Finished setup opened again starts over, with everything chosen before still there."""
@@ -194,7 +192,7 @@ class Setup(SetupKeys):
                                 for k in setup_flow.PROVIDERS]
             out["more"] = [{"id": k, "name": models_mod.MORE_PROVIDERS[k]["name"], "line": models_mod.MORE_PROVIDERS[k]["line"]}
                            for k in setup_flow.MORE]
-        if step == "key":
+        if step == "provider" and c.get("provider"):
             v = c.get("provider")
             kind = models_mod.provider_kind(v)
             name = models_mod.ALL_PROVIDERS.get(v, {}).get("name") or keydoctor.display_name(v)
@@ -215,28 +213,36 @@ class Setup(SetupKeys):
                                "OpenAI" if p == "chatgpt" else models_mod.ALL_PROVIDERS.get(p, {}).get("name", "your provider"))
             out["on_this_mac"] = (urlsplit(c.get("base_url") or "").hostname or "") in ("localhost", "127.0.0.1", "::1")
             out["check"] = (s.get("model_check") or {}).get(f"{p}:{mid}") or {}
-        if step == "download":
-            out["download"] = self.download_progress()
-        if step == "connections":
-            out["connections"] = connections.view(self.b, self.nova)
         if step == "permissions":
             out["permissions"] = self.permission_cards()
         if step == "voice":
             out["voice"] = self.voice("status")
+        if step == "name" and (self.job is not None or self.need() > 0):
+            out["download"] = self.download_progress()
         if step in ("name", "ready"):
             out["name"] = {"value": user_profile.saved_name(self._prefs())}
         if step == "ready":
             out["ready"] = self.ready()
             out["talk_key"] = self.talk_key()
+            out["reports"] = {"on": bool(self._prefs()["telemetry"]["enabled"])}
+            out["connections"] = connections.view(self.b, self.nova)
         return out
 
     def look(self) -> dict:
-        """How Nova looks as chosen so far, with the colours to pick from: every step draws her so."""
-        chosen = self._prefs()["mascot"]
+        """How Nova looks and sounds as chosen so far, with what there is to pick from: every step draws her so."""
+        prefs = self._prefs()
+        chosen, voice = prefs["mascot"], prefs["voice"]["name"]
         default = settings_mod.DEFAULTS["mascot"]
         keys = LOOK + (("avatar",) if chosen["style"] == "avatar" else ())
-        return {**{k: chosen[k] for k in LOOK}, "avatar": avatar.chosen(chosen), "colours": panels.swatches(),
-                "is_default": all(chosen[k] == default[k] for k in keys)}
+        return {**{k: chosen[k] for k in LOOK}, "avatar": avatar.chosen(chosen, voice), "colours": panels.swatches(),
+                "shades": {c: drawing.shades(c) for c in (*drawing.COLOURS, chosen["colour"])},
+                "voice": voice, "follows": bool(chosen["avatar_follows_voice"]),
+                "voices": [{"id": v, "name": v.capitalize(), "range": speech.voice_range(v),
+                            "avatar": avatar.default_look(v), "pronouns": chat.pronouns({"voice": {"name": v}})}
+                           for v in speech.VOICES],
+                "pronouns": prefs["persona"]["pronouns"],
+                "pronoun_choices": [{"id": p, "name": p.capitalize()} for p in chat.PRONOUNS],
+                "is_default": voice == settings_mod.DEFAULTS["voice"]["name"] and prefs["persona"]["pronouns"] == chat.AUTO and all(chosen[k] == default[k] for k in keys)}
 
     def _have_key(self, vendor: str) -> bool:
         """A key of this company is in the Keychain already."""
@@ -314,7 +320,10 @@ class Setup(SetupKeys):
 
     def _save_look(self, look: dict) -> None:
         parts = look.get("avatar") if isinstance(look.get("avatar"), dict) else {}
-        why = self._apply({**{f"mascot.{k}": look[k] for k in LOOK if k in look},
+        more = {key: look[k] for k, key in (("voice", "voice.name"), ("pronouns", "persona.pronouns")) if k in look}
+        if look.get("follows") is True:
+            more[avatar.FOLLOWS], parts = True, {}
+        why = self._apply({**more, **{f"mascot.{k}": look[k] for k in LOOK if k in look},
                            **{avatar.PREFIX + k: v for k, v in parts.items() if k in avatar.SLOTS}})
         if why:
             raise BadRequest(why)
@@ -323,6 +332,8 @@ class Setup(SetupKeys):
         if "name" in body:
             self._save_name(body["name"])
         c = self.choices()
+        if isinstance(body.get("reports"), bool):
+            self._apply({"telemetry.enabled": body["reports"]})
         if "provider" in body:
             p = str(body["provider"])
             if p not in models_mod.ALL_PROVIDERS:
@@ -429,7 +440,7 @@ class Setup(SetupKeys):
         t = got.get("thinking") or {}
         items.append({"id": "thinking", "name": "Thinking", "state": {"ok": "ok", "error": "bad"}.get(t.get("state"), "wait"),
                       "text": t.get("message") or ("" if t.get("state") == "ok" else "Asking your model"),
-                      **({"step": "key"} if t.get("state") == "error" else {})})
+                      **({"step": "provider"} if t.get("state") == "error" else {})})
         return {"items": items, "ok": all(i["state"] == "ok" for i in items), "download": dl}
 
     # -- permissions ----------------------------------------------------------------------------------------

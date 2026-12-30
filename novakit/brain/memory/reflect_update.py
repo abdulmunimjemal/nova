@@ -55,13 +55,8 @@ def update_check(memory: Memory, added: list[int], client, model: str, changed: 
     if not batch:
         return out
     try:
-        resp = client.messages.create(
-            model=model, max_tokens=1500, system=UPDATE_PROMPT,
-            messages=[{"role": "user", "content": "\n\n".join(batch)}],
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": UPDATE_SCHEMA}})
-        out["usage"] = wire.usage_line(getattr(resp, "usage", None))
-        text = next((b.text for b in getattr(resp, "content", []) if getattr(b, "type", "") == "text"), "")
-        data = wire.loads_json(text) or {}
+        data = wire.ask_json(client, out, UPDATE_SCHEMA, model=model, max_tokens=1500, system=UPDATE_PROMPT,
+                             messages=[{"role": "user", "content": "\n\n".join(batch)}])
     except Exception as e:
         out["error"] = type(e).__name__
         return out
@@ -105,14 +100,10 @@ def forget_rest(memory: Memory, client, model: str, forgotten: list[dict], sessi
     if not rest:
         return out
     try:
-        resp = client.messages.create(
-            model=model, max_tokens=1200, system=user_profile.fill(FORGET_REST_PROMPT),
+        data = wire.ask_json(
+            client, out, FORGET_REST_SCHEMA, model=model, max_tokens=1200, system=user_profile.fill(FORGET_REST_PROMPT),
             messages=[{"role": "user", "content": f"FORGOTTEN: {what}\nWORDS THAT PICK IT OUT: {', '.join(words)}\n\n"
-                       + "\n".join(_record(it) for it in rest)}],
-            output_config={"effort": "low", "format": {"type": "json_schema", "schema": FORGET_REST_SCHEMA}})
-        out["usage"] = wire.usage_line(getattr(resp, "usage", None))
-        text = next((b.text for b in getattr(resp, "content", []) if getattr(b, "type", "") == "text"), "")
-        data = wire.loads_json(text) or {}
+                       + "\n".join(_record(it) for it in rest)}])
     except Exception as e:
         out["error"] = type(e).__name__
         return out

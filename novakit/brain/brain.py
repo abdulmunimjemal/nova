@@ -208,10 +208,11 @@ class Brain(BrainWarm, BrainLearning, BrainToolsMixin, BrainHandsMixin, SafetyGl
                  if safety.ok else ""]
         return "\n\n".join(p for p in parts if p and p.strip())
     def _who_you_are(self):
-        """Her personality, from the setting chat.style: who she is in every reply, not only in small talk."""
-        style = (self.settings.get().get("chat") or {}).get("style") or ""
+        """Nova's personality (setting chat.style) and pronouns: who Nova is in every reply, not only in small talk."""
+        s = self.settings.get()
+        style, w = chat_settings.personality(s), chat_settings.words(chat_settings.pronouns(s))
         return ("Who you are (this is you, in every reply; they can change it by asking, setting chat.style):\n"
-                + style) if style else ""
+                f"{style}\nYour pronouns: {w['subject']}, {w['object']} (setting persona.pronouns).") if style else ""
 
     def _build_system(self):
         tokens = (self.settings.snapshot().get("memory") or {}).get("active_tokens")
@@ -431,11 +432,11 @@ class Brain(BrainWarm, BrainLearning, BrainToolsMixin, BrainHandsMixin, SafetyGl
                     log(f"  [key '{self.keys.label}' failed: {type(cause).__name__}] switching key")
                     self.keys.rotate()
                     tries, last = tries + 1, cause
-            result["error"] = "every key failed"
+            result["error"], result["exception"] = "every key failed", last
             if not self.account_error(last, result):
                 out.put("None of my API keys are working right now.")
         except model_port.ModelError as e:
-            cause = e.cause or e
+            cause = result["exception"] = e.cause or e
             if e.status == 429:
                 result["error"] = "rate limited"
                 if not self.account_error(cause, result):     # OpenAI's insufficient_quota is a 429 too
@@ -451,7 +452,7 @@ class Brain(BrainWarm, BrainLearning, BrainToolsMixin, BrainHandsMixin, SafetyGl
                 if not self.account_error(cause, result, network=True):
                     out.put("I can't reach the internet right now.")
         except Exception as e:
-            result["error"] = repr(e)
+            result["error"], result["exception"] = repr(e), e
             # A missing key or model names its own fix (providers.wire.MissingKey): say it as is.
             if not self.account_error(e, result):
                 out.put(str(e) if getattr(e, "spoken", False) else "Something went wrong on my side.")

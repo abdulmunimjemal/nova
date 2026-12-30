@@ -241,7 +241,7 @@ def test_handle_event_runs_a_model_origin_turn():
         brain = Brain()
         seen = None
 
-        def converse(self, content):
+        def own_turn(self, content):
             Nova.seen = (self.brain.turn.trusted, content[0]["text"])
 
     svc = M.Service(FakeAdapter())

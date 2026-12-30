@@ -354,3 +354,10 @@ def test_the_window_asks_the_running_nova_whether_it_is_looking_for_connected_se
         finally:
             s.stop()
     assert seen == [{"cmd": "connections", "do": "status"}, {"cmd": "connections", "do": "look"}]
+
+
+def test_the_setup_page_asks_for_the_shades_of_a_colour(srv):
+    st, shades = call(srv, "GET", "/api/shades?colour=%23123abc")
+    assert st == 200 and shades["#ffffff"] == "#ffffff" and shades["#9d8cfb"] != "#9d8cfb"
+    assert call(srv, "GET", "/api/shades?colour=violet") == (200, {})
+    assert call(srv, "GET", "/api/shades?colour=mauve")[0] == 400

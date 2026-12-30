@@ -3,6 +3,7 @@
 import threading
 import time
 from novakit.core.log import log
+from novakit.speech.gate import Say, SayKind
 from novakit.voice.speak import loudness
 from novakit.voice.speak import voice_out
 from novakit.voice.speak.pocket import PocketVoice
@@ -14,7 +15,7 @@ def setup_voice(nova) -> None:
     nova.tts = PocketVoice()
     list(nova.tts.stream("Ready.", nova.args.voice))     # loaded and warm for the first reply; let go when unused (speech.model_idle_s)
     nova.ack = nova.on_it = nova.hello = None
-    nova.fillers = []
+    nova.fillers = {}
     threading.Thread(target=nova._load_acks, daemon=True).start()
     nova.acked_this_turn = False
 
@@ -25,12 +26,15 @@ def set_gain(nova) -> None:
 
 class SpeakMixin:
     def _welcome_back(self):
+        """Hello on coming back, only while Nova is awake and a line of its own may be spoken: asleep, only the wake word
+        counts, and no window is opened for it."""
+        if self.paused or self.busy or not (self.listening_active() or time.time() < self.awake_until) \
+                or self.outbox.quiet_for(Say("", SayKind.CATCH_UP)):
+            return
         log("  (welcome back)")
         self.overlay.state("waking")
         self.audio.play(self.hello)
         self.overlay.state("listening")
-        self.awake_until = time.time() + self.follow_up_s()
-        self.listener.show_level = True
 
     def voice_name(self) -> str:
         """The chosen voice (setting voice.name), else the command-line voice."""

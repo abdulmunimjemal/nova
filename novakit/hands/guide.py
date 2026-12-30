@@ -17,7 +17,6 @@ import threading
 import textwrap
 import time
 from collections import deque
-from novakit.hands import apps
 from novakit.hands import ax
 from novakit.hands import axtable
 from novakit.hands import webpage
@@ -101,13 +100,10 @@ class LiveReaders:
             return None
         if not m:
             return None
-        win = None
-        try:  # the front Chrome window, the one chrome_js runs in
-            pid = apps.app_pid(webpage.CHROME)
-            w = ax.attr(ax.app_element(pid), "AXFocusedWindow") if pid else None
-            win = ax.frame_of(ax.attrs(w)) if w is not None else None
+        try:
+            win = webpage.window_in_front()
         except Exception:
-            pass
+            win = None
         frame = webpage.web_to_screen(m["rect"], m, win) if m.get("rect") else None
         return {"frame": frame, "focused": bool(m.get("focused")), "value": m.get("value"), "location": m.get("url")}
 

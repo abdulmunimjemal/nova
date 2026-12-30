@@ -22,6 +22,7 @@ The answer is saved under Nova/agents/results/ and a short version is spoken.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import subprocess
 import threading
@@ -310,10 +311,8 @@ class Bridge(SyncMixin):
             job.update({"running": False, "ok": ok, "answer": answer, "session": sid, "path": path,
                         "short": AFbase.first_sentences(answer, 280), "finished": now_iso()})
             if on_done and not job["stop"].is_set():        # who said stop does not need to hear it stopped
-                try:
+                with contextlib.suppress(Exception):
                     on_done(job)
-                except Exception:
-                    pass
 
         if wait:
             run()
@@ -394,11 +393,9 @@ def run_tool(brain, inp: dict) -> str:
         def done(job):
             spoken = f"{LABELS[job['agent']]} finished. {job['short']}"
             body = f"{job['short']} Full answer saved at {job['path']}."
-            try:
+            with contextlib.suppress(Exception):
                 brain.archive("event", f"[{LABELS[job['agent']]} job {job['id']}] {job['answer'][:4000]}",
                               {"agent_job": job["id"], "path": job["path"]})
-            except Exception:
-                pass
             if nova is not None and hasattr(nova, "deliver"):
                 nova.deliver({"id": f"agent-{job['id']}", "title": f"{LABELS[job['agent']]} finished",
                               "body": body, "spoken": spoken, "suggested_channel": "speak"})

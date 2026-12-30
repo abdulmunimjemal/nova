@@ -143,8 +143,3 @@ def place(pid: int, how: str, x=None, y=None, w=None, h=None, display: str = "")
     got = ax.frame_of(ax.attrs(win)) or {}
     return True, (f"Window now at {int(got.get('x', nx))},{int(got.get('y', ny))} size {int(got.get('w', nw))}x"
             f"{int(got.get('h', nh))} on {screen['name'] or 'the display'}.")
-
-
-def window_place(pid: int, how: str, x=None, y=None, w=None, h=None, display: str = "") -> str:
-    """What place() says."""
-    return place(pid, how, x, y, w, h, display)[1]

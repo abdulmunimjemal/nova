@@ -89,10 +89,11 @@ class SetupKeys:
             return False
         speak = self._prefs()["setup"]["speak_problems"]
         try:
-            msg = "" if d.mood == "ok" else f"{d.title}: {d.fix}"
+            # Only what is really broken turns Nova red: offline, busy or "could not check" would stay red for good.
+            msg = f"{d.title}: {d.fix}" if d.mood == "red" else ""
             r = control.send({"cmd": "setup_problem", "message": msg[:160], "speak": speak and d.mood == "red"},
                              timeout=1.5)
-            return bool(r.get("ok")) and speak and d.mood == "red"
+            return bool(r.get("ok") and speak and msg)
         except Exception:
             return False
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import types
 
+import pytest
+
 from novakit.ui import companion_wiring as W
 from novakit.hands import guide as G
 from novakit.settings import DEFAULTS
@@ -149,6 +151,20 @@ def test_pill_withdrawn_when_the_question_ends_and_setting_off():
     ap.pending = {"key": "k3", "reason": "asks", "turn": 3, "at": 3.0}
     w.check_pill()
     assert len(nova.companion.named("confirm")) == 1
+
+
+@pytest.mark.parametrize("how", [{"approved": True}, {"approved": False}, {"approved": False, "timeout": True}])
+def test_an_answered_or_run_out_pill_does_not_come_back(how):
+    w, nova = make()
+    ap = nova.brain.approvals
+    ap.pending = {"key": "k", "reason": "asks", "turn": 3, "at": 1.0}
+    w.check_pill()
+    w.drawer.on_event({"event": "confirm", "id": "ask-1", **how})
+    w.check_pill()                                            # the question is still open: the answer is queued
+    assert len(nova.companion.named("confirm")) == 1
+    ap.pending = {"key": "k", "reason": "asks", "turn": 4, "at": 2.0}      # asked again: a new pill
+    w.check_pill()
+    assert len(nova.companion.named("confirm")) == 2
 
 
 # ---- preview flight ---------------------------------------------------------------------------------------------

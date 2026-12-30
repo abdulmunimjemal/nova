@@ -134,3 +134,12 @@ def test_voice_is_not_released_while_a_frame_is_made():
         t.start()
         t.join()
     assert results == [False] and v.net is not None
+
+
+def test_the_model_cache_is_capped_for_the_whole_process():
+    """MLX's cache grew with every new audio or sentence length when nothing capped it (17.5 GB over 200 clips)."""
+    import mlx.core as mx
+    infer.limit_cache(12345678)
+    assert mx.set_cache_limit(infer.CACHE_BYTES) == 12345678       # set_cache_limit returns the limit it replaces
+    assert infer.CACHE_BYTES <= 64 * 1024**2
+

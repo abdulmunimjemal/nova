@@ -308,25 +308,23 @@ def explain(vendor: str, code: str, status: int | None = None, wrong_company: st
 
 
 # ------------------------------------------------------------------------------------------ transport
-def _get(url: str, headers: dict) -> tuple[int | None, str]:
+def _request(method: str, url: str, headers: dict, timeout: int, cap: int, **kw) -> tuple[int | None, str]:
     s = requests.Session()
     s.trust_env = False
     try:
-        r = s.get(url, headers={**headers, "User-Agent": "curl/8.4.0", "Accept": "application/json"},
-                  timeout=10, allow_redirects=False)
-        return r.status_code, r.text[:MAX_LIST]
+        r = s.request(method, url, headers={**headers, "User-Agent": "curl/8.4.0"}, timeout=timeout,
+                      allow_redirects=False, **kw)
+        return r.status_code, r.text[:cap]
     except requests.RequestException:
         return None, ""
+
+
+def _get(url: str, headers: dict) -> tuple[int | None, str]:
+    return _request("GET", url, {**headers, "Accept": "application/json"}, 10, MAX_LIST)
 
 
 def _post(url: str, headers: dict, body: dict) -> tuple[int | None, str]:
-    s = requests.Session()
-    s.trust_env = False
-    try:
-        r = s.post(url, headers={**headers, "User-Agent": "curl/8.4.0"}, json=body, timeout=15, allow_redirects=False)
-        return r.status_code, r.text[:20000]
-    except requests.RequestException:
-        return None, ""
+    return _request("POST", url, headers, 15, 20000, json=body)
 
 
 def diagnose(vendor: str, key: str, *, probe: bool = False, get=_get, post=_post) -> Diagnosis:
@@ -389,24 +387,6 @@ def server(url: str, key: str = "", get=_get) -> tuple[str, Diagnosis]:
         return url, made("No answer", f"Nova could not reach {host}.", "Check the address, and that the server is running.", "warn")
     return url, made("No models found", f"{host} answered, but not with a list of models.",
                      "Check the address. It often ends in /v1.")
-
-
-def from_exception(vendor: str, exc: BaseException) -> Diagnosis | None:
-    """A provider error raised while Nova runs (SDK or HTTP), as a Diagnosis for the mascot; None when it is
-    not an account problem (a bad request of Nova's own, a timeout of one call)."""
-    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-    text = scrub(str(exc))
-    if status is None:
-        low = text.lower()
-        if any(w in low for w in REGION_WORDS):
-            return explain(vendor, REGION)
-        if any(w in low for w in CREDIT_WORDS):
-            return explain(vendor, NO_CREDIT)
-        return None
-    code = classify(int(status), text, vendor)
-    if code in (BAD_KEY, NO_CREDIT, REGION, NO_ACCESS, RATE_LIMIT):
-        return explain(vendor, code, int(status))
-    return None
 
 
 # ------------------------------------------------------------------------------------- sample mode

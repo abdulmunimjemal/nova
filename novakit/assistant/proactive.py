@@ -10,6 +10,7 @@ Settings are read on every tick (the user changes them by voice), never cached.
 """
 from __future__ import annotations
 
+import contextlib
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -120,10 +121,8 @@ class Proactive(ProactiveBriefs):
         if self._job is not None and not self._job.cancelled:
             return
         if self.log_path:
-            try:
+            with contextlib.suppress(Exception):
                 setup_logging(Path(self.log_path))
-            except Exception:
-                pass
         self._stop.clear()
         self._job = clock.every("proactive", self.tick_seconds, self.tick, slow=True, first=0)
         log.info("proactive engine started")

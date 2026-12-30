@@ -113,9 +113,7 @@ def screen_is_on() -> bool:
             return False
         if d.get("kCGSSessionOnConsoleKey") is False:
             return False
-        if Q.CGDisplayIsAsleep(Q.CGMainDisplayID()):
-            return False
-        return True
+        return not Q.CGDisplayIsAsleep(Q.CGMainDisplayID())
     except Exception:
         log.exception("screen_is_on failed")
         return True

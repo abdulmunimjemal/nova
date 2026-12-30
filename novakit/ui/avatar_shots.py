@@ -1,4 +1,4 @@
-"""The people of the app's avatar sheet (macapp Dev/MascotShots.swift), with their looks worked out here, so the app
+"""The looks of the app's avatar and colour sheets (macapp Dev/MascotShots.swift), worked out here, so the app
 repeats no colour. Nothing is read from or written to Nova's own data.
 
     .venv/bin/python -m novakit.ui.avatar_shots /tmp/looks.json
@@ -31,5 +31,11 @@ def looks() -> dict:
     return {name: drawing.mascot_look({"mascot": {"style": "avatar", "avatar": parts}}) for name, parts in PEOPLE.items()}
 
 
+def colours() -> dict:
+    """The mascot by each colour of the look sheet."""
+    named = (*drawing.COLOURS.values(), "#e5484d", "#14213d", "#8c8c8c")
+    return {c: drawing.mascot_look({"mascot": {"colour": c}}) for c in named}
+
+
 if __name__ == "__main__":
-    Path(sys.argv[1]).write_text(json.dumps(looks()), encoding="utf-8")
+    Path(sys.argv[1]).write_text(json.dumps({**looks(), **colours()}), encoding="utf-8")

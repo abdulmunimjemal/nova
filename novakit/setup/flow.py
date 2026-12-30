@@ -3,22 +3,21 @@
 Pure logic, no UI and no network: novakit/ui/setup_api.py serves it to the window (novakit/ui/web/setup.*), and the menu
 bar asks needs_setup() on start.
 
-As few steps as possible, each with one thing to do. The slow part comes early and runs behind the rest, and each thing is
-asked right before it is needed. Steps, in order (a step that does not apply is passed over):
-  name         the mascot says hello and asks the name: one box, Enter continues (empty means "the user")
-  download     the models that run on this Mac: one button, then setup goes on while they arrive
-  provider     four big choices with the companies' own marks (OpenRouter, Anthropic, OpenAI, Google Gemini);
-               "More providers" opens the ChatGPT plan, any other server that speaks the OpenAI API, and the Demo model
-  key          paste the key, Test; a problem turns the mascot red with the reason and the fix
-  model        the fastest model that does the job is already picked; another one is tried with one small request when it is
-               picked (novakit/brain/providers/modelcheck.py); "Agree and continue" is the user's consent
+As few steps as possible, each with one thing to do. The slow part starts at once and runs behind the rest, and each
+thing is asked right before it is needed. Steps, in order (a step that does not apply is passed over):
+  name         the mascot says hello and asks the name; the same button starts the download of the models that run on
+               this Mac ("Download later" leaves it for the last step)
+  provider     whose model Nova thinks with, and right under it what connects it: the key and Test, the ChatGPT plan's
+               sign-in, or another server's address; "More providers" also has the Demo model
+  model        the fastest model that does the job is already picked; another one is tried with one small request when it
+               is picked (novakit/brain/providers/modelcheck.py); "Agree and continue" is the user's consent
   permissions  the missing ones on one page, each turns green by itself once it is on
   voice        optional: three short sentences, and Nova knows the user's voice from others (novakit/app/first_run.py)
-  look         optional: the mascot's colour, antenna tip and cheeks, or an avatar in its place, with a live preview;
-               skipping keeps it as it is
-  ready        Nova checks that it hears, speaks, decides and thinks, with the download's progress until it is done; then
-               it starts the first talk (novakit/assistant/first_talk.py), where the rest of the setup happens in words:
-               what it found on this Mac and what to set up
+  look         optional: Nova's voice (with a sample), pronouns and face, the mascot or an avatar, with a live preview; an avatar
+               nobody dressed yet goes with the voice; "Keep the default" changes nothing
+  ready        Nova checks that it hears, speaks, decides and thinks, with the download's progress until it is done, what
+               it found connected in other programs, and one switch for anonymous reports (telemetry.enabled,
+               docs/anonymous-reports.md); then it starts the first talk (novakit/assistant/first_talk.py)
 
 Everything else (live voice, other speech engines, base URLs, the morning brief) is in Settings or a spoken request.
 Hermes and OpenClaw are never asked about: Nova imports what they know, read-only.
@@ -28,6 +27,7 @@ The state lives in DATA/onboarding.json under "setup", next to the older first-r
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -38,11 +38,12 @@ from novakit import settings as settings_mod
 from novakit.brain import providers         # the default model per provider
 from novakit.setup import models
 
-STEPS = ("name", "download", "provider", "key", "model", "connections", "permissions", "voice", "look", "ready")
-NAMES = {"name": "Hello", "download": "Download", "provider": "Provider", "key": "API key", "model": "Model",
-         "connections": "Your services", "permissions": "Permissions", "voice": "Your voice", "look": "Your Nova",
-         "ready": "Ready"}
-SKIPPABLE = {"download", "key", "connections", "permissions", "voice", "look"}
+STEPS = ("name", "provider", "model", "permissions", "voice", "look", "ready")
+NAMES = {"name": "Hello", "provider": "Connect", "model": "Model", "permissions": "Permissions",
+         "voice": "Know your voice", "look": "Voice and look", "ready": "Ready"}
+SKIPPABLE = {"provider", "permissions", "voice", "look"}
+MERGED = {"download": "name", "key": "provider", "connections": "permissions", "reports": "ready"}   # where a
+#                                                   step saved by an older Nova is now
 GATE = "model"                       # "Agree and continue": nothing is sent before this yes
 PROVIDERS = tuple(models.PROVIDERS)                  # the four big cards
 MORE = tuple(models.MORE_PROVIDERS)                  # "More providers"
@@ -50,13 +51,8 @@ MORE = tuple(models.MORE_PROVIDERS)                  # "More providers"
 
 # ------------------------------------------------------------------------------------------- the flow
 def applies(step: str, facts: dict) -> bool:
-    """Whether a step is shown. facts: provider, demo (the Demo model: no key, no model to pick or to use their services with), needs_download (a model
-    that runs on this Mac was missing when setup began)."""
-    if step in ("key", "model", "connections"):
-        return not facts.get("demo")
-    if step == "download":
-        return bool(facts.get("needs_download"))
-    return True
+    """Whether a step is shown. facts: demo (the Demo model: there is no model to pick)."""
+    return not (step == "model" and facts.get("demo"))
 
 
 def gate_open(facts: dict) -> bool:
@@ -65,7 +61,7 @@ def gate_open(facts: dict) -> bool:
 
 
 class Flow:
-    """Where setup is. facts: consent, provider, demo, needs_download."""
+    """Where setup is. facts: consent, provider, demo."""
 
     def __init__(self, step: str = STEPS[0], seen=None, finished: bool = False):
         self.step = step if step in STEPS else STEPS[0]
@@ -129,11 +125,10 @@ class Flow:
         """Leave this step for later. Never passes the gate without the user's yes."""
         if not self.can_skip():
             return False
+        if self.step == "provider" and not self.can_continue(f):
+            return False                # the key can wait, the choice of provider cannot
         n = self._after(f)
         if n is None or self._past_gate(n, f):
-            if self.step == "key" and GATE in STEPS and applies(GATE, f):
-                self._go(GATE)          # no key yet: they can still agree and pick the model
-                return True
             return False
         self._go(n)
         return True
@@ -161,7 +156,8 @@ class Flow:
     def resume(cls, saved: str | None, seen, f: dict, finished: bool = False) -> "Flow":
         """Back where the user stopped. A step that no longer applies falls back to the one before it; a step past
         the gate without the user's yes falls back to the gate."""
-        flow = cls(STEPS[0], (x for x in seen if x in STEPS), finished)
+        flow = cls(STEPS[0], (y for y in (MERGED.get(x, x) for x in seen) if y in STEPS), finished)
+        saved = MERGED.get(saved, saved)
         if saved not in STEPS:
             return flow
         target = saved
@@ -176,7 +172,7 @@ class Flow:
     def to_dict(self, f: dict) -> dict:
         i, n = self.position(f)
         return {"step": self.step, "name": NAMES[self.step], "position": f"Step {i} of {n}", "index": i,
-                "count": n, "finished": self.finished, "can_back": self.can_back(), "can_skip": self.can_skip(),
+                "count": n, "finished": self.finished, "can_back": self.can_back(), "can_skip": self.can_skip() and (self.step != "provider" or self.can_continue(f)),
                 "can_continue": self.can_continue(f), "gate": self.step == GATE,
                 "steps": [{"id": s, "name": NAMES[s], "seen": s in self.seen, "on": s == self.step}
                           for s in self.visible(f)]}
@@ -269,10 +265,8 @@ def needs_setup(data_dir: Path, env: dict | None = None, show_on_first_run: bool
     if store.path.exists():
         return not bool(store.load().get("finished"))
     if used_before(Path(data_dir)):
-        try:
+        with contextlib.suppress(OSError):
             store.save({"finished": True, "consent": True, "step": "practice", "migrated": True})
-        except OSError:
-            pass
         return False
     return True
 

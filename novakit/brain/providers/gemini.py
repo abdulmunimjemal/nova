@@ -47,16 +47,10 @@ def default_thinking(model: str) -> dict | None:
     return {"thinkingLevel": "minimal"}
 
 
-def _remember(tid: str, sig: str) -> None:
-    _SIGNATURES[tid] = sig
-    while len(_SIGNATURES) > _MAX_SIGNATURES:
-        _SIGNATURES.popitem(last=False)
-
-
-def _remember_server_parts(tid: str, parts: list) -> None:
-    _SERVER_PARTS[tid] = list(parts)
-    while len(_SERVER_PARTS) > _MAX_SIGNATURES:
-        _SERVER_PARTS.popitem(last=False)
+def _remember(store: OrderedDict, tid: str, value) -> None:
+    store[tid] = value
+    while len(store) > _MAX_SIGNATURES:
+        store.popitem(last=False)
 
 
 def grounding_sources(meta: dict) -> tuple[str, list[dict]]:
@@ -214,9 +208,9 @@ class Gemini:
                             if fc:
                                 tid = fc.get("id") or new_tool_id()
                                 if server:
-                                    _remember_server_parts(tid, server)
+                                    _remember(_SERVER_PARTS, tid, list(server))
                                 if part.get("thoughtSignature"):
-                                    _remember(tid, part["thoughtSignature"])
+                                    _remember(_SIGNATURES, tid, part["thoughtSignature"])
                                 yielded = made_call = True
                                 args = fc.get("args")
                                 yield ("tool", tid, fc.get("name") or "", args if isinstance(args, dict) else {})

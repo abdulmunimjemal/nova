@@ -197,6 +197,7 @@ class SideNova(ConversationMixin, FirstRunMixin):
                                      sleep_requested=False, archive=lambda *a: None,
                                      side_speech_for_me=lambda t: self.checked.append(t) or for_me)
         self.voiceid, self.listen_mode, self.decider = None, None, decider
+        self.overlay = SimpleNamespace(state=lambda s: None)
         self.audio, self.ptt = SimpleNamespace(speaking=True, flush=lambda: None), []
         self.interrupt, self.inject_lock, self.injected = threading.Event(), threading.Lock(), []
         self.stop_note, self.recent_said, self._said_at, self.last_active = None, deque(maxlen=12), 0.0, 0.0

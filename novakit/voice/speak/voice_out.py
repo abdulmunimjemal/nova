@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from novakit.voice.speak.pocket import VOICES
+from novakit.voice.speak.resample import Resampler
 
 TEST_REPLY = "Hi, I'm Nova. Hold the talk keys, or say Hey Nova, and tell me what to do."
 
@@ -121,3 +122,16 @@ def stretch_stream(chunks, rate: float, sr: int = 48000):
     tail = st.flush()
     if len(tail):
         yield tail
+
+
+def tone_stream(chunks, rate: float, semitones: float = 0.0, gain: float = 1.0, sr: int = 48000):
+    """The chunks at `rate`, `semitones` higher (lower when negative) and `gain` louder, the length set by rate only:
+    stretched by rate/p, then played p times faster (p = 2 ** (semitones / 12)), which moves the pitch by p."""
+    p = 2 ** (semitones / 12)
+    if abs(p - 1) < 1e-3:
+        out = stretch_stream(chunks, rate, sr)
+    else:
+        rs = Resampler(round(sr * p), sr)
+        out = (y for y in (rs.feed(c) for c in stretch_stream(chunks, rate / p, sr)) if len(y))
+    for c in out:
+        yield c * np.float32(gain) if gain != 1.0 else c

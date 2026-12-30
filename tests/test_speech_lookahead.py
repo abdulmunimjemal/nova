@@ -151,3 +151,74 @@ def test_a_voice_that_never_reports_played_does_not_hold_nova_forever(tmp_path, 
     t0 = time.perf_counter()
     n.speak_stream(q, threading.Event())
     assert time.perf_counter() - t0 < 5.0
+
+
+@pytest.mark.parametrize("speed, learned", [(1.5, 2.0), (0.6, 0.6)])     # playing piece by piece, and still holding
+def test_nothing_more_is_queued_once_the_user_starts_talking(tmp_path, monkeypatch, speed, learned):
+    n = nova(tmp_path, monkeypatch, fake_voice(speed), learned=learned)
+    after, real = [], n.audio.play
+
+    def play(a):
+        if n.hush.is_set():
+            after.append(len(a))
+        return real(a)
+    n.audio.play = play
+
+    def barge():                                  # what _barge_in does
+        n.hush.set()
+        n.audio.flush()
+    threading.Timer(0.5, barge).start()
+    q = queue.Queue()
+    q.put("This sentence goes on for quite a while and then some more words.")
+    q.put(None)
+    n.speak_stream(q, threading.Event())
+    assert n.hush.is_set() and not after
+
+
+def test_a_failure_while_taking_sentences_in_ends_the_reply(tmp_path, monkeypatch):
+    def bad(s):
+        raise ValueError("anything raising on the intake thread")
+    lines = []
+    monkeypatch.setattr(player, "clean_for_speech", bad)
+    monkeypatch.setattr(player, "log", lines.append)
+    n = nova(tmp_path, monkeypatch, fake_voice(5.0))
+    q = queue.Queue()
+    q.put("Hello.")
+    q.put(None)
+    th = threading.Thread(target=n.speak_stream, args=(q, threading.Event()), daemon=True)
+    th.start()
+    th.join(3)
+    stuck = th.is_alive()
+    n.interrupt.set()
+    assert not stuck and any("ValueError" in line for line in lines)
+
+
+def test_a_line_of_nova_s_own_is_heard_after_a_barge_in(tmp_path, monkeypatch):
+    """A timer or "Done." outside a model round: the hush of an earlier interruption is over once they stop talking."""
+    n = nova(tmp_path, monkeypatch, fake_voice(20.0))
+    queued, real = [], n.audio.play
+    n.audio.play = lambda a: queued.append(len(a)) or real(a)
+    n.hush.set()
+    n.listener.in_speech = True                    # still talking: stay quiet
+    n._say("Your tea is ready.")
+    assert not queued
+    n.listener.in_speech = False
+    n._say("Your tea is ready.")
+    assert queued and not n.hush.is_set()
+
+
+def test_a_voice_that_fails_on_one_sentence_does_not_end_the_reply(tmp_path, monkeypatch):
+    """A failure inside the voice skips that sentence; the next one still plays (it once could end Nova)."""
+    good = fake_voice(3.0, startup=0.0)
+
+    def make(text):
+        if "broken" in text:
+            raise RuntimeError("voice model failed")
+        return good(text)
+    n = nova(tmp_path, monkeypatch, make)
+    q = queue.Queue()
+    for s in ("This one is broken.", "This one plays."):
+        q.put(s)
+    q.put(None)
+    n.speak_stream(q, threading.Event())
+    assert n.audio.first is not None                         # the second sentence reached the speaker

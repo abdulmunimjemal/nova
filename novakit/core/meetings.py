@@ -396,7 +396,6 @@ class MeetingStore:
 
     def size(self) -> dict:
         """How much is kept, for the settings page."""
-        r = self.s._one("SELECT (SELECT COUNT(*) FROM meetings) AS meetings, "
-                        "(SELECT COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM meeting_lines) "
-                        "+ (SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) FROM meeting_notes) AS bytes")
-        return r
+        return self.s._one("SELECT (SELECT COUNT(*) FROM meetings) AS meetings, "
+                           "(SELECT COALESCE(SUM(LENGTH(CAST(text AS BLOB))), 0) FROM meeting_lines) "
+                           "+ (SELECT COALESCE(SUM(LENGTH(CAST(body AS BLOB))), 0) FROM meeting_notes) AS bytes")

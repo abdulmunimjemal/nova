@@ -72,8 +72,6 @@ class OpenAIRealtimeBackend:
         self._images: list[str] = []
         self._crops_since_full = 0
         self._seq = 0
-        self.frames_sent = 0
-        self.reconnects = 0
 
     supports_images = True   # screen frames as input_image items
 
@@ -154,7 +152,6 @@ class OpenAIRealtimeBackend:
         self._images.append(item_id)
         self._crops_since_full = self._crops_since_full + 1 if crop else 0
         self.prefers_crops = self._crops_since_full + 1 < self.keep_images
-        self.frames_sent += 1
         return True
 
     def send_text(self, text: str) -> None:
@@ -166,12 +163,6 @@ class OpenAIRealtimeBackend:
         self._send({"type": "conversation.item.create",
                     "item": {"type": "function_call_output", "call_id": call_id, "output": json.dumps(result)}})
         self._send({"type": "response.create"})
-
-    def interrupt(self) -> None:
-        try:
-            self._send({"type": "response.cancel"})
-        except ProviderError:
-            pass
 
     def events(self) -> Iterator[LiveEvent]:
         while True:
@@ -202,23 +193,18 @@ class OpenAIRealtimeBackend:
                 yield LiveEvent("activity", active=True)
             elif kind == "input_audio_buffer.speech_stopped":
                 yield LiveEvent("activity", active=False)
-            elif kind == self.function_call_event == "response.function_call_arguments.done":
-                try:
-                    args = json.loads(ev.get("arguments") or "{}")
-                except ValueError:
-                    args = {"_raw": ev.get("arguments")}
-                yield LiveEvent("tool_call", call_id=ev.get("call_id", ""), name=ev.get("name", ""),
-                                args=args if isinstance(args, dict) else {"_raw": args})
             elif kind == self.function_call_event:
-                item = ev.get("item") or {}
-                # The argument stream can end even when the call is interrupted.
-                if item.get("type") != "function_call" or item.get("status") != "completed":
-                    continue
+                call = ev
+                if kind == "response.output_item.done":
+                    call = ev.get("item") or {}
+                    # The argument stream can end even when the call is interrupted.
+                    if call.get("type") != "function_call" or call.get("status") != "completed":
+                        continue
                 try:
-                    args = json.loads(item.get("arguments") or "{}")
+                    args = json.loads(call.get("arguments") or "{}")
                 except ValueError:
-                    args = {"_raw": item.get("arguments")}
-                yield LiveEvent("tool_call", call_id=item.get("call_id", ""), name=item.get("name", ""),
+                    args = call.get("arguments")
+                yield LiveEvent("tool_call", call_id=call.get("call_id", ""), name=call.get("name", ""),
                                 args=args if isinstance(args, dict) else {"_raw": args})
             elif kind == "response.done":
                 resp = ev.get("response") or {}

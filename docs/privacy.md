@@ -5,7 +5,8 @@ description: What stays on your Mac, what leaves it, when and to whom, and the s
 
 # Privacy
 
-Nova has no server and sends no telemetry. What leaves the Mac goes to services you chose, under your own accounts.
+Nova has no server of its own. What leaves the Mac goes to services you chose, under your own accounts. The one exception
+is [anonymous reports](anonymous-reports.md) of what breaks: off unless you turn them on, and they carry no words, screen or names.
 
 Ask **"Hey Nova, what leaves my Mac?"** for the answer with your settings. Nova also shows it once, the first time it reads
 the screen.
@@ -58,6 +59,7 @@ If the provider is a server on your own Mac, what goes to it stays on the Mac.
     | Mail and calendar through `gws` | Google | when you signed in with it |
     | Slack and Notion with your own tokens | Slack, Notion | `accounts.slack.enabled`, `accounts.notion.enabled` |
     | Update checks | the feed in `updates.source` | `updates.check_daily` |
+    | [Anonymous reports](anonymous-reports.md) of what breaks | PostHog (US), for Nova's makers | `telemetry.enabled` |
 
 ## What Nova does without asking
 

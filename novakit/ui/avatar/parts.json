@@ -1,5 +1,5 @@
 {
- "about": "Nova's avatar: the one source of its art, read by the web page (ui/web/avatar.js), the app (macapp Panel/Avatar*.swift) and the settings (settings/drawing.py). One 200 by 200 space; paths use absolute M, L, C and Z only. Colours are \"#rrggbb[aa]\", a colour role, or a gradient name.",
+ "about": "Nova's avatar: the one source of its art and of its default looks (looks: what differs from each slot's default, by the range of the voice), read by the web page (ui/web/avatar.js), the app (macapp Panel/Avatar*.swift) and the settings (settings/drawing.py). One 200 by 200 space; paths use absolute M, L, C and Z only. Colours are \"#rrggbb[aa]\", a colour role, or a gradient name.",
  "view": [-4, -4, 208, 208],
  "layers": ["wrapBack", "hairBack", "bust", "ears", "face", "beard", "live", "hairFront", "hairTop", "wrap", "hat", "brows", "glasses", "earrings"],
  "still": ["wrapBack", "hairBack", "bust"],
@@ -416,6 +416,10 @@
   },
   {"id": "outfit", "name": "Outfit", "tab": "Clothes", "palette": "clothes", "role": "outfit", "default": "violet"}
  ],
+ "looks": {
+  "low": {},
+  "high": {"hair": "long", "brows": "arched", "earrings": "studs"}
+ },
  "eye": {
   "at": [[77, 94], [123, 94]],
   "white": "M0 -12.2C5.8 -12.2 10.5 -6.74 10.5 0C10.5 6.74 5.8 12.2 0 12.2C-5.8 12.2 -10.5 6.74 -10.5 0C-10.5 -6.74 -5.8 -12.2 0 -12.2Z",

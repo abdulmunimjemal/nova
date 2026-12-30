@@ -23,7 +23,7 @@ struct PermissionsGroup: View {
         }
         .task {
             while !Task.isCancelled {
-                if let next: PermissionsReply = try? await model.api.get("permissions"), next != reply { reply = next }
+                if !model.isWindowClosed, let next: PermissionsReply = try? await model.api.get("permissions"), next != reply { reply = next }
                 try? await Task.sleep(for: .seconds(2))
             }
         }

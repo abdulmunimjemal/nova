@@ -4,6 +4,7 @@ went; the card lists the files in the folder. Parallel jobs are delivered one at
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import threading
@@ -72,11 +73,9 @@ def show_files(job: Job, kinds=_kinds, run=subprocess.run) -> str:
 
 def record(brain, job: Job) -> None:
     """Into Nova's history: what was done, and where the whole answer is."""
-    try:
+    with contextlib.suppress(Exception):
         brain.archive("event", f"[{job.label} job {job.id}, {job.status}] {job.answer[:4000] or job.error}",
                       {"agent_job": job.id, "path": job.path})
-    except Exception:
-        pass
 
 
 def deliver(brain, job: Job) -> None:

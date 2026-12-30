@@ -39,7 +39,8 @@ cd nova                  # Nova runs from here: put it where it can stay
 
 ## Set up
 
-A window leads you through the downloads, your key, your services, the permissions and, if you like, your voice.
+A window leads you through your name and the one download, your key, the model, the permissions and, if you like, your voice
+and how Nova sounds and looks.
 
 <video controls preload="none" playsinline width="1040" height="720" poster="../media/setup.jpg" aria-label="Film of the setup, one minute and nine seconds, with captions">
   <source src="../media/setup.mp4" type="video/mp4">

@@ -44,6 +44,7 @@ from novakit.core import paths
 from novakit.brain.providers import keys
 from novakit.brain.providers import runtime_errors
 from novakit.safety import redact
+from novakit.voice.listen import listen_mode
 from novakit.voice.speak.resample import OUT_RATE, Resampler
 
 KEY_RECHECK_S = 30.0
@@ -61,9 +62,10 @@ ENGINES = {
 # Rates of models whose reply may not say it (OpenRouter docs: HeyGen pcm is 44.1 kHz mono).
 KNOWN_RATES = {"heygen/": 44100}
 CLIPS = (("on_it", "On it."), ("ack", "Yes?"), ("here", "I'm here."), ("hello", "Hello, master."),
-         ("f_sure", "Sure."), ("f_okay", "Okay."), ("f_letme", "Let me see."), ("f_right", "Right."),
-         ("f_one", "One sec."), ("mode_active", "Listening to everything."),
-         ("mode_passive", "Only when you call me."))     # novakit/voice/listen/listen_mode.py LINES and MODE_CLIPS
+         ("f_sure", "Sure."), ("f_letme", "Let me see."), ("f_one", "One sec."), *((listen_mode.MODE_CLIPS[m], listen_mode.LINES[m]) for m in listen_mode.MODES))
+# The CLIPS said the moment they stop talking, by what the request is (ConversationMixin.filler_purpose picks the group).
+# No "Right." or "Okay.": they agree with a statement, and fit neither a thing to do nor a thing to look up.
+FILLERS = {"doing": ("f_sure", "on_it"), "thinking": ("f_letme", "f_one")}
 CLIP_DIR = Path.home() / "Library/Application Support/Nova/voice/acks"
 
 
@@ -218,7 +220,6 @@ class CloudVoice:
         self.post = post or _post
         self.clock = clock
         self.down_until = 0.0
-        self.last_error = ""
         self.lock = threading.Lock()
 
     def pick(self, cfg: dict) -> Pick | None:
@@ -258,7 +259,6 @@ class CloudVoice:
         with self.lock:
             self.down_until = self.clock() + wait
         why = f"HTTP {status}" if status else (str(e) if isinstance(e, CloudVoiceError) else type(e).__name__)
-        self.last_error = why
         return why
 
 
@@ -282,8 +282,7 @@ def _post(url: str, key: str, body: dict, timeout_s: float):
 
     def chunks():
         try:
-            for c in r.iter_content(chunk_size=4096):
-                yield c
+            yield from r.iter_content(chunk_size=4096)
         except requests.RequestException as e:
             raise CloudVoiceError("timed out" if isinstance(e, requests.Timeout) else "the audio stream broke") from None
         finally:
@@ -330,12 +329,9 @@ def speak(nova, text: str, voice: CloudVoice | None = None):
 
 def _run(nova, voice: CloudVoice, pick: Pick, text: str, cfg: dict):
     got = False
-    t0 = time.perf_counter()
     try:
         for piece in voice.stream(pick, text, cfg):
-            if not got:
-                got = True
-                nova._cloud_first_ms = (time.perf_counter() - t0) * 1000
+            got = True
             yield piece
     except Exception as e:
         why = voice.failed(pick, e, cfg)
@@ -446,10 +442,7 @@ def clips_for(pick: Pick, voice: CloudVoice, cfg: dict, folder: Path | None = No
             a, sr = sf.read(str(f), dtype="float32")
             if sr != OUT_RATE or not len(a):
                 continue
-            n = min(len(a), 480)
-            a[:n] *= np.linspace(0, 1, n, dtype=np.float32)
-            a[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
-            out[key] = a
+            out[key] = fade_edges(a)
         except Exception:
             continue
     return out
@@ -465,19 +458,31 @@ def use_clips(nova, voice: CloudVoice | None = None) -> bool:
     got = clips_for(pick, voice, cfg)
     if not got:
         return False
+    put_clips(nova, got)
+    nova._clips_for = pick.ident
+    return True
+
+
+def fade_edges(a: np.ndarray) -> np.ndarray:
+    """A 10 ms fade at both ends of a saved short line."""
+    n = min(len(a), 480)
+    a[:n] *= np.linspace(0, 1, n, dtype=np.float32)
+    a[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
+    return a
+
+
+def put_clips(nova, got: dict) -> None:
+    """Give Nova the short lines it has audio for (CLIPS keys); what is missing keeps what it had."""
     for k in ("on_it", "ack", "here", "hello"):
         if k in got:
             setattr(nova, k, got[k])
     if "f_letme" in got:
-        nova.let_me = got["f_letme"]
-    fill = [got[k] for k in ("f_sure", "f_okay", "f_letme", "f_right", "f_one") if k in got]
-    if fill:
-        nova.fillers = fill
-    modes = {m: got[k] for m, k in (("active", "mode_active"), ("passive", "mode_passive")) if k in got}
+        nova.let_me = got["f_letme"]          # played when the model starts a web search
+    fill = {p: [(k, got[k]) for k in keys if k in got] for p, keys in FILLERS.items()}
+    nova.fillers = {**(getattr(nova, "fillers", None) or {}), **{p: clips for p, clips in fill.items() if clips}}
+    modes = {m: got[k] for m, k in listen_mode.MODE_CLIPS.items() if k in got}
     if modes:
         nova.mode_clips = {**(getattr(nova, "mode_clips", None) or {}), **modes}
-    nova._clips_for = pick.ident
-    return True
 
 
 def _remake_clips(nova):
@@ -488,11 +493,3 @@ def _remake_clips(nova):
         pass
     finally:
         nova._clips_busy = False
-
-
-def describe(settings, voice: CloudVoice | None = None) -> str:
-    cfg = config(settings)
-    pick = (voice or VOICE).pick(cfg)
-    if pick is None:
-        return "the voice on this Mac" + ("" if cfg["engine"] == "local" else " (no cloud voice key, or resting)")
-    return f"{ENGINES[pick.engine]['name']} {pick.model}, voice {pick.voice}"

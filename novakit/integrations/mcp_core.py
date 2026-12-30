@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import re
@@ -206,10 +207,8 @@ class Service:
         self.seq += 1
         data = {"seq": self.seq, "display": None, "label": self.a.label(), "mode": self.a.mode(),
                 "tasks": self.task_list()}
-        try:
+        with contextlib.suppress(Exception):
             data["view"] = self.a.view()[:20000]
-        except Exception:
-            pass
         return data, jpeg
 
     def _check_mode(self, mode: str) -> str:

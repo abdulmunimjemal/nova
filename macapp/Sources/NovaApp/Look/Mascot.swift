@@ -20,7 +20,7 @@ struct Mascot: View {
     var body: some View {
         ZStack {
             Drawn("M32 20C32 15 33.5 11.5 35.5 8.6", box: 64)
-                .stroke(Color(look.recolour(RGB(0x8a77f2))), style: line(1.8))
+                .stroke(Color(look.shade(0x8a77f2)), style: line(1.8))
             Circle()
                 .fill(RadialGradient(colors: [Self.glow, Self.sun.opacity(0)], center: .center, startRadius: 0, endRadius: 6 * k))
                 .frame(width: 12 * k, height: 12 * k)
@@ -35,7 +35,7 @@ struct Mascot: View {
             Ellipse().fill(.white.opacity(0.55)).frame(width: 10 * k, height: 5.6 * k)
                 .rotationEffect(.degrees(-24)).position(x: 24.5 * k, y: 27 * k)
             ForEach([25.6, 38.4], id: \.self) { x in
-                Ellipse().fill(Color(look.recolour(Self.night))).frame(width: 5.2 * k, height: 6.8 * k)
+                Ellipse().fill(Color(look.shade(Self.night))).frame(width: 5.2 * k, height: 6.8 * k)
                     .scaleEffect(y: isAsleep ? 0.18 : isBlinking ? 0.1 : 1)
                     .position(x: x * k, y: 40 * k)
             }
@@ -43,12 +43,12 @@ struct Mascot: View {
                 Ellipse().fill(Self.cheek).frame(width: 6 * k, height: 3.6 * k).position(x: x * k, y: 45.5 * k)
             }
             Drawn("M29.2 46.4Q32 48.6 34.8 46.4", box: 64)
-                .stroke(Color(look.recolour(Self.night)), style: line(1.6))
+                .stroke(Color(look.shade(Self.night)), style: line(1.6))
                 .scaleEffect(y: isTalking ? 1.6 : 1, anchor: UnitPoint(x: 0.5, y: 47 / 64))
         }
         .frame(width: size, height: size)
         .compositingGroup()
-        .shadow(color: Color(look.recolour(RGB(0x6250de))).opacity(0.28), radius: 3 * k * 1.6, y: 3 * k * 1.6)
+        .shadow(color: Color(look.shade(0x6250de)).opacity(0.28), radius: 3 * k * 1.6, y: 3 * k * 1.6)
         .grayscale(isOff ? 1 : 0)
         .opacity(isOff ? 0.55 : 1)
         .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0.3), value: isAwake)
@@ -83,14 +83,14 @@ struct Mascot: View {
     }
 
     private static let tip = UnitPoint(x: 36 / 64, y: 7.4 / 64)
-    static let night = RGB(0x1b1540)
+    static let night = 0x1b1540
     private static let glow = Color(red: 1, green: 0.953, blue: 0.69)
     private static let sun = Color(red: 1, green: 0.843, blue: 0.416)
     private static let starlight = Color(red: 1, green: 0.886, blue: 0.478)
     private static let cheek = Color(red: 1, green: 0.549, blue: 0.714).opacity(0.55)
     static func body(_ look: MascotLook) -> [Gradient.Stop] {
         [(0xfbf8ff, 0), (0xd4c8ff, 0.3), (0x9d8cfb, 0.64), (0x6a57e6, 1)].map {
-            .init(color: Color(look.recolour(RGB($0.0))), location: $0.1)
+            .init(color: Color(look.shade($0.0)), location: $0.1)
         }
     }
 
@@ -115,7 +115,7 @@ struct NovaFace: View {
             .overlay {
                 HStack(spacing: size * 0.117) {
                     ForEach(0..<2, id: \.self) { _ in
-                        Capsule().fill(Color(MascotLooks.shared.look.recolour(Mascot.night))).frame(width: size * 0.108, height: size * 0.15)
+                        Capsule().fill(Color(MascotLooks.shared.look.shade(Mascot.night))).frame(width: size * 0.108, height: size * 0.15)
                     }
                 }
                 .offset(y: size * 0.033)

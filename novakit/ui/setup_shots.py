@@ -40,27 +40,24 @@ def _arrange(su, name: str) -> str:
     base = {"provider": "anthropic", "model": "claude-haiku-5-5"}
     if name == "name":
         return ""
-    if name == "download":
-        at("download")
-        return ""
     job = su.job = md.SampleJob(su.plan())
     job.state, job.done, job.current = "running", int(job.total * 0.42), job.items[0].name
     job._samples.clear()
     job._samples.append((job.clock() - 30, 0))
-    if name.startswith("provider"):
+    if name in ("provider", "provider-more"):
         at("provider", choices=dict(base))
         return "&open=more" if name == "provider-more" else ""
     if name.startswith("key-server"):
-        at("key", choices={"provider": "openai-compatible"})
+        at("provider", choices={"provider": "openai-compatible"})
         su.store().update(keys={})
         if name == "key-server-fail":
             su.connect_server("http://localhost:8000/v1", "offline")
         return ""
     if name == "key-chatgpt":
-        at("key", choices={"provider": "chatgpt", "model": "default"})
+        at("provider", choices={"provider": "chatgpt", "model": "default"})
         return ""
     if name.startswith("key"):
-        at("key", choices=dict(base))
+        at("provider", choices=dict(base))
         sample = {"key-fail": "nocredit", "key-region": "region", "key-ok": "works"}.get(name)
         if sample:
             su.test_key("anthropic", f"sk-ant-demo-{sample}")
@@ -78,11 +75,6 @@ def _arrange(su, name: str) -> str:
         return ""
     store.update(consent=True)
     su._apply({"user.name": "Sam"})
-    if name.startswith("connections"):
-        at("connections", choices=dict(base))
-        if name == "connections-looking":
-            su.b.connections_sample = {"groups": [], "looking": True, "on": True}
-        return ""
     if name == "permissions":
         at("permissions", choices=dict(base))
         # A new Mac: the microphone is on, the rest is not yet (the sample backend reports all on).
@@ -102,44 +94,47 @@ def _arrange(su, name: str) -> str:
         return ""
     if name.startswith("look"):
         at("look", choices=dict(base))
-        su._apply({"mascot.style": "avatar" if name.startswith("look-avatar") else "mascot", "mascot.avatar.hair": "curls"})
-        return "&tab=" + name.rsplit("-", 1)[1].capitalize() if name.count("-") > 1 else ""
+        su._apply({"mascot.style": "avatar" if name.startswith("look-avatar") else "mascot", "mascot.avatar_follows_voice": True,
+                   "voice.name": "fantine" if name in ("look-avatar-high", "look") else "alba",
+                   "persona.pronouns": "they" if name == "look-avatar-they" else "auto"})
+        return "&tab=" + name.rsplit("-", 1)[1].capitalize() if name in ("look-avatar-hair", "look-avatar-extras") else ""
     if name == "ready":
         job.state, job.done = "done", job.total
+    su.b.connections_sample = {"groups": [], "looking": name == "ready-wait", "on": True} if name != "ready" else None
+    if name == "ready":
+        su.b.__dict__.pop("connections_sample", None)
     at("ready", choices=dict(base))
     return ""
 
 
 SCENES = [   # (name, caption)
-    ("name", "1. Hello, and your name. One box, one button."),
-    ("download", "2. One button. The download then runs behind the rest of setup."),
-    ("provider", "3. Whose AI Nova thinks with."),
-    ("provider-more", "3a. Two more ways, and the Demo model, one quiet link away."),
-    ("key", "4. The key: paste it and press Test. It is kept in the Mac's Keychain. Setup goes on by itself when it works."),
-    ("key-fail", "4a. Key problem: the mascot turns red and says what is wrong (no credit here) and how to fix it."),
-    ("key-region", "4b. Another problem: the company does not serve this country, with the fix."),
-    ("key-ok", "4c. The key works."),
-    ("key-chatgpt", "4d. ChatGPT plan: no key. Nova checks that the Codex app is signed in."),
-    ("key-server", "4e. Another server: any address that speaks the OpenAI API, also one on this Mac."),
-    ("key-server-fail", "4f. The server does not answer: what is wrong, and what to do. Nothing is saved until it answers."),
-    ("model", "5. The model: the fastest good one is picked; Agree and Continue is the consent."),
-    ("model-openrouter", "5a. Change: a searchable list of the provider's models. The one you pick is tried with one small request."),
-    ("model-openrouter-fail", "5b. A model that did not work. The mascot turns red with the reason."),
-    ("connections", "6. What they connected in other programs works as it is: nothing to set up again."),
-    ("connections-looking", "6a. Still looking. It goes on by itself and holds nothing up."),
-    ("permissions", "7. Permissions: all on one page. Each turns green by itself once it is on."),
-    ("voice", "8. Optional: Nova learns your voice."),
-    ("voice-learning", "8a. Three sentences, one at a time. The card lights up while Nova hears you."),
-    ("voice-test", "8b. One more sentence, to test it."),
-    ("voice-learned", "8c. It was you. Learned."),
-    ("voice-again", "8d. The test failed: learned once more, from the start."),
-    ("voice-failed", "8e. It failed twice: skipped, nothing kept, and a ready report if you want to send one."),
-    ("look", "8f. Optional: the mascot's colour, antenna tip and cheeks, shown as you pick them."),
-    ("look-avatar", "8g. Or an avatar in place of the mascot: face and skin, shown as you pick."),
-    ("look-avatar-hair", "8h. The avatar's hair."),
-    ("look-avatar-extras", "8i. Headwear, glasses and earrings."),
-    ("ready-wait", "9. Nova tries out every part of itself, and waits for the download when it is not done yet."),
-    ("ready", "9a. Everything works. Start Talking: Nova speaks first, and the rest of the setup is a conversation."),
+    ("name", "1. Hello, your name, and the one-time download: one button for both."),
+    ("provider", "2. Whose AI Nova thinks with, and its key right under it. The key is kept in the Mac's Keychain."),
+    ("provider-more", "2a. Two more ways, and the Demo model, one quiet link away."),
+    ("key-fail", "2b. Key problem: the mascot turns red and says what is wrong (no credit here) and how to fix it."),
+    ("key-region", "2c. Another problem: the company does not serve this country, with the fix."),
+    ("key-ok", "2d. The key works. Setup goes on by itself."),
+    ("key-chatgpt", "2e. ChatGPT plan: no key. Nova checks that the Codex app is signed in."),
+    ("key-server", "2f. Another server: any address that speaks the OpenAI API, also one on this Mac."),
+    ("key-server-fail", "2g. The server does not answer: what is wrong, and what to do. Nothing is saved until it answers."),
+    ("model", "3. The model: the fastest good one is picked; Agree and Continue is the consent."),
+    ("model-openrouter", "3a. Change: a searchable list of the provider's models. The one you pick is tried with one small request."),
+    ("model-openrouter-fail", "3b. A model that did not work. The mascot turns red with the reason."),
+    ("permissions", "4. Permissions: all on one page. Each turns green by itself once it is on."),
+    ("voice", "5. Optional: Nova learns your voice."),
+    ("voice-learning", "5a. Three sentences, one at a time. The card lights up while Nova hears you."),
+    ("voice-test", "5b. One more sentence, to test it."),
+    ("voice-learned", "5c. It was you. Learned."),
+    ("voice-again", "5d. The test failed: learned once more, from the start."),
+    ("voice-failed", "5e. It failed twice: skipped, nothing kept, and a ready report if you want to send one."),
+    ("look", "6. Optional: the voice, the pronouns, with a sample, and the mascot's colour, antenna tip and cheeks."),
+    ("look-avatar", "6a. Or an avatar: until you dress it, it goes with the voice (a lower one here)."),
+    ("look-avatar-high", "6b. A higher voice, and the avatar that goes with it."),
+    ("look-avatar-they", "6b2. Pronouns picked by hand stay, whatever the voice."),
+    ("look-avatar-hair", "6c. The avatar's hair."),
+    ("look-avatar-extras", "6d. Headwear, glasses and earrings."),
+    ("ready-wait", "7. Nova tries out every part of itself, and waits for the download when it is not done yet."),
+    ("ready", "7a. Everything works, with what is already connected and the reports switch. Start Talking."),
 ]
 
 
