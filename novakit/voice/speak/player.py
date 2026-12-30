@@ -19,7 +19,6 @@ from novakit.brain.decide import lines
 from novakit.brain.decide import local as local_mod
 from novakit.voice.speak import feeling as feeling_mod
 
-from novakit.voice.listen import listen_mode
 from novakit.voice.listen import ears as ears_mod      # how long speech recognition ran (the stutter log)
 
 PLAYED_LATE_S = 3.0      # how late the helper may report the last sound played before Nova stops waiting for it
@@ -44,6 +43,15 @@ def fade_in(chunk, n: int = 240):
     return chunk
 
 
+
+def made_or_skipped(job):
+    """The sentence's pieces; a voice that fails on it is logged and the sentence ends with what was made, so one
+    failure never ends the reply, or Nova (the look-ahead hands the voice's error to whoever plays the sentence)."""
+    try:
+        yield from job.pieces()
+    except Exception as e:
+        log(f"  (the voice failed on a sentence, {type(e).__name__}; going on without it: {job.text[:60]})")
+
 class SpeechMixin:
     """Nova: speaking."""
 
@@ -58,12 +66,9 @@ class SpeechMixin:
         out, lines = {}, {}
         # Every short line is made once per voice, checked, kept on disk and in memory, so it plays
         # at once; a new voice (voice.name) gets its own set. The wake word answers with "Yes?" or "I'm here.";
-        # the f_ lines are the fillers said the moment the user stops talking (cloud_voice.CLIPS: the same keys).
+        # the f_ lines are the fillers said the moment the user stops talking.
         # mode_*: the listening mode confirmations (novakit/voice/listen/listen_mode.py), a little longer than the rest.
-        for key, text in (("on_it", "On it."), ("ack", "Yes?"), ("here", "I'm here."), ("hello", "Hello, master."),
-                          ("f_sure", "Sure."), ("f_okay", "Okay."), ("f_letme", "Let me see."), ("f_right", "Right."),
-                          ("f_one", "One sec."), *((listen_mode.MODE_CLIPS[m], listen_mode.LINES[m])
-                                                   for m in listen_mode.MODES)):
+        for key, text in cloud_voice.CLIPS:
             f = d / f"{key}.wav"
             longest = 2.5 if key.startswith("mode_") else 2.0
             try:
@@ -73,22 +78,15 @@ class SpeechMixin:
                 if sr != 48000 or not 0.2 < len(a) / sr < longest:
                     f.unlink(missing_ok=True)
                     continue
-                n = min(len(a), 480)
-                a[:n] *= np.linspace(0, 1, n, dtype=np.float32)
-                a[-n:] *= np.linspace(1, 0, n, dtype=np.float32)
-                out[key] = a
+                out[key] = cloud_voice.fade_edges(a)
                 if key != "ack":                  # "Yes?" as an answer is not always a question
-                    lines[clip_key(text)] = a
+                    lines[clip_key(text)] = out[key]
             except Exception as e:
                 log(f"  (could not make the {key} sound: {type(e).__name__})")
         self.said_before = (voice, lines)         # a reply that is one of these lines plays the checked take
-        self.on_it, self.ack, self.hello = out.get("on_it"), out.get("ack"), out.get("hello")
-        self.here = out.get("here")
-        if out.get("f_letme") is not None:
-            self.let_me = out["f_letme"]          # played when the model starts a web search
-        self.fillers = [out[k] for k in ("f_sure", "f_okay", "f_letme", "f_right", "f_one") if k in out]
-        self.mode_clips = {m: out[listen_mode.MODE_CLIPS[m]] for m in listen_mode.MODES
-                           if listen_mode.MODE_CLIPS[m] in out}
+        self.on_it = self.ack = self.hello = self.here = None
+        self.fillers, self.mode_clips = {}, {}
+        cloud_voice.put_clips(self, out)
         try:
             cloud_voice.use_clips(self)           # the cloud voice's own "On it." and fillers, when it speaks
         except Exception:
@@ -135,7 +133,18 @@ class SpeechMixin:
         """The sentence as 48 kHz pieces, in the chosen voice at the chosen speed (voice.rate, pitch kept;
         voice_out.Stretch)."""
         rate = voice_out.settings_of(self._settings())["rate"]
-        yield from voice_out.stretch_stream(self._tts_raw(text), rate)
+        tone = self._feelings().tone(text) if self._voice_feels() else None
+        if tone is None:
+            yield from voice_out.stretch_stream(self._tts_raw(text), rate)
+        else:
+            speed, semitones, gain = tone
+            yield from voice_out.tone_stream(self._tts_raw(text), rate * speed, semitones, gain)
+
+    def _voice_feels(self) -> bool:
+        try:
+            return bool((self._settings().get().get("voice") or {}).get("feelings", True))
+        except Exception:
+            return False
 
     def _tts_raw(self, text):
         cloud = cloud_voice.speak(self, text)   # the cloud voice (voice.engine); None: this Mac's voice
@@ -177,14 +186,13 @@ class SpeechMixin:
         played: set[int] = set()
         self.audio.on_played = played.add
         said = []                      # (sentence, [chunk ids])
-        speaking_state = False
         # The next sentences are made while this one plays: an intake thread cleans each sentence as the model
         # writes it and hands it to the look-ahead worker, which makes its audio at once (in order, one at a time).
         ahead = Lookahead(self._tts_stream, self.interrupt.is_set)
         items: queue.Queue = queue.Queue()
         threading.Thread(target=self._intake, args=(sentences, items, ahead, cancel), daemon=True).start()
         try:
-            return self._speak_items(items, cancel, wait, played, said, speaking_state)
+            return self._speak_items(items, cancel, wait, played, said)
         finally:
             ahead.close()
             self._feelings().clear()
@@ -221,6 +229,14 @@ class SpeechMixin:
 
     def _intake(self, sentences, items, ahead, cancel):
         """Sentences from the model, cleaned and judged as they arrive, each one already being made as speech."""
+        try:
+            self._take_in(sentences, items, ahead, cancel)
+        except Exception as e:
+            log(f"  (the rest of the reply is not spoken: {type(e).__name__}: {e})")
+        finally:
+            items.put((None, None))                # the speaking loop waits for this, whatever happened here
+
+    def _take_in(self, sentences, items, ahead, cancel):
         while True:
             try:
                 s = sentences.get(timeout=0.1)
@@ -245,11 +261,11 @@ class SpeechMixin:
                 if why:
                     log(f"  (not said, {why}: {s[:80]})")
                     continue
+            self._feelings().ask(s)                # asked first: a later line's tone is known before its voice is made
             items.put((s, ahead.submit(s)))
-            self._feelings().ask(s)                # answered while the voice is made, long before the line plays
-        items.put((None, None))
 
-    def _speak_items(self, items, cancel, wait, played, said, speaking_state):
+    def _speak_items(self, items, cancel, wait, played, said):
+        speaking_state = False
         while True:
             s, job = items.get()
             if s is None or self.interrupt.is_set():
@@ -273,7 +289,8 @@ class SpeechMixin:
             ids = self._start_sentence(s, said)
             self._feelings().show(s, max(0.0, getattr(self.audio, "_ends_at", 0.0) - time.perf_counter()))
             made, gaps, t_gen, speed = self._play_pieces(s, job, said, ids)
-            self._note_speed(job, t_gen, made, gaps, speed)
+            if not self.hush.is_set():             # cut off: how much was made says nothing about the voice
+                self._note_speed(job, t_gen, made, gaps, speed)
             if self.interrupt.is_set():
                 break
         if self.interrupt.is_set():
@@ -320,16 +337,14 @@ class SpeechMixin:
         made = 0.0
         play_end, gaps = None, 0.0
         follows = any(i for _, i in said[:-1])                 # a sentence of this reply was played before
-        for made_at, chunk in job.pieces():
-            if self.interrupt.is_set():
+        for made_at, chunk in made_or_skipped(job):
+            if self.interrupt.is_set() or self.hush.is_set():      # stop, or the user is talking: queue no more
                 break
             t_gen = job.started_at or t_gen        # made ahead of this loop: speed is measured from its start
             chunk = np.asarray(chunk, dtype=np.float32)
             if first:                         # soft start: no click on the first sample
                 first = False
-                chunk = chunk.copy()
-                n = min(len(chunk), 384)
-                chunk[:n] *= np.linspace(0.0, 1.0, n, dtype=np.float32)
+                chunk = fade_in(chunk, 384)
             made += len(chunk) / 48000
             now_t = time.perf_counter()
             if held is None and play_end is not None and now_t > play_end:
@@ -363,7 +378,7 @@ class SpeechMixin:
                 ids.append(self.audio.play(chunk))
                 self.first_words_at = getattr(self, "first_words_at", None) or time.perf_counter()
             self.first_audio_at = self.first_audio_at or time.perf_counter()
-        if held and not self.interrupt.is_set():
+        if held and not self.interrupt.is_set() and not self.hush.is_set():
             if follows:
                 self._log_gap()
             self._queue_sound(held, ids)
@@ -409,6 +424,9 @@ class SpeechMixin:
     def _say(self, text):
         while getattr(self, "_ahead", None) and self.talking_ahead():      # their sentence first (app/ahead.py)
             time.sleep(0.03)
+        hush = getattr(self, "hush", None)
+        if hush is not None and not getattr(getattr(self, "listener", None), "in_speech", False):
+            hush.clear()                   # left by an earlier interruption; a model round is not what clears it here
         q: queue.Queue = queue.Queue()
         q.put(text)
         q.put(None)

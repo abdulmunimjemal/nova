@@ -124,6 +124,7 @@ def mark() -> float:
             k = next(iter(_marks))
             _marks.pop(k)
             _mark_flags.pop(k, None)
+            _flag_moves.discard(k)
     return t
 
 
@@ -242,7 +243,6 @@ class KillWatch:
         self.on_kill: list = []
         self.on_escape: list = []
         self.killed_at = 0.0
-        self.escaped_at = 0.0
         self.enabled = True
         self._thread = None
         self._stop = threading.Event()
@@ -282,21 +282,20 @@ class KillWatch:
         if killed:
             self.esc.presses = []
             self.killed_at = now
-            for cb in list(self.on_kill):
-                try:
-                    cb()
-                except Exception:
-                    pass
+            self._fire(self.on_kill)
             return "kill"
         if pressed:
-            self.escaped_at = now
-            for cb in list(self.on_escape):
-                try:
-                    cb()
-                except Exception:
-                    pass
+            self._fire(self.on_escape)
             return "escape"
         return None
+
+    @staticmethod
+    def _fire(listeners: list) -> None:
+        for cb in list(listeners):
+            try:
+                cb()
+            except Exception:
+                pass
 
     def _run(self):
         while not self._stop.wait(self.poll):

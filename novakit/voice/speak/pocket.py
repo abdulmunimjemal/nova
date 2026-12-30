@@ -40,8 +40,7 @@ FILES = {   # name: (repo, revision, path there, bytes, sha256)
     "fantine.safetensors": (VOICE_REPO, VOICE_REV, "embeddings/fantine.safetensors", 540760,
                             "b6918a2ece002d2d9037ff53c4ea38730175e8798786658b0958443edf49d355"),
 }
-from novakit.settings.speech import VOICES  # noqa: E402,F401
-DEFAULT_VOICE = "alba"
+from novakit.settings.speech import DEFAULT_VOICE, VOICES  # noqa: E402,F401
 
 FRAMES_PER_S = 12.5
 MAX_TOKENS = 50                    # sentences are joined up to this many tokens, as the model was trained

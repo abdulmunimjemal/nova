@@ -89,7 +89,7 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
                            open: { [weak self] in self?.closeBox(); self?.open($0) },
                            quit: { [weak self] in self?.closeBox(); self?.quit() },
                            close: { [weak self] in self?.closeBox() })
-        let panel = BoxPanel(view)
+        let panel = BoxPanel(view) { [weak self] in self?.closeBox() }
         let screen = item.button?.window?.screen ?? NSScreen.main
         guard let area = screen?.visibleFrame else { return }
         let icon = item.button.flatMap { isIconInSight($0) ? $0.window?.frame : nil }
@@ -98,9 +98,11 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
         box = panel
     }
 
+    /// The box is let go of, not only hidden: a hidden one would go on asking the engine what is new.
     private func closeBox() {
-        box?.orderOut(nil)
+        let shown = box
         box = nil
+        shown?.orderOut(nil)
     }
 
     private func isIconInSight(_ button: NSStatusBarButton) -> Bool {
@@ -211,8 +213,10 @@ final class MenuBarItem: NSObject, NSMenuDelegate {
 /// and goes away when something else is clicked.
 final class BoxPanel: NSPanel, NSWindowDelegate {
     private let host: NSHostingController<BoxView>
+    private let dismissed: () -> Void
 
-    init(_ view: BoxView) {
+    init(_ view: BoxView, dismissed: @escaping () -> Void) {
+        self.dismissed = dismissed
         host = NSHostingController(rootView: view)
         host.sizingOptions = .preferredContentSize
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -244,7 +248,7 @@ final class BoxPanel: NSPanel, NSWindowDelegate {
         setFrameTopLeftPoint(CGPoint(x: left, y: area.maxY - 6))
     }
 
-    func windowDidResignKey(_ notification: Notification) { orderOut(nil) }
+    func windowDidResignKey(_ notification: Notification) { dismissed() }
 }
 
 /// A menu item that runs a closure.

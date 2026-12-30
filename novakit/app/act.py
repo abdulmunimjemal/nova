@@ -44,11 +44,13 @@ def setup_overlay(nova) -> None:
     nova.overlay.state("sleeping")
 
 def follow_look(overlay, settings) -> None:
-    """The mascot gets its look now, and again whenever a mascot setting changes, by voice or in a window."""
+    """The mascot gets its look now, and again whenever a mascot setting or the voice changes (an avatar may follow
+    it), by voice or in a window."""
     def send(snap):
         overlay.look(drawing_settings.mascot_look(snap))
     send(settings.snapshot())
     settings.subscribe("mascot", send)
+    settings.subscribe("voice.name", send)
 
 def setup_keyboard_layout(nova) -> None:
     """The keyboard layout is read on the main thread only (Text Input Sources)."""

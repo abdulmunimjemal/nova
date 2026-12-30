@@ -12,6 +12,7 @@ addresses, environment and headers are read again by launch() at the moment a se
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -180,11 +181,9 @@ def _programs(home: Path) -> list[tuple[str, Path, int]]:
     except OSError:
         pass
     for root in ROOTS:
-        try:
+        with contextlib.suppress(OSError):
             out += [(words(Path(d.name).stem if d.is_file() else d.name), d, MAX_BYTES) for d in sorted((home / root).iterdir())
                     if not NOT_SETTINGS.search(d.name) and not GUARDED.search(d.name)]
-        except OSError:
-            pass
     return out
 
 

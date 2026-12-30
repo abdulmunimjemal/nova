@@ -7,6 +7,8 @@ The rule of each kind (gate.DEFAULT_RULES) says which of these apply.
 """
 from __future__ import annotations
 
+import time
+
 from novakit.core.log import log
 from novakit.platform.mac.notify import notify
 from novakit.speech.gate import DEFAULT_POLICY, Decision, Say, SayKind, SpeakPolicy, decide
@@ -55,9 +57,15 @@ class Outbox:
         log(f"  [{say.kind.value}] {say.text}")
         if rule.banner == "always":
             notify(say.title or "Nova", (say.body or say.text)[:180])
+        before = getattr(n, "ui_state", "sleeping")
         n.overlay.state(rule.mood)
-        n._say(say.text)
+        try:
+            n._say(say.text)
+        except Exception:
+            self.rest(before)
+            raise
         if not rule.noted:
+            self.rest(before)
             return
         h = n.brain.history
         if not h or h[-1]["role"] == "assistant":
@@ -68,4 +76,20 @@ class Outbox:
             n.brain.archive("nova", say.text)
         else:
             n.brain.archive("event", f"[{say.kind.value}] {say.text}", say.meta or None)
-        n.after_own_words()
+        if getattr(n, "paused", False):
+            self.rest(before)                     # "listening is paused" never shows a listening face
+        else:
+            n.after_own_words()
+
+    def rest(self, before: str = "") -> None:
+        """End the face of something Nova said or did on its own: back to the running task's, else listening while
+        it still listens, else asleep. `before` is the face it had when this began."""
+        n = self.nova
+        if getattr(n, "busy", False):
+            n.overlay.state(before if before in ("thinking", "acting") else "thinking")
+            return
+        listens = not getattr(n, "paused", False) and (
+            getattr(n, "awake_until", 0) > time.time() or getattr(n, "listening_active", lambda: False)())
+        if not listens and getattr(n, "listener", None) is not None:
+            n.listener.show_level = False
+        n.overlay.state("listening" if listens else "sleeping")

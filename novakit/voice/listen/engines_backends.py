@@ -14,6 +14,7 @@ import wave
 import numpy as np
 from novakit.voice.listen import engines_base
 from novakit.voice.listen import engines_models
+from novakit.voice.listen import tdt_cpu
 
 
 # ----------------------------------------------------------------------------- backends
@@ -47,7 +48,8 @@ def settle(model):
 class FluidPro:
     """Fluid Speech Pro, 8-bit, through the loader that ships with the model (fluid_speech_mlx.py, under the
     model's licence). The loader is imported by file path from Nova's verified model folder, never from
-    sys.path, and its bytes are checked against the pinned hash before they run."""
+    sys.path, and its bytes are checked against the pinned hash before they run. The encoder runs on the GPU,
+    the decoding loop on the CPU (tdt_cpu.py)."""
 
     LOADER = "fluid_speech_mlx.py"
     BITS = 8
@@ -58,7 +60,7 @@ class FluidPro:
             raise engines_base.SpeechError(engines_models.problem(spec) or f"The speech model {spec} does not match its pinned files. "
                                                 "Download it again.")
         self.fsm = load_loader(spec)
-        self.model = settle(self.fsm.load(str(folder), bits=self.BITS, clean_mode=bool(clean_mode)))
+        self.model = tdt_cpu.decode_on_cpu(settle(self.fsm.load(str(folder), bits=self.BITS, clean_mode=bool(clean_mode))))
         self.name, self.clean_mode = spec, bool(clean_mode)
 
     def transcribe(self, audio: np.ndarray, language: str = "") -> str:
@@ -160,8 +162,6 @@ def loopback_url(url: str) -> str:
     if u.username or u.password:
         raise engines_base.SpeechError("The local speech server address must not carry a user name or password.")
     return str(url).strip().rstrip("/")
-
-
 
 
 class HTTPTranscription:

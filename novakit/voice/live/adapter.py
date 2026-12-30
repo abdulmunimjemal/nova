@@ -32,7 +32,6 @@ class NovaAdapter:
         self.live = (settings or {}).get("live") or {}
         self.mod = nova_module(nova)   # the running module: USER_NAME, screenshot_jpeg, image_block, log
         self.user_name = getattr(self.mod, "USER_NAME", "the user")
-        self._played_any = False
 
     # tools
     def tools(self) -> list[dict]:
@@ -83,8 +82,7 @@ class NovaAdapter:
         except Exception:
             pass
 
-    def show(self, text: str) -> None:
-        self.caption(text)
+    show = caption
 
     def state(self, name: str) -> None:
         try:

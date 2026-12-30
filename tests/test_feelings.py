@@ -104,3 +104,44 @@ def test_a_broken_setting_or_model_never_stops_the_voice():
     f = feeling.Feelings(Decider({}), [].append, enabled=broken)
     f.ask("Hello.")                                         # does not raise
     f.show("Hello.", 0.0)
+
+
+class Pending:
+    """A question the model has not answered yet."""
+
+    def __init__(self):
+        self.done, self.result = threading.Event(), None
+
+    def wait(self, timeout=1.0):
+        return None
+
+
+def test_the_voice_tone_never_waits_for_the_model():
+    f, _, _ = make({})
+    f._asks["Hello there."] = Pending()
+    assert f.tone("Hello there.") is None                   # not answered yet: the line plays plain
+    assert f.tone("Never asked.") is None
+
+
+def test_a_known_feeling_gives_its_tone():
+    f, _, _ = make({})
+    a = Pending()
+    a.result = {"feel": sure("sad")}
+    a.done.set()
+    f._asks["I am so sorry."] = a
+    speed, semitones, gain = f.tone("I am so sorry.")
+    assert speed < 1 and semitones < 0 and gain < 1
+
+
+def test_the_tone_moves_the_pitch_and_keeps_the_length():
+    import numpy as np
+    from novakit.voice.speak import voice_out
+    sr, secs = 48000, 1.0
+    t = np.arange(int(sr * secs)) / sr
+    tone = (0.3 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    pieces = np.array_split(tone, 12)
+    out = np.concatenate(list(voice_out.tone_stream(pieces, 1.0, 2.0, 1.0, sr)))
+    assert abs(len(out) - len(tone)) / len(tone) < 0.05      # same length: the mouth stays in time
+    spec = np.abs(np.fft.rfft(out[sr // 10: -sr // 10]))
+    peak = np.argmax(spec) * sr / (2 * (len(spec) - 1))
+    assert abs(peak - 220 * 2 ** (2 / 12)) < 6               # two semitones up

@@ -11,6 +11,7 @@ list) with the current key to prove it works; it is off by default.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -250,10 +251,8 @@ def run_status(argv, env, cwd, timeout=AGENT_TIMEOUT):
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             p.kill()
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             p.communicate(timeout=1)
-        except subprocess.TimeoutExpired:
-            pass
         return None
     return p.returncode, (out or b"")[:64 * 1024].decode("utf-8", "replace")
 
@@ -334,11 +333,7 @@ def nova_running() -> dict:
     return r if r.get("ok") else {"ok": False}
 
 
-def version() -> str:
-    try:
-        return (paths.ROOT / "VERSION").read_text().strip() or "unknown"
-    except OSError:
-        return "unknown"
+version = paths.version
 
 
 def speech_row() -> tuple:

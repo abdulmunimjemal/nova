@@ -278,7 +278,7 @@ def a_nova(tmp_path, mode="passive"):
     n = nova_runtime.Nova.__new__(nova_runtime.Nova)
     n.inject_lock, n.injected = threading.Lock(), []
     logs, states, modes = [], [], []
-    n.overlay = SimpleNamespace(state=states.append, mode=modes.append, caption=lambda *a: None)
+    n.overlay = SimpleNamespace(state=states.append, mode=modes.append, caption=lambda *a: None, show=lambda: None)
     n.states, n.modes, n.logs = states, modes, logs
     n.brain = SimpleNamespace(settings=st, history=[], archive=lambda *a, **k: None, approvals=None,
                               begin_session=lambda: None, note_user_turn=lambda q, yes=False: None, hearing=SimpleNamespace(
@@ -344,6 +344,9 @@ class Events:
     def put(self, x):
         self.items.append(x)
 
+    def empty(self):
+        return not self.items
+
 
 def utterance(text):
     done = threading.Event()
@@ -368,7 +371,7 @@ def loop_nova(tmp_path, mode, said, monkeypatch):
     n.activity = SimpleNamespace(recent=lambda *a: "")
     n.follow_up_s = lambda: 180.0
     n.companion = None
-    n.interrupt = threading.Event()
+    n.interrupt, n.hush = threading.Event(), threading.Event()
     n.brain.recipes = SimpleNamespace(match=lambda q: None)
     n.brain.start_recording = n.brain.compact_now_if_ready = lambda *a: None
     n.brain.computer = SimpleNamespace(target_display_id=lambda *a: None)

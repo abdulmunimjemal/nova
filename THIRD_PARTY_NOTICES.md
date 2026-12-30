@@ -156,5 +156,9 @@ Attribution for use: "Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet T
 
 Pocket TTS (licence text: https://creativecommons.org/licenses/by/4.0/). Nova does not change the weights, and leaves
 out the part that can copy a voice from a recording. The voices come from https://huggingface.co/kyutai/tts-voices:
-"alba" is performed by Alba MacKenna (CC BY 4.0); "javert" was given to Kyutai's Unmute Voice Donation Project (CC0).
+"alba" is performed by Alba MacKenna (CC BY 4.0); "javert" was given to Kyutai's Unmute Voice Donation Project (CC0);
+"fantine" is speaker p244 of the Voice Cloning Toolkit (VCTK) corpus, University of Edinburgh
+(https://datashare.ed.ac.uk/handle/10283/3443, CC BY 4.0); "cosette" is from the Expresso dataset
+(https://speechbot.github.io/expresso/, CC BY-NC 4.0: non-commercial use only, like Nova itself).
+The short samples in `novakit/ui/web/voices` that setup plays were spoken by Pocket TTS with these voices.
 Kyutai's terms forbid unlawful, harmful or deceptive use, and imitating a person's voice without their consent.

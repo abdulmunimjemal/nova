@@ -41,10 +41,6 @@ from novakit.voice.listen import downloads_plan
 from novakit.voice.listen import downloads_net
 
 
-
-
-
-
 def sha256_file(path: Path, on_bytes: Callable[[int], None] = lambda n: None) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:

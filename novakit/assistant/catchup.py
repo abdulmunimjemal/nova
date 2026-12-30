@@ -21,6 +21,7 @@ catch_up.enabled off: no gap is ever recorded, so every source fires as before.
 """
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from datetime import datetime, timedelta
@@ -108,10 +109,8 @@ class Away:
     def _save(self, now: float, force: bool = False):
         if force or now - self._saved_at >= BEAT_SAVE_S:
             self._saved_at = now
-            try:
+            with contextlib.suppress(Exception):
                 self.store.set_state(K_ALIVE, now)
-            except Exception:
-                pass
 
     def gaps(self) -> list[dict]:
         with self._lock:
@@ -325,10 +324,8 @@ class CatchUp:
 
     def _save(self, s: dict):
         s["told"] = s["told"][-200:]
-        try:
+        with contextlib.suppress(Exception):
             self.store.set_state(K_STATE, s)
-        except Exception:
-            pass
 
     # ---- collecting
     def collect(self) -> list[dict]:

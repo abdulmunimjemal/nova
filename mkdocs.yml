@@ -67,6 +67,7 @@ nav:
       - Settings: configuration.md
   - Know:
       - Privacy: privacy.md
+      - Anonymous reports: anonymous-reports.md
       - How a conversation works: conversation.md
       - Licence: license.md
       - Roadmap: roadmap.md

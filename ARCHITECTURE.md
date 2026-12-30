@@ -43,7 +43,7 @@ novakit/
                         the `nova key` command (cli.py)
   brain/memory/         memory.py, skills.py, reflect.py (the learning loop), history.py, app_notes.py
   voice/listen/         listener.py (Listener: microphone frames to utterances), wake.py (wake word, stop
-                        and sleep words), ears.py, engines.py (speech to text engines), audio_io, vad,
+                        and sleep words), ears.py, engines.py (speech to text engines; tdt_cpu.py decodes on the CPU), audio_io, vad,
                         utterance, hearing (corrections), voiceid, hotkeys (the talk key: tap switches the
                         listening mode, hold talks), listen_mode (passive or active listening, listening.*),
                         downloads (model files)

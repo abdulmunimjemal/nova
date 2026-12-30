@@ -92,7 +92,8 @@ class FakeNova:
         self.events = queue.Queue()
         self.paused = False
         self.states = []
-        self.overlay = SimpleNamespace(state=self.states.append)
+        self.shows = []
+        self.overlay = SimpleNamespace(state=self.states.append, show=lambda: self.shows.append(True))
         self.audio = SimpleNamespace(play=lambda s: None, flush=lambda: None)
         self.ack = object()
         self.listener = SimpleNamespace(show_level=False)
@@ -107,6 +108,10 @@ class FakeNova:
 
     def follow_up_s(self):
         return 8
+
+    def called(self):                          # as the real one: awake, and shown again if hidden
+        self.asleep_until = 0.0
+        self.overlay.show()
 
     def go_to_sleep(self):
         self.slept += 1
@@ -131,6 +136,7 @@ def test_box_listen_and_stop():
     n = FakeNova()
     assert box.handle(n, {"cmd": "listen", "on": True})["awake"]
     assert n.listener.show_level and n.awake_until > 0 and "listening" in n.states
+    assert n.shows == [True]                  # the mic button calls Nova: a mascot hidden for an hour comes back
     box.handle(n, {"cmd": "listen", "on": False})
     assert n.slept == 1
     n.paused = True

@@ -33,12 +33,10 @@ class FakeLiveBackend:
         self.q: queue.Queue[LiveEvent] = queue.Queue()
         self.frames: list[tuple[Frame, str]] = []
         self.texts: list[str] = []
-        self.reconnects = 0
         self.results: list[tuple[str, str, dict]] = []
         self.system = ""
         self.tools: list[ToolSpec] = []
         self.audio_bytes = 0
-        self.interrupts = 0
         self._speaking = False
         self._quiet_s = 0.0
         self._utterance = 0
@@ -98,9 +96,6 @@ class FakeLiveBackend:
     def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
         self.results.append((call_id, name, result))
         self.q.put(LiveEvent("usage", usage=Usage()))
-
-    def interrupt(self) -> None:
-        self.interrupts += 1
 
     def events(self) -> Iterator[LiveEvent]:
         while True:

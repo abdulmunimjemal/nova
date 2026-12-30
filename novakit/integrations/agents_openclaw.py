@@ -64,7 +64,7 @@ class OpenClaw(Agent):
                 flush()
                 in_comment = "-->" not in s
                 continue
-            if not s or s.startswith("#") or s.startswith("```") or s.startswith("|"):
+            if not s or s.startswith(("#", "```", "|")):
                 flush()
                 continue
             if (s.startswith("_") and s.endswith("_")) or (s.startswith("*") and s.endswith("*") and not s.startswith("* ")):

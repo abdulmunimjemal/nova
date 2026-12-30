@@ -74,8 +74,9 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `speech.decide_timeout_s` | `2.5` | No verdict in time: the wake word rule for that utterance. |
     | `speech.voice_id` | `hint` | hint: voice ID is context for the decision; gate: other voices are dropped. |
     | `voice.replies` | on | Speak replies out loud (off: written in the Nova window only). |
-    | `voice.name` | `alba` | Which voice: alba, javert, cosette or fantine. |
+    | `voice.name` | `fantine` | Which voice: alba, javert, cosette or fantine. |
     | `voice.rate` | `1.0` | Speaking speed, 0.7 to 1.4. |
+    | `voice.feelings` | on | The voice takes a gentle tone of the line's feeling (brighter when happy, softer when sad). |
     | `voice.volume` | `100` | The loudest Nova speaks, as a place on the Mac's volume slider; 100 is as loud as the Mac. |
     | `voice.output` | `auto` | auto: clean on headphones, echo-cancelled on speakers; or always clean or call. |
     | `voice.engine` | `local` | local: this Mac; auto: the cloud voice whose key exists; openrouter or openai: that cloud voice. |
@@ -125,7 +126,8 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `provider.strict_tools` | off | Send tools marked strict as strict (adds about half a second to a first word). |
     | `keys.keychain` | on | Read API keys from the macOS Keychain. |
     | `keys.services` | `Nova` | The Keychain entries keys are read from, in order, comma separated. |
-    | `chat.style` | `Nova is a girl, and she owns it w...` | Who Nova is: her personality, how she feels and how she talks. Rewrite it in your own words. |
+    | `persona.pronouns` | `auto` | How Nova is referred to: she, he or they; auto goes with the voice. |
+    | `chat.style` | `Nova is a girl, and she owns it w...` | Who Nova is: the personality, the feelings and the way of talking. Rewrite it in your own words. |
     | `chat.light_context` | on | Plain conversation skips the heavy screen context (faster replies). |
     | `chat.screen_every_s` | `30` | Seconds since the model last saw the screen before plain conversation gets a picture; 0 only when the words are about the screen. |
     | `web_search.enabled` | on | The provider's own web search. |
@@ -285,6 +287,7 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `mascot.colour` | `violet` | The mascot's colour: violet, blue, teal, green, pink, orange, or any colour as #rrggbb. |
     | `mascot.tip` | `star` | What is on the tip of the mascot's antenna: star, heart, dot or none. |
     | `mascot.cheeks` | on | The mascot has pink cheeks. |
+    | `mascot.avatar_follows_voice` | on | The avatar matches the voice, until a part of it is picked. |
     | `mascot.avatar.skin` | `tan` | The avatar's skin tone: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony. |
     | `mascot.avatar.eyes` | `brown` | The avatar's eyes: brown, dark, hazel, green, blue, grey. |
     | `mascot.avatar.brows` | `soft` | The avatar's brows: soft, straight, arched, thick. |
@@ -322,6 +325,9 @@ This table is written from the settings themselves (`python -m novakit.settings.
     | `setup.speak_problems` | on | Nova says a key problem out loud once, as well as turning red. |
     | `setup.sounds` | on | Gentle sounds in setup. |
     | `downloads.connections` | `8` | Connections at once per model file (1 is one plain stream). |
+    | `telemetry.enabled` | off | Send anonymous reports of what breaks to Nova's makers: never words, screen or names. |
+    | `telemetry.posthog_key` | empty | The PostHog project the reports go to; empty: NOVA_POSTHOG_KEY, else Nova's own. No key: nothing is sent. |
+    | `telemetry.host` | empty | Where the reports are sent; empty: NOVA_POSTHOG_HOST, else https://us.i.posthog.com. |
 
 <!-- settings:end -->
 

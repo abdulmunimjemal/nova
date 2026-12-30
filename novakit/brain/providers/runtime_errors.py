@@ -102,7 +102,7 @@ def diagnose(vendor: str, exc: BaseException) -> kd.Diagnosis | None:
         return exc.diagnosis
     if getattr(exc, "spoken", False):          # providers.wire.MissingKey: its own words are better
         return None
-    vendor = _canon(vendor)
+    vendor = vendor_key(vendor)
     status = _status(exc)
     if status is None and _offline(exc):
         return kd.explain(vendor, kd.OFFLINE)
@@ -112,8 +112,12 @@ def diagnose(vendor: str, exc: BaseException) -> kd.Diagnosis | None:
         text += " " + kd.scrub(str(body))
     elif isinstance(body, str):
         text += " " + kd.scrub(body)
-    if status is None:
-        return _from_text(vendor, text)
+    if status is None:                       # no status: only the company's own words can tell
+        low = text.lower()
+        for words, code in ((kd.REGION_WORDS, kd.REGION), (kd.CREDIT_WORDS, kd.NO_CREDIT), (kd.BAD_KEY_WORDS, kd.BAD_KEY)):
+            if any(w in low for w in words):
+                return kd.explain(vendor, code)
+        return None
     if status == 400 and "credit balance" in text.lower():
         return kd.explain(vendor, kd.NO_CREDIT, status)
     code = kd.classify(status, text, vendor)
@@ -122,36 +126,21 @@ def diagnose(vendor: str, exc: BaseException) -> kd.Diagnosis | None:
     return None
 
 
-def _from_text(vendor: str, text: str) -> kd.Diagnosis | None:
-    low = text.lower()
-    if any(w in low for w in kd.REGION_WORDS):
-        return kd.explain(vendor, kd.REGION)
-    if any(w in low for w in kd.CREDIT_WORDS):
-        return kd.explain(vendor, kd.NO_CREDIT)
-    if any(w in low for w in kd.BAD_KEY_WORDS):
-        return kd.explain(vendor, kd.BAD_KEY)
-    return None
-
-
-def _canon(vendor: str) -> str:
-    v = (vendor or "").strip().lower()
-    return {"google": "gemini"}.get(v, v)
-
-
 def vendor_key(vendor: str) -> str:
     """The one name a company goes by in problems and holds ("google" and "gemini" are the same)."""
-    return _canon(vendor)
+    v = (vendor or "").strip().lower()
+    return "gemini" if v == "google" else v
 
 
 def offline(vendor: str) -> kd.Diagnosis:
     """The offline diagnosis for `vendor`: no answer, or none in time."""
-    return kd.explain(_canon(vendor), kd.OFFLINE)
+    return kd.explain(vendor_key(vendor), kd.OFFLINE)
 
 
 def probe_target(vendor: str, base_url: str = "") -> tuple[str, int] | None:
     """(host, port) to test the connection to `vendor` with: the configured base URL's host, else the company's
     API host (providers.BASE_URLS). Port 443 for https, 80 for http, unless the URL names one. None when unknown."""
-    url = (base_url or "").strip() or providers.BASE_URLS.get(_canon(vendor), "")
+    url = (base_url or "").strip() or providers.BASE_URLS.get(vendor_key(vendor), "")
     if not url:
         return None
     try:
@@ -233,7 +222,7 @@ class Tracker:
         """Record a failure: a key, credit or country problem puts `vendor` on hold."""
         if d is None:
             return
-        vendor = _canon(vendor)
+        vendor = vendor_key(vendor)
         if d.code == kd.OFFLINE:
             with self.lock:
                 since, _, fails = self.down.get(vendor) or [self.wall(), 0.0, 0]
@@ -251,7 +240,7 @@ class Tracker:
         key, country), or it could not be reached less than a back-off ago. `vendor` None: the provider in use (None
         when Nova has not said which). Never for a user's own request."""
         try:
-            v = _canon(vendor or (self.in_use() if self.in_use else "") or "")
+            v = vendor_key(vendor or (self.in_use() if self.in_use else "") or "")
         except Exception:
             v = ""
         if not v:
@@ -273,7 +262,7 @@ class Tracker:
 
     def blocked(self, vendor: str) -> kd.Diagnosis | None:
         """The diagnosis while `vendor` is on hold, else None. A changed key lifts the hold."""
-        vendor = _canon(vendor)
+        vendor = vendor_key(vendor)
         with self.lock:
             got = self.holds.get(vendor)
         if got is None:
@@ -292,14 +281,14 @@ class Tracker:
                 self.down.clear()
                 self.since.clear()
             else:
-                self.holds.pop(_canon(vendor), None)
-                self.since.pop(_canon(vendor), None)
+                self.holds.pop(vendor_key(vendor), None)
+                self.since.pop(vendor_key(vendor), None)
 
     def succeeded(self, vendor: str, kind: str | None = None) -> None:
         """A call worked: its hold ends, its sentences may be said again next time something breaks, and the
         listeners hear of it (Nova clears the connection problems for `vendor`, and the problem of this `kind` of
         call: "brain", "decide", "voice" or "live"). Never raises."""
-        vendor = _canon(vendor)
+        vendor = vendor_key(vendor)
         name = _name(vendor)
         with self.lock:
             self.holds.pop(vendor, None)
@@ -352,7 +341,7 @@ def report(nova, key: str, vendor: str, exc: BaseException | None = None,
         text = sentence(d) + suffix
         speak = TRACKER.say_once(text)
         try:
-            nova.problem(key, text, speak=speak, cause=(_canon(vendor), d.code))
+            nova.problem(key, text, speak=speak, cause=(vendor_key(vendor), d.code))
         except TypeError:                    # a stand-in Nova without causes
             try:
                 nova.problem(key, text, speak=speak)
@@ -368,7 +357,7 @@ def recheck(vendor: str, client, *, diagnose_key=None) -> str | None:
     Free where possible: Anthropic lists its models; a company keydoctor knows gets its free key check (it also
     sees an OpenRouter balance at zero); anything else (local servers, the ChatGPT plan) gets a 1-token request.
     Updates the hold either way. Never raises."""
-    vendor = _canon(vendor or "anthropic")
+    vendor = vendor_key(vendor or "anthropic")
     TRACKER.clear(vendor)
     try:
         if vendor == "demo":

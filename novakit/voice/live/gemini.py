@@ -12,7 +12,7 @@ import base64
 import json
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Mapping, Sequence
 from urllib.parse import urlparse
 
@@ -21,7 +21,8 @@ from .base import (Connector, Frame, LiveEvent, ProviderError, ToolSpec, Usage, 
 
 DEFAULT_MODEL = "gemini-4-live"
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-DEFAULT_AUDIO_SAMPLE_RATE = 16_000
+AUDIO_RATE = 16_000            # native rate
+MEDIA_RESOLUTION = "MEDIA_RESOLUTION_LOW"
 MAX_VIDEO_FPS = 1.0
 RESUMPTION_HANDLE_TTL_S = 2 * 60 * 60  # 2 hours per Gemini Live API docs
 DEFAULT_RECV_TIMEOUT_S = 60.0
@@ -79,91 +80,29 @@ def _decode(raw: str | bytes | bytearray) -> dict[str, Any]:
     return data
 
 
-@dataclass
-class LiveSessionConfig:
-    response_modalities: tuple[str, ...] = ("AUDIO",)
-    output_audio_transcription: bool = True
-    input_audio_transcription: bool = False
-    audio_sample_rate: int = DEFAULT_AUDIO_SAMPLE_RATE
-    max_fps: float = MAX_VIDEO_FPS
-    enable_context_compression: bool = True
-    compression_trigger_tokens: int | None = None
-    compression_target_tokens: int | None = None
-    enable_session_resumption: bool = True
-    activity_handling: str = "START_OF_ACTIVITY_INTERRUPTS"   # barge-in cancels generation
-    disable_automatic_vad: bool = False
-    silence_duration_ms: int | None = None
-    prefix_padding_ms: int | None = None
-    turn_coverage: str | None = None
-    media_resolution: str | None = None
-    thinking_level: str | None = None
-    proactive_video: bool = False
-    voice: str | None = None            # prebuilt voice name; None = the model's default
-    max_reconnects: int = 3
-    recv_timeout_s: float = DEFAULT_RECV_TIMEOUT_S
-
-    def clamped_min_frame_interval(self) -> float:
-        fps = min(max(self.max_fps, 0.05), MAX_VIDEO_FPS)
-        return 1.0 / fps
-
-
-def build_setup_message(model: str, cfg: LiveSessionConfig, *, system_instruction: str = "",
-                        tools: Sequence[ToolSpec] = (), max_tokens: int | None = None,
+def build_setup_message(model: str, *, system_instruction: str = "", tools: Sequence[ToolSpec] = (),
+                        silence_ms: int | None = None, voice: str | None = None,
                         resumption_handle: str | None = None) -> dict[str, Any]:
     """The initial `BidiGenerateContentSetup` client message."""
-    model_resource = model if model.startswith("models/") else f"models/{model}"
-    gen_cfg: dict[str, Any] = {"responseModalities": list(cfg.response_modalities)}
-    if max_tokens is not None and max_tokens > 0:
-        gen_cfg["maxOutputTokens"] = max_tokens
-    if cfg.media_resolution:
-        gen_cfg["mediaResolution"] = cfg.media_resolution
-    if cfg.thinking_level:
-        gen_cfg["thinkingConfig"] = {"thinkingLevel": cfg.thinking_level}
-    if cfg.voice:
-        gen_cfg["speechConfig"] = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": cfg.voice}}}
-    setup: dict[str, Any] = {"model": model_resource, "generationConfig": gen_cfg}
+    gen_cfg: dict[str, Any] = {"responseModalities": ["AUDIO"], "mediaResolution": MEDIA_RESOLUTION}
+    if voice:
+        gen_cfg["speechConfig"] = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+    setup: dict[str, Any] = {"model": model if model.startswith("models/") else f"models/{model}",
+                             "generationConfig": gen_cfg}
     if system_instruction:
         setup["systemInstruction"] = {"parts": [{"text": system_instruction}]}
     if tools:
-        # Deeper thinking on gemini-4-live (LOW/MEDIUM/HIGH) requires NON_BLOCKING declarations.
-        non_blocking = bool(cfg.thinking_level and cfg.thinking_level.strip().upper() in {"LOW", "MEDIUM", "HIGH"})
         setup["tools"] = [{"functionDeclarations": [
             {"name": t.name, "description": t.description,
-             **({"parameters": gemini_schema(t.parameters)} if t.parameters else {}),
-             **({"behavior": "NON_BLOCKING"} if non_blocking else {})}
-            for t in tools]}]
-    if cfg.output_audio_transcription:
-        setup["outputAudioTranscription"] = {}
-    if cfg.input_audio_transcription:
-        setup["inputAudioTranscription"] = {}
-    rt_cfg: dict[str, Any] = {"activityHandling": cfg.activity_handling}
-    aad: dict[str, Any] = {}
-    if cfg.disable_automatic_vad:
-        aad["disabled"] = True
-    if cfg.silence_duration_ms is not None:
-        aad["silenceDurationMs"] = int(cfg.silence_duration_ms)
-    if cfg.prefix_padding_ms is not None:
-        aad["prefixPaddingMs"] = int(cfg.prefix_padding_ms)
-    if aad:
-        rt_cfg["automaticActivityDetection"] = aad
-    if cfg.turn_coverage:
-        rt_cfg["turnCoverage"] = cfg.turn_coverage
+             **({"parameters": gemini_schema(t.parameters)} if t.parameters else {})} for t in tools]}]
+    setup["outputAudioTranscription"] = {}
+    setup["inputAudioTranscription"] = {}
+    rt_cfg: dict[str, Any] = {"activityHandling": "START_OF_ACTIVITY_INTERRUPTS"}   # barge-in cancels generation
+    if silence_ms is not None:
+        rt_cfg["automaticActivityDetection"] = {"silenceDurationMs": int(silence_ms)}
     setup["realtimeInputConfig"] = rt_cfg
-    if cfg.enable_context_compression:
-        sliding: dict[str, Any] = {}
-        if cfg.compression_target_tokens is not None:
-            sliding["targetTokens"] = str(int(cfg.compression_target_tokens))
-        comp: dict[str, Any] = {"slidingWindow": sliding}
-        if cfg.compression_trigger_tokens is not None:
-            comp["triggerTokens"] = str(int(cfg.compression_trigger_tokens))
-        setup["contextWindowCompression"] = comp
-    if cfg.enable_session_resumption:
-        resumption: dict[str, Any] = {}
-        if resumption_handle:
-            resumption["handle"] = resumption_handle
-        setup["sessionResumption"] = resumption
-    if cfg.proactive_video:
-        setup["proactivity"] = {"proactiveAudio": True, "proactiveVideo": True}
+    setup["contextWindowCompression"] = {"slidingWindow": {}}
+    setup["sessionResumption"] = {"handle": resumption_handle} if resumption_handle else {}
     return {"setup": setup}
 
 
@@ -171,21 +110,14 @@ def build_setup_message(model: str, cfg: LiveSessionConfig, *, system_instructio
 class LiveSessionState:
     resumption_handle: str | None = None
     resumption_handle_at: float | None = None
-    resumable: bool = False
     go_away_received: bool = False
-    go_away_time_left: str | None = None
     reconnect_count: int = 0
-    interrupted_count: int = 0
-    frames_sent: int = 0
     frames_dropped_rate_limit: int = 0
-    audio_bytes_sent: int = 0
-    cancelled_tool_ids: list[str] = field(default_factory=list)
 
-    def valid_handle(self, now: float | None = None) -> str | None:
+    def valid_handle(self, now: float) -> str | None:
         if not self.resumption_handle or self.resumption_handle_at is None:
             return None
-        ts = time.monotonic() if now is None else now
-        if (ts - self.resumption_handle_at) >= RESUMPTION_HANDLE_TTL_S:
+        if now - self.resumption_handle_at >= RESUMPTION_HANDLE_TTL_S:
             return None
         return self.resumption_handle
 
@@ -194,16 +126,16 @@ class GeminiLiveSession:
     """Persistent Gemini Live WebSocket: 1 fps cap, compression, automatic session resumption."""
 
     def __init__(self, *, model: str, api_key: str, base_url: str = DEFAULT_BASE_URL,
-                 config: LiveSessionConfig | None = None, system_instruction: str = "",
-                 tools: Sequence[ToolSpec] = (), max_tokens: int | None = None,
-                 connector: Connector = ws_connect, clock: Callable[[], float] = time.monotonic):
-        self.model = model.removeprefix("models/")
+                 system_instruction: str = "", tools: Sequence[ToolSpec] = (), silence_ms: int | None = None,
+                 voice: str | None = None, connector: Connector = ws_connect,
+                 clock: Callable[[], float] = time.monotonic):
+        self.model = model
         self._key = api_key
-        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
-        self.config = config or LiveSessionConfig()
+        self.base_url = base_url
         self.system_instruction = system_instruction
         self.tools = tuple(tools)
-        self.max_tokens = max_tokens
+        self.silence_ms = silence_ms
+        self.voice = voice
         self.state = LiveSessionState()
         self._connector = connector
         self._clock = clock
@@ -221,21 +153,20 @@ class GeminiLiveSession:
         self._ws = ws
         try:
             self._send_json(build_setup_message(
-                self.model, self.config, system_instruction=self.system_instruction, tools=self.tools,
-                max_tokens=self.max_tokens, resumption_handle=self.state.valid_handle(self._clock())))
+                self.model, system_instruction=self.system_instruction, tools=self.tools, silence_ms=self.silence_ms,
+                voice=self.voice, resumption_handle=self.state.valid_handle(self._clock())))
             self._await_setup_complete(ws)
         except BaseException:
             self.close()
             raise
 
     def _await_setup_complete(self, ws) -> None:
-        deadline = self._clock() + self.config.recv_timeout_s
+        deadline = self._clock() + DEFAULT_RECV_TIMEOUT_S
         while True:
             remaining = deadline - self._clock()
             if remaining <= 0:
                 raise ProviderError("Gemini Live setup timed out")
-            if hasattr(ws, "settimeout"):
-                ws.settimeout(remaining)
+            ws.settimeout(remaining)
             try:
                 raw = ws.recv()
             except TimeoutError:
@@ -249,8 +180,7 @@ class GeminiLiveSession:
                 status = err.get("status") or err.get("code") or "unknown"
                 raise ProviderError(f"Gemini Live setup error: {scrub(str(status), (self._key,))}")
             if "setupComplete" in msg or "setup_complete" in msg:
-                if hasattr(ws, "settimeout"):
-                    ws.settimeout(None)
+                ws.settimeout(None)
                 return
 
     def close(self) -> None:
@@ -278,9 +208,6 @@ class GeminiLiveSession:
                 raise ProviderError(f"Gemini Live send failed: {scrub(str(e), (self._key,))}") from None
         self.last_send_at = self._clock()
 
-    def send_tool_response(self, responses: Sequence[Mapping[str, Any]]) -> None:
-        self._send_json({"toolResponse": {"functionResponses": [dict(r) for r in responses]}})
-
     def recv_message(self) -> dict[str, Any]:
         """Next server message. Rotates after `goAway` and reconnects with the resumption handle when the
         socket drops, so the 10-minute socket cap never ends the session."""
@@ -294,8 +221,7 @@ class GeminiLiveSession:
             try:
                 raw = ws.recv()
             except (ConnectionError, TimeoutError) as e:
-                if not self._closed and self.state.valid_handle(self._clock()) \
-                        and self.state.reconnect_count < self.config.max_reconnects and self._rotate():
+                if not self._closed and self.state.valid_handle(self._clock()) and self._rotate():
                     continue
                 raise ProviderError(f"Gemini Live WebSocket {scrub(str(e), (self._key,))}") from None
             msg = _decode(raw)
@@ -318,28 +244,18 @@ class GeminiLiveSession:
             return False
         return True
 
-    def send_audio(self, pcm_chunk: bytes, *, sample_rate: int | None = None) -> None:
-        if not pcm_chunk:
-            return
-        rate = sample_rate or self.config.audio_sample_rate
-        self.state.audio_bytes_sent += len(pcm_chunk)
-        self._send_json({"realtimeInput": {"audio": {
-            "mimeType": f"audio/pcm;rate={rate}", "data": base64.b64encode(pcm_chunk).decode("ascii")}}})
+    def send_audio(self, pcm: bytes) -> None:
+        if pcm:
+            self._send_json({"realtimeInput": {"audio": {
+                "mimeType": f"audio/pcm;rate={AUDIO_RATE}", "data": base64.b64encode(pcm).decode("ascii")}}})
 
-    def send_frame(self, frame: Frame, *, wait: bool = False) -> bool:
-        """JPEG frame with the 1 fps cap. False when dropped by the cap (wait=False)."""
-        min_interval = self.config.clamped_min_frame_interval()
+    def send_frame(self, frame: Frame) -> bool:
+        """JPEG frame with the 1 fps cap. False when dropped by the cap."""
         now = self._clock()
-        if self._last_frame_at is not None:
-            elapsed = now - self._last_frame_at
-            if elapsed < min_interval:
-                if not wait:
-                    self.state.frames_dropped_rate_limit += 1
-                    return False
-                time.sleep(min_interval - elapsed)
-                now = self._clock()
+        if self._last_frame_at is not None and now - self._last_frame_at < 1.0 / MAX_VIDEO_FPS:
+            self.state.frames_dropped_rate_limit += 1
+            return False
         self._last_frame_at = now
-        self.state.frames_sent += 1
         self._send_json({"realtimeInput": {"video": {"mimeType": frame.mime, "data": frame.b64()}}})
         return True
 
@@ -347,36 +263,15 @@ class GeminiLiveSession:
         if text:
             self._send_json({"realtimeInput": {"text": text}})
 
-    def cancel(self) -> None:
-        """Barge-in: a clientContent message interrupts in-flight generation."""
-        if self._ws is not None and not self._closed:
-            try:
-                if self.config.disable_automatic_vad:
-                    self._send_json({"realtimeInput": {"activityStart": {}}})
-                else:
-                    self._send_json({"clientContent": {"turns": [], "turnComplete": False}})
-            except Exception:
-                pass
-
     def _handle_control_fields(self, msg: Mapping[str, Any]) -> None:
         update = msg.get("sessionResumptionUpdate") or msg.get("session_resumption_update")
         if isinstance(update, Mapping):
-            self.state.resumable = bool(update.get("resumable", False))
             handle = update.get("newHandle") or update.get("new_handle")
             if isinstance(handle, str) and handle:
                 self.state.resumption_handle = handle
                 self.state.resumption_handle_at = self._clock()
-        go_away = msg.get("goAway") or msg.get("go_away")
-        if isinstance(go_away, Mapping):
+        if isinstance(msg.get("goAway") or msg.get("go_away"), Mapping):
             self.state.go_away_received = True
-            tl = go_away.get("timeLeft") or go_away.get("time_left")
-            if tl is not None:
-                self.state.go_away_time_left = str(tl)
-        tool_cancel = msg.get("toolCallCancellation") or msg.get("tool_call_cancellation")
-        if isinstance(tool_cancel, Mapping):
-            ids = tool_cancel.get("ids")
-            if isinstance(ids, list):
-                self.state.cancelled_tool_ids.extend(str(i) for i in ids)
 
 
 def usage_from(meta: dict[str, Any]) -> Usage:
@@ -406,33 +301,29 @@ def usage_from(meta: dict[str, Any]) -> Usage:
 
 
 class GeminiLiveBackend:
-    max_fps = 1.0
-    audio_rate = 16_000            # native rate
+    max_fps = MAX_VIDEO_FPS
+    audio_rate = AUDIO_RATE
     prefers_crops = False          # frames are a video stream: keep them whole
 
     def __init__(self, model: str = DEFAULT_MODEL, *, api_key: str | None, base_url: str = DEFAULT_BASE_URL,
-                 silence_ms: int | None = 300, proactive_video: bool = False, thinking_level: str | None = None,
-                 media_resolution: str | None = "MEDIA_RESOLUTION_LOW", voice: str | None = None,
-                 connector: Connector = ws_connect, clock: Callable[[], float] = time.monotonic):
+                 silence_ms: int | None = 300, voice: str | None = None, connector: Connector = ws_connect,
+                 clock: Callable[[], float] = time.monotonic):
         if not api_key:
             raise ProviderError("No key for Gemini. Add it with: nova key gemini, or set GEMINI_API_KEY.")
         self.model = (model or DEFAULT_MODEL).removeprefix("models/")
         self.name = f"gemini-live:{self.model}"
         self._key = api_key
-        self.base_url = base_url
-        self.config = LiveSessionConfig(
-            input_audio_transcription=True, silence_duration_ms=silence_ms, proactive_video=proactive_video,
-            thinking_level=thinking_level, media_resolution=media_resolution, voice=voice or None,
-            max_reconnects=1_000_000)
+        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.silence_ms = silence_ms
+        self.voice = voice or None
         self._connector = connector
         self._clock = clock
         self.session: GeminiLiveSession | None = None
-        self.frames_sent = 0
 
     def connect(self, system: str, tools: Sequence[ToolSpec]) -> None:
         self.session = GeminiLiveSession(model=self.model, api_key=self._key, base_url=self.base_url,
-                                         config=self.config, system_instruction=system, tools=tools,
-                                         connector=self._connector, clock=self._clock)
+                                         system_instruction=system, tools=tools, silence_ms=self.silence_ms,
+                                         voice=self.voice, connector=self._connector, clock=self._clock)
         self.session.connect()
 
     @property
@@ -447,23 +338,17 @@ class GeminiLiveBackend:
         return s._clock() - s.last_send_at
 
     def send_audio(self, pcm: bytes, rate: int) -> None:
-        self.session.send_audio(resample_pcm16(pcm, rate, self.audio_rate), sample_rate=self.audio_rate)
+        self.session.send_audio(resample_pcm16(pcm, rate, AUDIO_RATE))
 
     def send_frame(self, frame: Frame, note: str = "") -> bool:
-        ok = self.session.send_frame(frame, wait=False)
-        if ok:
-            self.frames_sent += 1
-        return ok
+        return self.session.send_frame(frame)
 
     def send_text(self, text: str) -> None:
         self.session.send_text(text)
 
     def send_tool_result(self, call_id: str, name: str, result: dict) -> None:
-        self.session.send_tool_response([{"id": call_id, "name": name, "response": result}])
-
-    def interrupt(self) -> None:
-        if self.session:
-            self.session.cancel()
+        self.session._send_json({"toolResponse": {"functionResponses": [
+            {"id": call_id, "name": name, "response": result}]}})
 
     def events(self) -> Iterator[LiveEvent]:
         s = self.session

@@ -275,16 +275,6 @@ def _http_chunks(url: str) -> Iterable[bytes]:
             yield chunk
 
 
-def remove(spec: str) -> str:
-    """Delete Nova's own copy (never the shared Hugging Face cache)."""
-    import shutil
-    folder = model_dir(spec)
-    if not folder.exists():
-        return f"{spec} has no copy in Nova's models folder."
-    shutil.rmtree(folder)
-    return f"Removed {spec}."
-
-
 def onnx_runtime_available() -> bool:
     try:
         import importlib.util
@@ -305,8 +295,6 @@ def problem(spec: str) -> str | None:
         return None
     if spec == "openai" and not engines_base.openai_key():
         return "The OpenAI speech engine needs a key in ~/.config/voice-assistant/keys/openai."
-    if spec == "whisper-local":
-        return None
     return None
 
 

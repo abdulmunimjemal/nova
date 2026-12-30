@@ -151,10 +151,11 @@ class BrainHandsMixin:
             return self.guide.stop().get("result") if self.guide else "No guide is running."
         if a == "status":
             return json.dumps(self.guide.status()) if self.guide else "No guide is running."
-        self.guide_turn = self.user_turns          # the rest of this request only shows (guide.refuses)
         w = getattr(self, "wiring", None)
-        if a in ("show", "zoom"):
-            return (w.show(inp) if a == "show" else w.zoom(inp)) if w else "Drawing is not available."
+        if a == "zoom":                            # only a look: it does not start guide mode
+            return w.zoom(inp) if w else "Drawing is not available."
+        if a == "show":
+            return self._guiding(w.show(inp) if w else "Drawing is not available.")
         if self.guide is None:
             return "Guide mode is not available."
         steps = inp.get("steps") or []
@@ -164,7 +165,21 @@ class BrainHandsMixin:
             except ValueError:
                 return "steps must be a list."
         done_say = str(inp["done_say"]) if "done_say" in inp else "That's it."
-        return self.guide.start(steps, done_say, quiet=bool(inp.get("quiet")))
+        return self._guiding(self.guide.start(steps, done_say, quiet=bool(inp.get("quiet"))))
+
+    def _guiding(self, out: str) -> str:
+        """Something is shown: the rest of this request only shows (guide.refuses). A show that failed leaves acting free."""
+        if not str(out).startswith(("Error", "Nothing", "Drawing is not", "Refused")):
+            self.guide_turn = self.user_turns
+        return out
+
+    def end_guide(self) -> None:
+        """A new request (or a stop) ends guide mode, and a guide still walking them through steps."""
+        self.guide_turn = None
+        guide = getattr(self, "guide", None)
+        status = getattr(guide, "status", None)
+        if status is not None and status().get("running"):
+            guide.stop()
 
     def _last_reply_text(self) -> str:
         """The text of the model's last reply in this conversation (empty when there is none)."""

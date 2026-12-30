@@ -11,6 +11,7 @@ process; it starts the one watcher (a look at the file every WATCH_S), which als
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import logging
@@ -22,7 +23,7 @@ from pathlib import Path
 from typing import Any
 from novakit.core import filelock, paths
 from novakit.core import user as user_profile
-from novakit.settings import agents, catchup, chat, decider, drawing, general, hands, location, meetings, models
+from novakit.settings import agents, avatar, catchup, chat, decider, drawing, general, hands, location, meetings, models
 from novakit.settings import registry, router, schema, screen, setup, speech, values
 from novakit.settings import user as user_settings
 from novakit.settings.values import normalize_time  # noqa: F401  (the time the settings read, for callers and tests)
@@ -60,7 +61,8 @@ VALID_KEYS = tuple(_FLAT_DEFAULTS)
 # Settings only the user changes, in the settings window: the model's update_settings tool neither lists them nor
 # changes them. Turning off the block on scripts fetched from the network is one: no request, however it is worded,
 # may do it.
-USER_ONLY = frozenset({"safety.block_remote_scripts"})
+# Where reports are sent is theirs too: text a model read must not point them elsewhere.
+USER_ONLY = frozenset({"safety.block_remote_scripts", "telemetry.posthog_key", "telemetry.host"})
 # Defaults that changed: every key is saved, so a saved value equal to an old default was never chosen by anyone
 # and takes the new one (screen tasks had a 120 s limit, coding agent jobs 300 s; now no limit and an hour).
 _OLD_DEFAULTS = {"screen_tasks.max_seconds": (120,), "agents.delegate_timeout_s": (300,),
@@ -127,14 +129,13 @@ class Settings:
             return data
         except (OSError, ValueError) as e:
             bad = self.path.with_name(self.path.name + ".bad")
-            try:
+            with contextlib.suppress(OSError):
                 bad.write_bytes(self.path.read_bytes())
-            except OSError:
-                pass
             _log.warning("settings.json could not be read (%s); using the defaults, the file is kept as %s",
                          type(e).__name__, bad.name)
             return data
         flat = _flatten(saved) if isinstance(saved, dict) else {}
+        avatar.upgrade(flat)
         for old, new in meetings.RENAMED.items():
             if old in flat:
                 flat.setdefault(new, flat[old])
@@ -252,6 +253,7 @@ class Settings:
         with self._lock:
             self._maybe_reload()
             errors, changes, new = [], [], copy.deepcopy(self._data)
+            flat = avatar.pin(new, flat)
             for k, v in flat.items():
                 if k not in _FLAT_DEFAULTS:
                     errors.append(f"'{k}' is not a setting")
@@ -371,12 +373,15 @@ SETTINGS_TOOLS: list[dict] = [
             "mascot.* is how you look on screen: style (mascot, or avatar for a person they dress). For the mascot: "
             "colour (violet, blue, teal, green, pink, orange or #rrggbb), tip (star, heart, dot or none) and cheeks "
             "(on or off). For the avatar, mascot.avatar.<part>, and set style to avatar with it: "
-            + drawing.avatar.described() + ". "
+            + avatar.described() + ". Until a part is picked the avatar matches the voice (mascot.avatar_follows_voice "
+            "true brings that back). persona.pronouns is how you are referred to (she, he or they; auto goes "
+            "with your voice). "
             "decider.* is the local decision model on this Mac (\"turn the local decider off\": decider.intent and "
             "decider.steps off). decider.steps lets it do simple one-step requests by itself. "
             "decider.intent is the quick local check of short speech (stop, yes, no, "
             "sleep, command, question, or not for Nova): live acts on it, shadow only logs it (\"only log the quick "
             "check\": shadow), off; decider.intent_threshold is how sure it must be (0.5 to 0.99). "
+            "telemetry.enabled: anonymous reports to Nova's makers of what breaks (never words or screen). "
             "An empty value puts back the default of a setting that has one. "
             "Confirm the result to the user in a few words of plain speech; never say a key, a tool name or "
             "a model id out loud (\"Switched to the larger model.\")."),

@@ -68,6 +68,8 @@ class TranscribeMixin:
         if not awake and not working:
             return                                  # not addressed to Nova: nothing shown, nothing done
         query = (rest if rest is not None else text).strip()
+        if self.paused and not (working and stop_word.leads(query)):
+            return                                  # paused: only a stop of what still runs
         if awake and query:
             self.overlay.caption(query[-60:])
         if mode == "off" or not query:

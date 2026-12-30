@@ -13,7 +13,7 @@ import re
 
 from novakit import settings as settings_mod
 from novakit.settings import _flatten
-from novakit.settings import avatar
+from novakit.settings import avatar, chat
 from novakit.settings.drawing import COLOURS, mascot_look
 from novakit.ui.overlay.drawkit import intersects
 from novakit.voice.listen import hotkeys
@@ -59,7 +59,7 @@ def floating_origin(size, visible_frame, gap: float = 12):
 # ------------------------------------------------------------------------------------ settings panel
 GROUPS = [
     ("profile", "About you", "What Nova calls you."),
-    ("look", "Nova's look", "How Nova looks on your screen."),
+    ("look", "Nova's look", "How Nova looks on your screen, and how to refer to Nova."),
     ("speed", "Speed and pacing", "How fast Nova acts and how long it waits for apps."),
     ("safety", "Safety and confirmations", "When Nova asks before acting."),
     ("modes", "Modes", "How Nova acts: on screen, in the background, dry run or guide."),
@@ -72,6 +72,7 @@ GROUPS = [
     ("accounts", "Accounts", "Which accounts Nova reads."),
     ("history", "History", "What Nova keeps about the tasks it ran."),
     ("updates", "Updates", "Signed updates from your own feed."),
+    ("reports", "Anonymous reports", "What breaks, so it can be fixed."),
     ("advanced", "Advanced", "Everything else."),
 ]
 GROUP_RULES = [   # first match wins, on the dotted key
@@ -79,9 +80,10 @@ GROUP_RULES = [   # first match wins, on the dotted key
     # agents and setup's own switches are all here, under Advanced.
     ("advanced", r"^live\.|base_url|^speech\.(engine|server_url)$|^setup\.|^agents\.|^downloads\.|^decider\."),
     ("meetings", r"^meetings\."),
-    ("look", r"^mascot\."),
+    ("look", r"^mascot\.|^persona\."),
     ("profile", r"^user\."),
     ("updates", r"^updates\."),
+    ("reports", r"^telemetry\."),
     ("history", r"^history\."),
     ("accounts", r"^accounts\."),
     ("schedule", r"^brief\.|^checks\.|^quiet_hours|^urgent_|^speak_policy|^proactive"),
@@ -110,8 +112,10 @@ LABELS = {
     "hands.input_mode": ("How Nova works on your Mac", "drive: with the mouse and keyboard, as you would. background: without taking "
                          "the mouse where it can. guide: shows you where to click. dry_run: only says what it would do."),
     "drawing.enabled": ("Draw on the screen", "Circles and arrows, to show you something."),
+    "persona.pronouns": ("Pronouns", "Auto goes with the voice: {subject} and {object} now."),
     "mascot.style": ("Style", "The mascot, or an avatar of a person that you dress."),
     "mascot.colour": ("Colour", "Pick one, or choose your own."),
+    "mascot.avatar_follows_voice": ("Avatar matches the voice", "Turns off when you pick a part yourself."),
     "mascot.tip": ("Antenna tip", ""),
     "mascot.cheeks": ("Pink cheeks", ""),
     "mascot.feelings": ("Feelings on its face", "The face shows a feeling that fits what Nova says."),
@@ -127,6 +131,8 @@ LABELS = {
     "agents.openclaw.mode": ("Learn from OpenClaw", "keep_updated: read-only and kept updated. separate: turn it off."),
     "setup.speak_problems": ("Say key problems out loud", ""),
     "setup.sounds": ("Sounds in setup", ""),
+    "telemetry.enabled": ("Send anonymous reports", "What failed and how long it took. Never your words, your screen or "
+                          "any name."),
     "router.enabled": ("Pick the model by the request", "A decision model judges how hard each request is. Off: the "
                        "usual model does everything."),
     "smart_model.model": ("Smart model", "The stronger model for hard requests and for tasks that get stuck."),
@@ -139,7 +145,7 @@ LABELS = {
     "safety.remember_yes": ("Remember my yes", "A routine step you said yes to once runs next time without asking. "
                             "Say: ask me again before you submit that."),
     "user.name": ("Your name", "What Nova calls you. You can also say: call me Sam."),
-    "chat.style": ("Personality", "Who Nova is, how she feels and how she talks. Say it in your own words."),
+    "chat.style": ("Personality", "Who Nova is, how {subject} {feels} and {talks}. Say it in your own words."),
     "web_search.enabled": ("Web search", "The model looks up current facts (news, weather, prices) and answers "
                            "by voice, without opening the browser."),
     "speech.act_early": ("Begin before I finish", "work: do each part of my request as I say it; what cannot be undone, "
@@ -252,7 +258,7 @@ def swatches() -> list[dict]:
 
 # A setting that means something only while another has a value.
 SHOWN_IF = {**{key: ("mascot.style", "mascot") for key in ("mascot.colour", "mascot.tip", "mascot.cheeks")},
-            **{avatar.PREFIX + name: ("mascot.style", "avatar") for name in avatar.SLOTS}}
+            **{key: ("mascot.style", "avatar") for key in (avatar.FOLLOWS, *(avatar.PREFIX + n for n in avatar.SLOTS))}}
 
 
 def kind_of(key: str, default, choices) -> str:
@@ -310,17 +316,24 @@ def prefs_schema(values: dict) -> dict:
     """The settings with a plain name, as {key, group, label, help, kind, value, default, choices, min, max, step}, grouped,
     with the look as it is now."""
     flat_values = _flatten(values)
+    worn = avatar.chosen(values.get("mascot") or {}, (values.get("voice") or {}).get("name"))
+    flat_values.update({avatar.PREFIX + name: pick for name, pick in worn.items()})     # as the avatar is drawn
+    flat_values["chat.style"] = chat.personality(values)                   # a default one in the words that fit now
+    words = chat.words(chat.pronouns(values))
     by_group: dict[str, list] = {}
     for key, default in _flatten(settings_mod.DEFAULTS).items():
         if key not in LABELS:
             continue
         choices = probe_choices(key, default)
         label, help_ = LABELS[key]
+        help_ = help_.format_map(words)
         item = {"key": key, "group": group_of(key), "label": label, "help": help_,
                 "kind": kind_of(key, default, choices), "value": flat_values.get(key, default),
                 "default": default, "choices": list(choices) if choices else None}
         if item["kind"] == "colour":
             item["swatches"] = swatches()
+        if key == "persona.pronouns":
+            item["names"] = [c.capitalize() for c in item["choices"]]
         if key.startswith(avatar.PREFIX):
             picks = avatar.options(key.removeprefix(avatar.PREFIX))
             item["names"] = [picks[c]["name"] for c in item["choices"]]

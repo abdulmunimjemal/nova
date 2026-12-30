@@ -13,21 +13,9 @@ nonisolated struct RGB: Equatable {
         RGB(r + (other.r - r) * t, g + (other.g - g) * t, b + (other.b - b) * t)
     }
 
-    /// Hue in degrees, saturation and lightness.
-    var hsl: (h: Double, s: Double, l: Double) {
-        let high = max(r, g, b), low = min(r, g, b), spread = high - low, l = (high + low) / 2
-        guard spread > 0 else { return (0, 0, l) }
-        let h = high == r ? (g - b) / spread : high == g ? (b - r) / spread + 2 : (r - g) / spread + 4
-        return ((h * 60 + 360).truncatingRemainder(dividingBy: 360), spread / (1 - abs(2 * l - 1)), l)
-    }
-
-    init(hue: Double, saturation: Double, lightness: Double) {
-        let a = saturation * min(lightness, 1 - lightness)
-        func part(_ n: Double) -> Double {
-            let k = (n + hue / 30).truncatingRemainder(dividingBy: 12)
-            return lightness - a * max(-1, min(k - 3, 9 - k, 1))
-        }
-        self.init(part(0), part(8), part(4))
+    /// "#rrggbb" as a number.
+    static func hex(_ text: String) -> Int? {
+        text.count == 7 && text.hasPrefix("#") ? Int(text.dropFirst(), radix: 16) : nil
     }
 
     /// What the page's alarm filter does to a colour: hue-rotate(115deg), then saturate(1.7).

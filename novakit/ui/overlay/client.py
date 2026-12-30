@@ -10,7 +10,7 @@
     ov.close()
 
 Nothing here ever raises into the caller. If a process cannot start or crashes, every method quietly becomes a
-no-op. on_event is called with one dict per event on a background thread (hop to your own thread or loop if you need
+no-op; the mascot is started again (with a growing wait) and told its state, look, mode and alarm again. on_event is called with one dict per event on a background thread (hop to your own thread or loop if you need
 to); exceptions it raises are swallowed.
 """
 
@@ -29,6 +29,7 @@ from typing import Callable, Optional
 import numpy as np
 
 from novakit.core import paths
+from novakit.core.log import log
 from novakit.ui import native
 from novakit.ui.overlay.drawkit_cards import fit
 
@@ -55,6 +56,9 @@ class Child:
     pipe; events come back on its stdout and go to on_event."""
     QUIT: dict                 # the command that asks the process to quit (each client sets it)
     QUEUE = 64
+    RESPAWN = False            # start the process again when it ends on its own
+    BACKOFF = (1.0, 60.0)      # seconds before the first restart, and the most between two
+    STEADY_S = 60.0            # a process that lasted this long starts the backoff over
 
     def __init__(self, cmd: list[str] | None, debug: bool = False,
                  on_event: Optional[Callable[[dict], None]] = None):
@@ -64,18 +68,52 @@ class Child:
         self._closing = False
         self._cv = threading.Condition()
         self._queue: deque = deque(maxlen=self.QUEUE)
-        if cmd is None:
-            return
+        self._closed = threading.Event()
+        self._cmd, self._debug = cmd, debug
+        self._started, self._delay = 0.0, 0.0
+        if cmd is not None and self._start():
+            atexit.register(self.close)
+
+    def _start(self) -> bool:
         try:
-            self._proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                          stderr=None if debug else subprocess.DEVNULL, close_fds=True)
+            proc = subprocess.Popen(self._cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=None if self._debug else subprocess.DEVNULL, close_fds=True)
         except Exception:
-            self._proc = None
-            return
-        self._alive = True
-        threading.Thread(target=self._writer, name=f"{type(self).__name__}-writer", daemon=True).start()
-        threading.Thread(target=self._reader, name=f"{type(self).__name__}-events", daemon=True).start()
-        atexit.register(self.close)
+            return False
+        with self._cv:
+            if self._closing:
+                proc.kill()
+                return True
+            self._proc, self._alive, self._started = proc, True, time.monotonic()
+            self._queue.clear()
+            self._queue.extend(self._replay())          # a new process is told what the old one knew
+            self._cv.notify_all()
+        threading.Thread(target=self._writer, args=(proc,), name=f"{type(self).__name__}-writer", daemon=True).start()
+        threading.Thread(target=self._reader, args=(proc,), name=f"{type(self).__name__}-events", daemon=True).start()
+        return True
+
+    def _replay(self) -> list[dict]:
+        return []
+
+    def _ended(self, proc) -> None:
+        """The process closed its end without being asked: start another, waiting longer each time it fails."""
+        with self._cv:
+            if self._closing or proc is not self._proc:
+                return
+            self._alive = False
+            self._cv.notify_all()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        steady = time.monotonic() - self._started >= self.STEADY_S
+        while True:
+            first, most = self.BACKOFF
+            self._delay = first if steady or not self._delay else min(self._delay * 2, most)
+            steady = False
+            log(f"(the mascot stopped; starting it again in {self._delay:g}s)")
+            if self._closed.wait(self._delay) or self._start():
+                return
 
     @property
     def alive(self) -> bool:
@@ -92,7 +130,9 @@ class Child:
         self._push(dict(self.QUIT))
         with self._cv:
             self._closing = True
-            self._cv.notify()
+            proc = self._proc
+            self._cv.notify_all()
+        self._closed.set()
         try:
             proc.wait(timeout=timeout)
         except Exception:
@@ -136,9 +176,9 @@ class Child:
         """How long the writer sleeps when there is nothing to write (it also wakes on every push)."""
         return 0.5
 
-    def _reader(self) -> None:
+    def _reader(self, proc) -> None:
         try:
-            for raw in self._proc.stdout:
+            for raw in proc.stdout:
                 try:
                     evt = json.loads(raw)
                 except Exception:
@@ -151,39 +191,51 @@ class Child:
                         pass
         except Exception:
             pass
+        if self.RESPAWN:
+            self._ended(proc)
 
-    def _writer(self) -> None:
-        proc = self._proc
+    def _writer(self, proc) -> None:
         try:
             while True:
                 with self._cv:
-                    msgs = self._take()
-                    while not msgs:
+                    while True:
+                        if proc is not self._proc:
+                            return
+                        msgs = self._take()
+                        if msgs:
+                            break
                         if self._closing:
                             return
                         self._cv.wait(self._wait_time())
                         if proc.poll() is not None:
-                            self._alive = False
+                            if proc is self._proc:
+                                self._alive = False
                             return
-                        msgs = self._take()
                 proc.stdin.write("".join(json.dumps(m, separators=(",", ":")) + "\n" for m in msgs).encode("utf-8"))
                 proc.stdin.flush()
                 if self.QUIT in msgs:
                     return
-        except Exception:
-            self._alive = False   # broken pipe or the process died: quiet for good
+        except Exception:       # broken pipe or the process died
+            if proc is self._proc:
+                self._alive = False
+                if self.RESPAWN and not self._closing:
+                    proc.kill()   # so the reader sees it end and starts another
 
 
 class Overlay(Child):
     """The mascot near the top of the screen."""
     QUIT = {"quit": True}
     LEVEL_INTERVAL = 1.0 / 30.0
+    RESPAWN = True
+    STICKY = ("look", "state", "mode", "feel", "alarm")   # what the mascot must still know after a restart
 
     def __init__(self, enabled: bool = True, debug_capturable: bool = False, python: str | None = None,
                  on_event: Optional[Callable[[dict], None]] = None, state_file: str | None = None):
         self._level = None                     # latest level not yet sent
         self._last_level_sent = None
         self._last_level_time = 0.0
+        self._sticky: dict = {}
+        self._lost = False                     # the queue overflowed: something sticky may be gone
         debug = bool(os.environ.get("NOVA_OVERLAY_DEBUG"))
         cmd = None
         if enabled and sys.platform == "darwin":
@@ -196,6 +248,18 @@ class Overlay(Child):
             if debug:
                 cmd.append("--debug")
         super().__init__(cmd, debug, on_event)
+
+    def _push(self, msg: dict) -> None:
+        with self._cv:
+            for key in self.STICKY:
+                if key in msg:
+                    self._sticky[key] = msg
+            self._lost = self._lost or len(self._queue) == self.QUEUE
+        super()._push(msg)
+
+    def _replay(self) -> list[dict]:
+        self._last_level_sent, self._lost = None, False
+        return [self._sticky[k] for k in self.STICKY if k in self._sticky]
 
     def state(self, name: str) -> None:
         """Set the mascot state: sleeping, waking, listening, thinking, speaking, acting, error."""
@@ -248,6 +312,8 @@ class Overlay(Child):
     def _take(self) -> list[dict]:
         """The queue, plus the latest level once a frame (and only when it changed)."""
         msgs = super()._take()
+        if self._lost:
+            msgs += self._replay()
         lvl = self._level
         if lvl is not None and time.monotonic() - self._last_level_time >= self.LEVEL_INTERVAL:
             self._level = None

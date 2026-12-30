@@ -20,6 +20,7 @@ from novakit.hands import ax
 from novakit.hands import kblayout
 from novakit.hands import keynames
 from novakit.hands import mousefields
+from novakit.hands import takeover
 from novakit.hands.displays import displays as _displays
 from novakit.hands.displays import image_block
 from novakit.core import user as user_profile
@@ -83,11 +84,6 @@ def front_window() -> dict:
 
 
 
-try:
-    from novakit.hands import takeover as _takeover
-except Exception:
-    _takeover = None
-
 _KINDS = {Quartz.kCGEventKeyDown: "key", Quartz.kCGEventKeyUp: "key", Quartz.kCGEventFlagsChanged: "modifier",
           Quartz.kCGEventLeftMouseDown: "click", Quartz.kCGEventLeftMouseUp: "click",
           Quartz.kCGEventRightMouseDown: "click", Quartz.kCGEventRightMouseUp: "click",
@@ -97,14 +93,17 @@ _KINDS = {Quartz.kCGEventKeyDown: "key", Quartz.kCGEventKeyUp: "key", Quartz.kCG
 
 def _note(ev):
     """Tell the takeover watch this event was Nova's own, so it is not mistaken for the user."""
-    if _takeover is None:
-        return
     try:
         kind = _KINDS.get(Quartz.CGEventGetType(ev), "key")
         p = Quartz.CGEventGetLocation(ev)
-        _takeover.note_posted(kind, (p.x, p.y))
+        takeover.note_posted(kind, (p.x, p.y))
     except Exception:
         pass
+
+
+def _pointer_at():
+    """Where the pointer is now, as a CGPoint."""
+    return Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
 
 
 class ActionError(Exception):
@@ -121,7 +120,6 @@ class Computer:
         self.display = None
         self.scale = 1.0          # screenshot pixels per point
         self.safety = safety      # optional callable(name, inp, ctx) -> dict(verdict, reason)
-        self.last_post = 0.0
         self.target(None)
 
     # ------------------------------------------------------------ monitor and geometry
@@ -187,7 +185,6 @@ class Computer:
     def _post(self, ev):
         Quartz.CGEventSetIntegerValueField(ev, Quartz.kCGEventSourceUserData, EVENT_TAG)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
-        self.last_post = time.time()
         _note(ev)
 
     @staticmethod
@@ -217,7 +214,7 @@ class Computer:
         self._post(ev)
 
     def click(self, xy=None, button="left", clicks=1, mods=None):
-        p = self.to_global(xy) if xy is not None else Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+        p = self.to_global(xy) if xy is not None else _pointer_at()
         flags = self._flags(mods)
         btn, down, up = {
             "left": (Quartz.kCGMouseButtonLeft, Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp),
@@ -251,8 +248,7 @@ class Computer:
         self._mouse(Quartz.kCGEventLeftMouseUp, b, flags=flags)
 
     def button(self, down: bool):
-        p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-        self._mouse(Quartz.kCGEventLeftMouseDown if down else Quartz.kCGEventLeftMouseUp, p)
+        self._mouse(Quartz.kCGEventLeftMouseDown if down else Quartz.kCGEventLeftMouseUp, _pointer_at())
 
     def scroll(self, direction, amount=3, xy=None, mods=None):
         if xy is not None:
@@ -332,14 +328,18 @@ class Computer:
                 self._post(ev)
             time.sleep(0.008)
 
+    def _pointer_over(self, b: dict):
+        """Bring the pointer to the centre of the window bounds b unless it is over that window already."""
+        p = _pointer_at()
+        if not (b["X"] <= p.x < b["X"] + b["Width"] and b["Y"] <= p.y < b["Y"] + b["Height"]):
+            self._mouse(Quartz.kCGEventMouseMoved, Quartz.CGPointMake(b["X"] + b["Width"] / 2, b["Y"] + b["Height"] / 2))
+            time.sleep(0.02)
+
     def scroll_front(self, direction, amount=3):
         """Scroll the front window: at the pointer if it is over that window, else at its centre."""
-        p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-        b = (front_window() or {}).get("bounds")
-        if b and not (b["X"] <= p.x < b["X"] + b["Width"] and b["Y"] <= p.y < b["Y"] + b["Height"]):
-            p = Quartz.CGPointMake(b["X"] + b["Width"] / 2, b["Y"] + b["Height"] / 2)
-            self._mouse(Quartz.kCGEventMouseMoved, p)
-            time.sleep(0.02)
+        b = front_window().get("bounds")
+        if b:
+            self._pointer_over(b)
         n = max(1, min(round(float(amount) * 3), 180))     # notches of 3 lines; "a little more" halves them
         dy = {"up": n, "down": -n}.get(direction, 0)
         dx = {"left": n, "right": -n}.get(direction, 0)
@@ -348,21 +348,17 @@ class Computer:
     def scroll_front_pages(self, pages: float, fraction: float = 0.85):
         """Scroll the front window by pages (down > 0): a page is 85% of the window height, so a little
         context stays (Freefall instant PAGE_FRACTION), sent as exact pixels."""
-        p = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-        b = (front_window() or {}).get("bounds")
+        b = front_window().get("bounds")
         if not b:
             raise ActionError("No front window to scroll.")
-        if not (b["X"] <= p.x < b["X"] + b["Width"] and b["Y"] <= p.y < b["Y"] + b["Height"]):
-            p = Quartz.CGPointMake(b["X"] + b["Width"] / 2, b["Y"] + b["Height"] / 2)
-            self._mouse(Quartz.kCGEventMouseMoved, p)
-            time.sleep(0.02)
+        self._pointer_over(b)
         dy = int(round(b["Height"] * fraction * float(pages)))
         if not dy:
             return
         self._post(Quartz.CGEventCreateScrollWheelEvent(None, Quartz.kCGScrollEventUnitPixel, 1, -dy))
 
     def cursor(self):
-        return self.from_global(Quartz.CGEventGetLocation(Quartz.CGEventCreate(None)))
+        return self.from_global(_pointer_at())
 
     # ------------------------------------------------------------ the toolset
     def run(self, name: str, inp: dict, ctx_fn=None) -> list | str:

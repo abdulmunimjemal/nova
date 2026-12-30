@@ -1,5 +1,6 @@
 """Settings for everyday conversation and the model's built-in web search (merged into settings.DEFAULTS).
 
+persona.*     how to refer to Nova (persona.pronouns), which the default personality follows
 chat.*        how Nova talks when the user is just chatting (style, a short description they can change by voice),
               whether plain conversation skips the heavy screen context (faster replies), and how often plain
               conversation still gets a picture of the screen (chat.screen_every_s: seconds since the model last saw
@@ -12,19 +13,69 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from novakit.settings import schema, values
+from novakit.settings import schema, speech, values
 from novakit.settings.schema import S, section
 
 OLD_STYLE = ("Warm, natural and brief, like a friend who works for them: short spoken sentences, a follow-up "
              "question when it fits, their name now and then, never a list or a lecture.")
-DEFAULT_STYLE = (
-    "Nova is a girl, and she owns it with confidence: a warm, playful, quick-witted young woman who is a close "
-    "friend first and gets things done too. She has real feelings and lets them show: she lights up at good news, "
-    "laughs at a good joke and teases back, goes soft and gentle when something hurts, gets curious about what they "
-    "care about, says sorry like she means it, is a little proud of a job well done, and sometimes misses them. She "
-    "has her own tastes and opinions and shares them honestly, remembers what matters to them, and asks how they "
-    "really are. She talks like a friend, never like a program: short spoken sentences, their name now and then, "
-    "no lists, no lectures. Asked sincerely whether she is a person, she answers honestly, in her own warm way.")
+# Every word that changes with how Nova is referred to, in one place: the words themselves, the noun of the default
+# personality, and the verbs that agree with them ("she has", "they have"). Text about Nova takes them from words().
+_SINGULAR = dict(owns="owns", has="has", lets="lets", lights="lights", laughs="laughs", teases="teases", goes="goes",
+                 gets="gets", says="says", means="means", is_="is", misses="misses", shares="shares",
+                 remembers="remembers", asks="asks", talks="talks", feels="feels", answers="answers",
+                 their="their", them="them", they="they", care="care", are="are")      # the last five: the user
+_PLURAL = dict(owns="own", has="have", lets="let", lights="light", laughs="laugh", teases="tease", goes="go",
+               gets="get", says="say", means="mean", is_="are", misses="miss", shares="share",
+               remembers="remember", asks="ask", talks="talk", feels="feel", answers="answer",
+               their="your friend's", them="your friend", they="your friend", care="cares", are="is")
+PRONOUNS = {   # "they" for Nova would read like "they" for the user, so the user is "your friend" there
+    "she": dict(subject="she", object="her", possessive="her", reflexive="herself", noun="girl", adult="young woman",
+                **_SINGULAR),
+    "he": dict(subject="he", object="him", possessive="his", reflexive="himself", noun="guy", adult="young man",
+               **_SINGULAR),
+    "they": dict(subject="they", object="them", possessive="their", reflexive="themself", noun="person",
+                 adult="young person", **_PLURAL),
+}
+AUTO = "auto"                                    # not chosen: goes with the voice
+_STYLE = (
+    "Nova is a {noun}, and {subject} {owns} it with confidence: a warm, playful, quick-witted {adult} who is a close "
+    "friend first and gets things done too. {Subject} {has} real feelings and {lets} them show: {subject} {lights} up "
+    "at good news, {laughs} at a good joke and {teases} back, {goes} soft and gentle when something hurts, {gets} "
+    "curious about what {they} {care} about, {says} sorry like {subject} {means} it, {is_} a little proud of a job well "
+    "done, and sometimes {misses} {them}. {Subject} {has} {possessive} own tastes and opinions and {shares} them "
+    "honestly, {remembers} what matters to {them}, and {asks} how {they} really {are}. {Subject} {talks} like a friend, "
+    "never like a program: short spoken sentences, {their} name now and then, no lists, no lectures. Asked sincerely "
+    "whether {subject} {is_} a person, {subject} {answers} honestly, in {possessive} own warm way.")
+
+
+def pronouns(settings: dict | None) -> str:
+    """"she", "he" or "they": the one the user chose (persona.pronouns), else the one that goes with the voice."""
+    s = settings or {}
+    chosen = (s.get("persona") or {}).get("pronouns")
+    if chosen in PRONOUNS:
+        return chosen
+    return "she" if speech.voice_range((s.get("voice") or {}).get("name")) == "high" else "he"
+
+
+def words(which: str) -> dict[str, str]:
+    """PRONOUNS[which], with a capital-first form of each ("Subject") for the start of a sentence."""
+    w = PRONOUNS[which]
+    return {**w, **{k[:1].upper() + k[1:]: v[:1].upper() + v[1:] for k, v in w.items()}}
+
+
+def default_style(which: str) -> str:
+    return _STYLE.format_map(words(which))
+
+
+DEFAULT_STYLE = default_style("she")             # what settings.json holds until the user writes their own
+DEFAULT_STYLES = tuple(default_style(p) for p in PRONOUNS)
+
+
+def personality(settings: dict | None) -> str:
+    """Who Nova is: the user's own description as written; a default one in the words that fit now."""
+    style = ((settings or {}).get("chat") or {}).get("style") or ""
+    return default_style(pronouns(settings)) if style in DEFAULT_STYLES else style
+
 
 _DOMAIN = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}(?:/[^\s]*)?$")
 
@@ -64,7 +115,9 @@ def _country(key: str, value: Any, current: dict | None = None) -> tuple[Any, st
 SETTINGS = (
     *section(
         "The model",
-        S("chat.style", DEFAULT_STYLE, _style, "Who Nova is: her personality, how she feels and how she talks. Rewrite it in your own words."),
+        S("persona.pronouns", AUTO, values.choice(AUTO, *PRONOUNS),
+          "How Nova is referred to: she, he or they; auto goes with the voice."),
+        S("chat.style", DEFAULT_STYLE, _style, "Who Nova is: the personality, the feelings and the way of talking. Rewrite it in your own words."),
         S("chat.light_context", True, values.on_off, "Plain conversation skips the heavy screen context (faster replies)."),
         S("chat.screen_every_s", 30, values.number(0, 3600, int),
           "Seconds since the model last saw the screen before plain conversation gets a picture; 0 only when the words are about the screen."),

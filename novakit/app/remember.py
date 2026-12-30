@@ -47,6 +47,7 @@ def setup_jobs(nova) -> None:
     except Exception as e:                 # without a location, search uses the settings
         nova.location = nova.brain.location = None
         log(f"(location unavailable: {type(e).__name__})")
+    nova._later = nova.schedules.deferred()     # requests that were still waiting when Nova last ran
     nova.schedules.start(nova.clockwork)
     nova.brain.activity = nova.activity
     nova.reminders = todo_mod.Reminders(nova.todo, lambda t, text, asked: nova.events.put(("offer", Say(text, SayKind.REMINDER, asked=asked))),

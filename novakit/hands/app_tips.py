@@ -151,12 +151,3 @@ def actions_for(app: str, where: str = "") -> list[dict]:
         elif (a and a in s["apps"]) or any(site in head for site in s["sites"]):
             own.update({x["name"]: x for x in s["actions"]})
     return list({**general, **own}.values())
-
-
-def covered() -> dict:
-    """{"apps": [...], "sites": [...]} that have know-how, for the prompt and the settings page."""
-    apps, sites = set(), set()
-    for s in skills():
-        apps.update(s["apps"])
-        sites.update(s["sites"])
-    return {"apps": sorted(apps), "sites": sorted(sites)}

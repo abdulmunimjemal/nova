@@ -68,6 +68,17 @@ def run(priority: int):
     return GATE.run(priority)
 
 
+CACHE_BYTES = 64 * 1024**2      # spare buffers MLX may keep between runs: without a cap the cache grows with every new
+                                # audio or sentence length (speech recognition 1.2 to 17.5 GB over 200 clips, 31 Dec 2026);
+                                # at 64 MB all three models together sit about 190 MB lower than at 256, at no cost in speed
+
+
+def limit_cache(limit: int = CACHE_BYTES) -> None:
+    """Cap MLX's cache for the whole process, once at start, before any model runs (each model's own buffers stay)."""
+    import mlx.core as mx
+    mx.set_cache_limit(limit)
+
+
 def footprint() -> int:
     """Bytes MLX holds now (models and cache); 0 when MLX is not in use. Never imports it."""
     mx = sys.modules.get("mlx.core")
@@ -88,10 +99,8 @@ def release_memory() -> None:
     if mx is not None:
         clear = getattr(mx, "clear_cache", None)
         if clear is not None:
-            try:
+            with contextlib.suppress(Exception):
                 clear()
-            except Exception:
-                pass
 
 
 def describe(freed: int) -> str:

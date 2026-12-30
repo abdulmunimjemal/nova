@@ -12,13 +12,13 @@ from __future__ import annotations
 
 from .adapter import NovaAdapter
 from .agent import LIVE_PROMPT, LIVE_TOOLS, LiveSession
-from .base import PRICES, LiveEvent, ProviderError, Usage
+from .base import LiveEvent, ProviderError, Usage
 from novakit.brain.providers import runtime_errors
 from novakit.voice.live import adapter
 from novakit.brain.providers import keys as provider_keys
 from novakit.voice.live import fake, gemini, openai
 
-__all__ = ["LIVE_PROMPT", "LIVE_TOOLS", "LiveSession", "NovaAdapter", "LiveEvent", "Usage", "PRICES",
+__all__ = ["LIVE_PROMPT", "LIVE_TOOLS", "LiveSession", "NovaAdapter", "LiveEvent", "Usage",
            "ProviderError", "make_backend", "enabled", "run", "DEFAULT_MODELS"]
 
 DEFAULT_MODELS = {"gemini": "gemini-4-live", "openai": "gpt-realtime-2.1", "xai": "grok-voice-3.0",

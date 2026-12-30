@@ -31,6 +31,7 @@ level.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -182,10 +183,8 @@ class HelperProvider:
                     p.stdin.close()
                     p.wait(timeout=2)
                 except Exception:
-                    try:
+                    with contextlib.suppress(Exception):
                         p.kill()
-                    except Exception:
-                        pass
         return _Handle()
 
 
@@ -451,10 +450,8 @@ class Locator:
             j.cancel()
         self._jobs = []
         if self._watch is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._watch.stop()
-            except Exception:
-                pass
             self._watch = None
 
 

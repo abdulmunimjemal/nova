@@ -27,8 +27,10 @@ from novakit.brain import parallel
 from novakit.brain.decide import heard_gate
 from novakit.brain.decide import direct, intent as intent_mod, orders, stop_word
 from novakit.core import user as user_profile
-from novakit.core import autorelease, memwatch
+from novakit.core import autorelease, memwatch, telemetry
 
+
+FILLER_AFTER_S = 0.5      # a reply with no sound by then, counted from the end of their words, gets the short word
 
 ONCE_PER_REPLY = {"ask_agent", "agent_action", "think_hard"}     # long jobs: one per reply, whatever the wording
 
@@ -67,8 +69,22 @@ class _Turn:
         self.tools_ran, self.declined = False, 0
 
 
+def filler_purpose(step: dict | None, road: str | None) -> str | None:
+    """Which short word fits the request: "doing", "thinking" or None (none). Only from what the model on this Mac already
+    judged for this turn: step is direct.pick's answer, road is quick, normal or hard. A judgment that is not in means none:
+    a moment of silence is better than a wrong word."""
+    if not step or step.get("to_me", 1.0) < 0.5:
+        return None
+    if step["talk"] >= direct.TALK_P and step.get("show", 0.0) < direct.SHOW_P:     # only an answer: at once, unless hard
+        return "thinking" if road == "hard" else None
+    if step.get("do"):
+        return "doing"                  # one step, already known: nothing to think over
+    return {"quick": "doing", "normal": "thinking", "hard": "thinking"}.get(road)
+
+
 class ConversationMixin(AheadMixin):
     """Nova: one conversation turn."""
+    turn_outcome = ""                    # how it ended when not "done", for the anonymous report
 
     def _barge_in(self):
         """The user started talking while Nova talks or works. Duplex: Nova stops talking at once but keeps
@@ -77,7 +93,10 @@ class ConversationMixin(AheadMixin):
             self.hush.set()
             self.audio.flush()
             log("  [stopped talking: you are speaking]")
-        self.overlay.state("listening")
+        if self.paused or getattr(self, "busy", False):    # noise while working keeps the working face, and Stop with it
+            self.outbox.rest(getattr(self, "ui_state", ""))
+        else:
+            self.overlay.state("listening")
 
     def _intent_ask(self, text: str, where: str, **state):
         """(question, decider settings): the local intent question on a short utterance, queued at once (never
@@ -133,6 +152,9 @@ class ConversationMixin(AheadMixin):
     quiet_until = 0.0                   # told to be silent until then (time.time(); inf: until told)
     asleep_until = 0.0                  # told to sleep until then (time.time(); inf: until called)
     halted_at = 0.0                     # the last stop, wait, quiet or sleep (time.time())
+    paused = False                      # listening paused from the menu bar
+    stop_at = 0.0                       # the last stop (time.time())
+    waits_ended_at = 0.0                # the last stop or asked-for sleep: a resume queued before it is dropped
     reminders_wake = False              # told to sleep, but their reminders and timers may still speak; it sleeps on after
 
     def ask_order(self, text: str, during: bool = False):
@@ -155,6 +177,17 @@ class ConversationMixin(AheadMixin):
             log(f"  (no quick check of the words: {type(e).__name__})")
             got = None
         return got
+
+    def _question_waiting(self) -> bool:
+        """Nova asked something and the next words answer it: a step waiting for a yes that was said since, or a draft of
+        this request with a question just asked."""
+        brain = getattr(self, "brain", None)
+        ap = getattr(brain, "approvals", None)
+        p = ap.pending if ap is not None else None
+        if p and not ap.expired() and getattr(self, "_said_at", 0.0) >= p["at"]:
+            return True
+        drafts = getattr(brain, "pending_drafts", None)
+        return bool(drafts and brain.user_turns in drafts.values() and self._asked_line())
 
     def is_quiet(self) -> bool:
         """Told to be silent: only its name, the talk key and the command box reach Nova."""
@@ -179,7 +212,7 @@ class ConversationMixin(AheadMixin):
     def after_own_words(self) -> None:
         """After Nova spoke on its own: their answer is listened for, unless they told it to sleep; then it sleeps on."""
         self.last_active = time.time()
-        if self.told_asleep():
+        if self.paused or self.told_asleep():
             self.listener.show_level = False
             self.overlay.state("sleeping")
             return
@@ -193,18 +226,32 @@ class ConversationMixin(AheadMixin):
             self.quiet_until = 0.0
         self.asleep_until = 0.0
         self.reminders_wake = False
+        self.overlay.show()                 # called: back, even if hidden for an hour
 
     def halt(self, text: str, what: str):
         """Stop, wait, be quiet or go to sleep, at once: the voice and the running task end here."""
         log(f"you: {text}   ({what})")
         self.stop_note, self.halted_at = what, time.time()
+        self.injected = []                  # added to what is stopped; what comes after the stop is kept
         self.brain.drop_approval(what)     # a yes after a stop approves nothing
         self.interrupt.set()
         self.audio.flush()
         if getattr(self.brain, "guide", None) is not None:
             self.brain.guide.stop()        # a guide walking them through steps ends too: no next line, no nudge
+        if what == "stop":
+            self.stop_at = self.halted_at       # background jobs end too (integrations/delegate_run.should_stop_for)
+        if what in ("stop", "sleep"):
+            self._end_waits(what)
         if what == "sleep":
             self.brain.sleep_requested = True
+        self.outbox.rest()
+
+    def _end_waits(self, why: str) -> None:
+        """A stop, or a sleep they asked for: nothing that waits for them goes on later."""
+        self.waits_ended_at = time.time()
+        end = getattr(self.brain, "end_waits", None)
+        if end is not None:
+            end(why)
 
     def _side_worker(self):
         """Speech heard while Nova works: stop, or add to the task without cancelling it."""
@@ -247,26 +294,33 @@ class ConversationMixin(AheadMixin):
         ptt = bool(spec and spec.get("ptt"))
         rest = wake_match(mine)
         words = rest or mine
-        order = stop_word.order(words, busy=True) or self.order(words, during=True)
+        asked = self._question_waiting()            # before a stop or anything else changes it
+        key = (spec or {}).get("answer")            # Return or Esc: a yes or a no, never read as anything else
+        order = None if key is not None else stop_word.order(words, busy=True) or self.order(words, during=True)
         if order and order.halt:
             if not order.sure and self.side_step(words):      # "go back": sounds like a stop, is a step
                 return
             self.halt(text, order.halt)
-            if order.goes_on:
+            if order.goes_on and not self.paused:     # paused: nothing is heard but a stop
                 self.add_words(words, ptt=True)
+            return
+        if self.paused:
             return
         if getattr(self, "call_app", "") and not ptt and rest is None:
             return self.call_words(text, audio, spec)
         drop, voice = (False, None) if ptt else self.whose_voice(audio, True)
         if drop:
             return
-        if not mine or self._is_echo(text):
+        yes = asked and (key if key is not None else bool(order and order.yes) and voice != "other")
+        # A yes may repeat words of the question ("yes, go ahead"): only words that are nearly all Nova's own are echo.
+        echo = key is None and (own_voice.own_share(text, list(self.recent_said)[-6:]) >= 0.8 if yes else self._is_echo(text))
+        if not mine or echo:
             return
         text = mine
         # Speech near the Mac without Nova's name (a call, a video, someone in the room) is not added to the task
         # unless it is for Nova (garbled room speech turned a three-part task into apologies and questions).
         begun = self.begun(spec) is not None           # Nova works on its first part: judged there
-        if not ptt and (voice == "other" or not rest and not begun):
+        if not ptt and not yes and (voice == "other" or not rest and not begun):
             ask, icfg = self._intent_ask(text, "side", speaking=bool(self.audio.speaking), working=True,
                                          awake=True, asked=self._asked_line())
             res = ask.wait(intent_mod.WAIT_S) if ask is not None and icfg.get("intent") == "live" else None
@@ -287,8 +341,13 @@ class ConversationMixin(AheadMixin):
         self.brain.archive("user", text)
         self.last_active = time.time()
         text = self.rest_of(spec, text)
+        if not begun and text:
+            end_guide = getattr(self.brain, "end_guide", None)     # a new request ends a guide
+            if end_guide is not None:
+                end_guide()
         if text:
-            self.add_words(text, ptt=True)
+            counted = (lambda: self.brain.note_user_turn(words, yes)) if asked else None   # their answer to the question
+            self.add_words(text, counted=counted, ptt=True)
 
     def side_step(self, text: str) -> bool:
         """One small step asked for while Nova works ("louder"): done beside the task, which is told about it."""
@@ -311,14 +370,32 @@ class ConversationMixin(AheadMixin):
         return own_voice.own_share(text, said) >= 0.8
 
     def take_injected(self):
+        """What was added to the running task. Nothing from a stopped one: words said with the stop become a request of
+        their own once it has ended (between_events)."""
         with self.inject_lock:
+            if self.interrupt.is_set():
+                return []
             out, self.injected = self.injected, []
         return out
 
     # -------------------------------------------------------- one exchange, with tool rounds
+    def own_turn(self, content) -> str | None:
+        """A turn no words of theirs end (scheduled, a program's task, the end of a guide or a handoff, live): the face
+        rests after it, however it ended."""
+        try:
+            return self.converse(content)
+        finally:
+            self.outbox.rest()
+
     def converse(self, user_content, t_heard=None):
+        # A stop from before these words is over; one pressed while the request was being prepared is for this
+        # request, so it never starts (clearing it here once let the stop shortcut or menu Stop be erased).
+        if t_heard and self.interrupt.is_set() and self.halted_at > time.time() - (time.perf_counter() - t_heard):
+            log("  (stopped before it began)")
+            return None
         self.interrupt.clear()
         self.busy = True
+        self.turn_outcome = ""           # "failed" or "refused" when the turn ends so (novakit/core/telemetry.py)
         try:
             return self._converse(user_content, t_heard)
         finally:
@@ -367,7 +444,7 @@ class ConversationMixin(AheadMixin):
         with self._turn_clock(turn.t_heard).wait("round start") if turn.t_heard else _nothing():
             ended = self.brain.round_start()  # the task time limit and the round limit
         if ended:
-            screen_run.say_end(self, self.brain.failure_text(ended))
+            self._gave_up(ended)
             return
         result, spoken, interrupted, th = self._stream_round(turn, first)
         out = self._settle_round(turn, result, spoken, interrupted, th)
@@ -378,17 +455,34 @@ class ConversationMixin(AheadMixin):
             return self._after_reply(result, spoken)
         return self._run_tools(turn, msg, result)
 
+    def _gave_up(self, why: str) -> None:
+        """The task could not be finished: say why."""
+        self.turn_outcome = "failed"
+        screen_run.say_end(self, self.brain.failure_text(why))
+
+    _judging: tuple | None = None       # (the one step, the road): this turn's questions to the model on this Mac
+    _last_filler = ""                   # the clip said last, so it is not said twice in a row
+
     def _start_filler(self, t_heard) -> None:
         """A person answers while still thinking. If the model has not spoken within half a second of the user
-        finishing, say a short "Sure." so there is no dead air."""
-        def filler(t0=t_heard):
-            wait = 0.0 if getattr(self, "wake_named", False) else 0.5
-            time.sleep(max(0.0, wait - (time.perf_counter() - t0)))
-            if self.first_audio_at is None and not self.interrupt.is_set() and not self.hush.is_set() \
+        finishing, say a short word that fits the request (filler_purpose), so there is no dead air."""
+        step, road = self._judging or (None, None)
+        self._judging = None
+
+        def filler(by=t_heard + FILLER_AFTER_S):
+            left = lambda: max(0.0, by - time.perf_counter())
+            if not getattr(self, "wake_named", False):     # called by name: said as soon as it is judged
+                time.sleep(left())
+            got = step.wait(left()) if step is not None else None
+            how = road.wait(left()) if road is not None else None
+            purpose = filler_purpose(got, how["road"] if how else None)
+            clips = (self.fillers or {}).get(purpose)
+            if clips and self.first_audio_at is None and not self.interrupt.is_set() and not self.hush.is_set() \
                     and not self.acked_this_turn:
                 self.acked_this_turn = True
                 self.first_audio_at = time.perf_counter()
-                self.audio.play(random.choice(self.fillers))
+                self._last_filler, clip = random.choice([x for x in clips if x[0] != self._last_filler] or clips)
+                self.audio.play(clip)
         threading.Thread(target=filler, daemon=True).start()
 
     def _stream_round(self, turn, first: bool):
@@ -423,6 +517,10 @@ class ConversationMixin(AheadMixin):
         clock = self._turn_clock(t_heard)
         if result.get("request_at"):        # the request itself: tools, system blocks, history
             clock.waits["request build"] = (result["request_at"] - t_build) * 1000
+        sent, token = result.get("request_at"), result.get("first_token_at")
+        telemetry.emit("nova_first_sound", first_sound_ms=(self.first_audio_at - t_heard) * 1000,
+                       model_ms=(token - sent) * 1000 if sent and token else None,
+                       voice_ms=(words - token) * 1000 if words and token else None)
         line = clock.line(result, words)
         if line:
             log(line)
@@ -456,6 +554,8 @@ class ConversationMixin(AheadMixin):
             del self.brain.history[turn.start_len:]   # roll back the failed exchange
             self.ahead_failed()
             log(f"  [error] {result.get('error')}")
+            self.turn_outcome = "failed"
+            telemetry.error("model", result.get("exception"))
             self.overlay.state("error")
             self.model_failed(result.get("problem"), result.get("cause"), asked=self.brain.turn.trusted)
             return
@@ -489,6 +589,7 @@ class ConversationMixin(AheadMixin):
             self.brain.history.pop()
             return _NEXT
         if msg.stop_reason == "refusal":
+            self.turn_outcome = "refused"
             self._say("Sorry, I can't help with that one.")
             return
         if msg.stop_reason == "pause_turn":
@@ -526,7 +627,7 @@ class ConversationMixin(AheadMixin):
             self.brain.history.append({"role": "user", "content": self.brain.round_notes()})
             return _NEXT
         if verdict != "done":
-            screen_run.say_end(self, self.brain.failure_text(verdict))
+            self._gave_up(verdict)
 
     def _run_tools(self, turn, msg, result):
         """Run the tools the model asked for, answer them in the history, and go on to the next round."""
@@ -563,7 +664,7 @@ class ConversationMixin(AheadMixin):
         stepclock.mark(self.brain, "ready")     # the step's results go with the next request
         turn.tools_ran = True
         if ended:
-            screen_run.say_end(self, self.brain.failure_text(ended))
+            self._gave_up(ended)
             return
         if self.interrupt.is_set():
             return "interrupted"

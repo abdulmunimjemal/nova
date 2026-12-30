@@ -326,9 +326,9 @@ def test_a_window_goes_to_the_named_display_inside_its_menu_bar_and_dock(monkeyp
     monkeypatch.setattr(ax, "frame_of", lambda d: {"x": 100, "y": 100, "w": 800, "h": 600})
     monkeypatch.setattr(windows.A, "AXValueCreate", lambda kind, v: v)
     monkeypatch.setattr(windows.A, "AXUIElementSetAttributeValue", lambda win, k, v: set_to.__setitem__(k, v) or 0)
-    windows.window_place(5, "left half", display="external")
+    windows.place(5, "left half", display="external")
     assert (set_to["AXPosition"].x, set_to["AXPosition"].y, set_to["AXSize"].width) == (1512, 25, 1280)
-    assert "LG HDR 4K (external)" in windows.window_place(5, "maximize", display="projector")
+    assert "LG HDR 4K (external)" in windows.place(5, "maximize", display="projector")[1]
 
 
 def test_a_name_opens_the_folder_of_that_name_at_home_or_on_the_disk_before_an_app():

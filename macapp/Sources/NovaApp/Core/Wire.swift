@@ -186,7 +186,6 @@ nonisolated struct PermissionsReply: Decodable, Equatable, Sendable {
         var id: String { name }
     }
     var permissions: [Row]
-    var allOk: Bool
 }
 
 nonisolated struct LoginReply: Decodable, Equatable, Sendable { var enabled: Bool }

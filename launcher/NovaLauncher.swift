@@ -169,14 +169,25 @@ let logDir = ProcessInfo.processInfo.environment["NOVA_LOG_DIR"] ?? "\(home)/Lib
 try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
 let logPath = "\(logDir)/nova.log"
 // The log holds what was said, so only this user can read it, and it does not grow for ever: one older part is kept.
-let logLimit = 20_000_000
-if let size = (try? FileManager.default.attributesOfItem(atPath: logPath))?[.size] as? Int, size > logLimit {
+// Everything writes it in append mode, so it can be cut while Nova runs: looked at here and every few seconds.
+let logLimit = Int(ProcessInfo.processInfo.environment["NOVA_LOG_LIMIT"] ?? "") ?? 20_000_000
+
+func rotateLog() {
+    guard let size = (try? FileManager.default.attributesOfItem(atPath: logPath))?[.size] as? Int, size > logLimit
+    else { return }
     try? FileManager.default.removeItem(atPath: logPath + ".1")
-    try? FileManager.default.moveItem(atPath: logPath, toPath: logPath + ".1")
+    try? FileManager.default.copyItem(atPath: logPath, toPath: logPath + ".1")
+    truncate(logPath, 0)
 }
+
+rotateLog()
 if !FileManager.default.fileExists(atPath: logPath) {
     FileManager.default.createFile(atPath: logPath, contents: nil, attributes: [.posixPermissions: 0o600])
 }
+let logCheck = DispatchSource.makeTimerSource(queue: .global())
+logCheck.schedule(deadline: .now() + 5, repeating: 5)
+logCheck.setEventHandler { rotateLog() }
+logCheck.resume()
 
 var child: Process?
 var quitting = false
@@ -223,8 +234,9 @@ DispatchQueue.global().async {
         p.environment = env
         p.arguments = ["-u", "\(projectDir)/nova.py"]
         p.currentDirectoryURL = URL(fileURLWithPath: projectDir)
-        if let log = FileHandle(forWritingAtPath: logPath) {
-            log.seekToEndOfFile()
+        let fd = open(logPath, O_WRONLY | O_APPEND)
+        if fd >= 0 {
+            let log = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
             p.standardOutput = log
             p.standardError = log
         }

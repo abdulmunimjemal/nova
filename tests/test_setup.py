@@ -21,12 +21,13 @@ def facts(**kw):
 
 
 def test_nothing_passes_the_model_gate_without_a_yes():
-    f = sf.Flow("model", seen=["name", "provider", "key", "model", "permissions"])
+    f = sf.Flow("model", seen=["name", "provider", "model", "permissions"])
     assert not f.next(facts()) and not f.go("permissions", facts()) and not sf.Flow("model").can_skip()
-    assert f.next(facts(consent=True)) and f.step == "connections"
+    assert f.next(facts(consent=True)) and f.step == "permissions"
     assert not sf.Flow("ready", seen=sf.STEPS).next(facts())
     assert sf.Flow.resume("ready", ["name"], facts()).step == "model"          # resumed without consent: back to it
-    f = sf.Flow("key")
+    f = sf.Flow("provider")
+    assert not sf.Flow("provider").skip(facts(provider=""))                   # a provider first; its key can wait
     assert f.skip(facts()) and f.step == "model" and not f.skip(facts())      # no key yet: they can still agree
 
 
@@ -159,17 +160,18 @@ def test_sample_walkthrough(srv):
     assert call(srv, "POST", "setup", {"action": "next", "name": "<script>"})[0] == 400
     call(srv, "POST", "setup", {"action": "next", "name": "sam"})
     call(srv, "POST", "setup/download", {"do": "start"})
-    call(srv, "POST", "setup", {"action": "next"})
     assert call(srv, "POST", "setup", {"action": "choose", "provider": "mistral"})[0] == 400
     call(srv, "POST", "setup", {"action": "choose", "provider": "anthropic"})
     _, v = call(srv, "POST", "setup", {"action": "next"})
-    assert v["step"] == "key"
+    assert v["step"] == "model"
+    _, v = call(srv, "POST", "setup", {"action": "back"})
+    assert v["step"] == "provider" and v["key"]["vendor"] == "anthropic"
     assert call(srv, "POST", "setup/key", {"vendor": "anthropic", "key": "sk-ant-demo-fine"})[1]["ok"]
     assert "sk-ant-demo" not in srv.backend.setup().store().path.read_text()
     call(srv, "POST", "setup", {"action": "next"})
     _, v = call(srv, "POST", "setup", {"action": "next"})
     assert v["step"] == "model" and v["moved"] is False                  # Continue alone does not pass the gate
-    assert call(srv, "POST", "setup", {"action": "agree"})[1]["step"] == "connections"
+    assert call(srv, "POST", "setup", {"action": "agree"})[1]["step"] == "permissions"
 
 
 # ------------------------------------------------------------------------- real mode, with fakes only
@@ -187,7 +189,7 @@ def _real(tmp_path, monkeypatch, get):
 
 def test_a_key_is_saved_only_when_it_works(tmp_path, monkeypatch):
     b, su, saved, _ = _real(tmp_path, monkeypatch, lambda u, h: (401, "invalid x-api-key"))
-    su.store().update(step="key", choices={"provider": "anthropic"})
+    su.store().update(step="provider", choices={"provider": "anthropic"})
     b._prefs_store().update({"setup.key_probe": "off"})
     assert su.test_key("anthropic", KEY)["code"] == "bad_key" and saved == {}
     su.sender = lambda u, h: (200, '{"data":[{"id":"claude-haiku-5-5"}]}')
@@ -229,3 +231,8 @@ def test_finishing_ends_setup(tmp_path, monkeypatch):
     su.nova = lambda cmd: {"ok": True, "hearing": True, "speaking": True, "deciding": True, "thinking": {"state": "ok"}}
     su.store().update(step="ready", consent=True, choices={"provider": "anthropic"})
     assert su.act({"action": "finish"})["finished"] and not sf.needs_setup(tmp_path, env={})
+
+
+def test_a_step_saved_by_an_older_setup_resumes_where_it_is_now():
+    for old, new in sf.MERGED.items():
+        assert sf.Flow.resume(old, [old], facts(consent=True)).step == new

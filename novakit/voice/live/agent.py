@@ -27,7 +27,7 @@ from typing import Any, Callable
 
 
 from . import frames as framesmod
-from .base import Frame, LiveBackend, LiveEvent, ToolSpec, Usage, float_to_pcm16, voiced
+from .base import Frame, LiveBackend, LiveEvent, ToolSpec, float_to_pcm16, voiced
 
 MIC_RATE = 16_000
 MIC_CHUNK_S = 0.1                 # 100 ms audio messages
@@ -76,14 +76,8 @@ CHECK_SYSTEM = ("You answer one yes/no question about a screenshot. Reply with J
 
 @dataclass
 class LiveMetrics:
-    started_t: float = 0.0
-    frames_sent: int = 0
     frames_skipped: int = 0
     crops_sent: int = 0
-    audio_s: float = 0.0
-    tool_calls: list[dict] = field(default_factory=list)
-    usage: Usage = field(default_factory=Usage)
-    decisions: int = 0
     interrupts: int = 0
     errors: list[str] = field(default_factory=list)
 
@@ -155,7 +149,6 @@ class LiveSession:
         self.clock = clock
         self.log = log or (lambda m: None)
         self.metrics = LiveMetrics()
-        self.trace: list[dict] = []
         self.last_voice_t = -1e9
         self.last_tool_t = -1e9
         self.last_act_t: float | None = None
@@ -169,7 +162,6 @@ class LiveSession:
         self._answered: dict[str, dict] = {}
         self._lock = threading.Lock()
         self.repeated_calls = 0
-        self.threads: list[threading.Thread] = []
         self.job: dict | None = None       # the handed-over job: {"id", "text", "state", "note", "thread"}
         self._job_seq = 0
         self.stop_reason = ""
@@ -180,12 +172,9 @@ class LiveSession:
 
     def start(self) -> None:
         self.backend.connect(LIVE_PROMPT.format(user=self.a.user_name), self.tools())
-        self.metrics.started_t = self.clock()
         for target, name in ((self._events, "live-events"), (self._audio, "live-audio"),
                              (self._frames, "live-frames")):
-            t = threading.Thread(target=target, name=name, daemon=True)
-            t.start()
-            self.threads.append(t)
+            threading.Thread(target=target, name=name, daemon=True).start()
         self.a.state("listening")
         self.log(f"(live session on: {self.backend.name})")
 
@@ -221,7 +210,6 @@ class LiveSession:
             import numpy as np
             pcm = float_to_pcm16(np.concatenate(buf))
             buf, have = [], 0
-            self.metrics.audio_s += len(pcm) / 2 / MIC_RATE
             if voiced(pcm):
                 self.last_voice_t = self.clock()
             try:
@@ -282,7 +270,6 @@ class LiveSession:
             self._error(f"frame: {e}")
             return False
         if ok:
-            self.metrics.frames_sent += 1
             if "crop" in send.meta:
                 self.metrics.crops_sent += 1
             prev_holder[0] = cur
@@ -364,22 +351,17 @@ class LiveSession:
                 self.a.said(self.agent_text.strip())
             self.agent_text = ""
             self.a.state("listening")
-        elif ev.kind == "usage" and ev.usage:
-            self.metrics.usage.add(ev.usage)
         elif ev.kind == "error":
             self._error(ev.text)
 
     # ------------------------------------------------------------ tools
     def _tool(self, ev: LiveEvent) -> None:
-        t0 = self.clock()
-        self.last_tool_t = t0
+        self.last_tool_t = self.clock()
         try:
             result = self.run_tool(ev.name, dict(ev.args or {}))
         except Exception as e:
             result = {"ok": False, "error": f"{type(e).__name__}: {e}"[:200]}
-        done = self.clock()
-        self.last_tool_t = done
-        self.metrics.tool_calls.append({"t": t0, "done_t": done, "name": ev.name, "ok": bool(result.get("ok", True))})
+        self.last_tool_t = self.clock()
         with self._lock:
             self._running.pop(ev.call_id, None)
             cancelled = ev.call_id in self._cancelled
@@ -450,7 +432,6 @@ class LiveSession:
         th = threading.Thread(target=ask, daemon=True)
         th.start()
         th.join(CHECK_TIMEOUT_S)
-        self.metrics.decisions += 1
         p = box.get("p")
         if th.is_alive():
             return {"ok": False, "error": "the verifier took too long"}
@@ -508,15 +489,3 @@ class LiveSession:
         j = self.job
         cur = {"task_id": j["id"], "state": j["state"], "text": j["text"][:200]} if j else None
         return {"ok": True, "delegated": cur, "tasks": listed[:2000]}
-
-    # ------------------------------------------------------------ report
-    def summary(self) -> dict:
-        m = self.metrics
-        mins = max(1e-6, (self.clock() - m.started_t) / 60)
-        return {"provider": self.backend.name, "frames_sent": m.frames_sent,
-                "frames_per_min": round(m.frames_sent / mins, 1), "crops_sent": m.crops_sent,
-                "audio_s": round(m.audio_s, 1), "tool_calls": len(m.tool_calls),
-                "usage": dict(m.usage.__dict__), "cost_usd": round(m.usage.cost(self.backend.model), 5),
-                "decisions": m.decisions, "interrupts": m.interrupts, "errors": m.errors[-5:]}
-
-

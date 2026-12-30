@@ -75,9 +75,7 @@ class McpHttpServer:
                 if self._allowed():
                     self._send(405, extra={"Allow": "POST"})
 
-            def do_DELETE(self):
-                if self._allowed():
-                    self._send(405, extra={"Allow": "POST"})
+            do_DELETE = do_GET
 
             def do_POST(self):
                 if self.path.split("?", 1)[0] not in ("/mcp", "/mcp/"):

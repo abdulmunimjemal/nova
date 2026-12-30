@@ -13,12 +13,6 @@ import os
 import re
 from pathlib import Path
 
-import openpyxl
-from docx import Document
-from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
-from pptx import Presentation
-from pypdf import PdfReader
-
 from novakit.core import paths
 
 OPS = ("read", "create", "replace", "append", "set_cell", "add_slide", "add_sheet")
@@ -70,6 +64,7 @@ def _rows_text(rows: list) -> str:
 # ------------------------------------------------------------------------------------------------ reading
 
 def _read_docx(p: Path) -> str:
+    from docx import Document
     d = Document(str(p))
     out = []
     for para in d.paragraphs:
@@ -83,6 +78,7 @@ def _read_docx(p: Path) -> str:
 
 
 def _read_xlsx(p: Path, sheet: str = "") -> str:
+    import openpyxl
     book = openpyxl.load_workbook(str(p))
     shown = openpyxl.load_workbook(str(p), data_only=True)
     names = [sheet] if sheet else book.sheetnames
@@ -105,6 +101,7 @@ def _read_xlsx(p: Path, sheet: str = "") -> str:
 
 
 def _read_pptx(p: Path) -> str:
+    from pptx import Presentation
     out = []
     for n, slide in enumerate(Presentation(str(p)).slides, 1):
         out.append(f"[slide {n}]")
@@ -133,6 +130,7 @@ def _pdf_tables(page_text: str) -> list[list[list[str]]]:
 
 
 def _read_pdf(p: Path) -> str:
+    from pypdf import PdfReader
     out = []
     for n, page in enumerate(PdfReader(str(p)).pages, 1):
         out.append(f"[page {n}]\n" + (page.extract_text() or "").strip())
@@ -184,12 +182,8 @@ def read(p: Path, sheet: str = "", limit: int = READ_CHARS) -> str:
 
 # ------------------------------------------------------------------------------------------------ writing
 
-def _lines(text) -> list[str]:
-    return [ln for ln in str(text or "").split("\n")]
-
-
 def _add_docx_lines(d, text) -> None:
-    for ln in _lines(text):
+    for ln in str(text or "").split("\n"):
         m = re.match(r"(#{1,6}) (.*)", ln)
         d.add_heading(m.group(2), len(m.group(1))) if m else d.add_paragraph(ln)
 
@@ -224,6 +218,7 @@ def _need(inp: dict, *keys) -> None:
 
 
 def _cell_parts(cell: str) -> tuple[int, int]:
+    from openpyxl.utils.cell import coordinate_from_string, column_index_from_string
     try:
         col, row = coordinate_from_string(str(cell).upper())
         return row, column_index_from_string(col)
@@ -271,7 +266,10 @@ def _write_text_kind(p: Path, op: str, inp: dict) -> None:
 
 
 def _write_csv(p: Path, op: str, inp: dict) -> None:
-    rows = [] if op == "create" else list(csv.reader(open(p, newline="", encoding="utf-8-sig")))
+    rows = []
+    if op != "create":
+        with open(p, newline="", encoding="utf-8-sig") as f:
+            rows = list(csv.reader(f))
     if op in ("create", "append"):
         rows += _rows(inp)
     elif op == "set_cell":
@@ -292,6 +290,7 @@ def _write_csv(p: Path, op: str, inp: dict) -> None:
 
 
 def _write_docx(p: Path, op: str, inp: dict) -> None:
+    from docx import Document
     d = Document() if op == "create" else Document(str(p))
     if op in ("create", "append"):
         _add_docx_lines(d, inp.get("text"))
@@ -306,6 +305,7 @@ def _write_docx(p: Path, op: str, inp: dict) -> None:
 
 
 def _write_xlsx(p: Path, op: str, inp: dict) -> None:
+    import openpyxl
     book = openpyxl.Workbook() if op == "create" else openpyxl.load_workbook(str(p))
     name = str(inp.get("sheet") or "")
     if op == "create":
@@ -346,6 +346,7 @@ def _write_xlsx(p: Path, op: str, inp: dict) -> None:
 
 
 def _write_pptx(p: Path, op: str, inp: dict) -> None:
+    from pptx import Presentation
     pres = Presentation() if op == "create" else Presentation(str(p))
     if op == "create":
         for s in _slides(inp):

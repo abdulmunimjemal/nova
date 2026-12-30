@@ -24,7 +24,7 @@ class Net:
 
 def voice(tmp_path):
     v = pocket.PocketVoice(tmp_path)
-    v.net, v.primed = Net(), {"alba": "A", "javert": "M"}
+    v.net, v.primed = Net(), {name: "M" if name == "javert" else "A" for name in pocket.VOICES}
     v.sp = type("SP", (), {"encode": staticmethod(lambda t, out_type: t.split())})
     return v
 

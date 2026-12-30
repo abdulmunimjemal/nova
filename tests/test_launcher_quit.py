@@ -176,6 +176,24 @@ def test_menu_bar_quit_path(launcher, tmp_path):
     assert fake.starts() == 1
 
 
+@needs_swift
+def test_the_log_is_cut_while_nova_runs(launcher, tmp_path):
+    """One older part is kept, and Nova's later lines go to the start of the new file."""
+    fake = Fake(tmp_path, "printf '%01000d\\n' 0\nsleep 8\necho after\nexec sleep 60\n")
+    fake.env["NOVA_LOG_LIMIT"] = "500"
+    log = tmp_path / "logs" / "nova.log"
+    p = run(launcher, fake)
+    try:
+        end = time.time() + 20
+        while time.time() < end and not (log.exists() and log.read_bytes() == b"after\n"):
+            time.sleep(0.2)
+        assert log.read_bytes() == b"after\n"            # no hole where the old text was
+        assert len((log.parent / "nova.log.1").read_bytes()) == 1001
+    finally:
+        p.send_signal(signal.SIGTERM)
+        finish(p, 10)
+
+
 def with_core(launcher, tmp_path, body: str) -> Path:
     """A Nova.app around the launcher whose NovaCore is a small script that notes each start."""
     app = tmp_path / "Nova Test.app" / "Contents"

@@ -7,7 +7,7 @@
 
 Modules read these at call time (paths.DATA / "nova.db"), so patching paths.DATA moves every default.
 data_dir() is DATA unless NOVA_DATA_DIR is set (the self-test, development, the window server's tests);
-only the code that honored NOVA_DATA_DIR before uses it. Nothing here touches the disk.
+only the code that honored NOVA_DATA_DIR before uses it. Only version() reads the disk.
 """
 
 from __future__ import annotations
@@ -27,6 +27,14 @@ def data_dir() -> Path:
     """DATA, or the folder NOVA_DATA_DIR names."""
     env = os.environ.get("NOVA_DATA_DIR")
     return Path(env).expanduser() if env else DATA
+
+
+def version() -> str:
+    """Nova's version, from the VERSION file of the tree this copy runs from."""
+    try:
+        return (ROOT / "VERSION").read_text().strip() or "unknown"
+    except OSError:
+        return "unknown"
 
 
 def python() -> str:

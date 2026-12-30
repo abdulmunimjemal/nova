@@ -6915,6 +6915,56 @@
    "mascot.avatar.skin must be one of: porcelain, fair, light, warm, golden, tan, bronze, brown, deep, ebony."
   ]
  },
+ "mascot.avatar_follows_voice": {
+  "": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "-1": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "0": [
+   false,
+   null
+  ],
+  "08:30": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "1.5": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "5": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "99999999": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "high": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "low": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "nonsense": [
+   null,
+   "mascot.avatar_follows_voice must be on or off."
+  ],
+  "off": [
+   false,
+   null
+  ],
+  "on": [
+   true,
+   null
+  ]
+ },
  "mascot.cheeks": {
   "": [
    null,
@@ -8963,6 +9013,56 @@
   "on": [
    true,
    null
+  ]
+ },
+ "persona.pronouns": {
+  "": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "-1": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "0": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "08:30": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "1.5": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "5": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "99999999": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "high": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "low": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "nonsense": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "off": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
+  ],
+  "on": [
+   null,
+   "persona.pronouns must be one of: auto, she, he, they."
   ]
  },
  "pointer.allow_cleartext": {
@@ -12715,6 +12815,156 @@
    "stay_awake_min must be a number."
   ]
  },
+ "telemetry.enabled": {
+  "": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "-1": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "0": [
+   false,
+   null
+  ],
+  "08:30": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "1.5": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "5": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "99999999": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "high": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "low": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "nonsense": [
+   null,
+   "telemetry.enabled must be on or off."
+  ],
+  "off": [
+   false,
+   null
+  ],
+  "on": [
+   true,
+   null
+  ]
+ },
+ "telemetry.host": {
+  "": [
+   "",
+   null
+  ],
+  "-1": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "0": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "08:30": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "1.5": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "5": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "99999999": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "high": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "low": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "nonsense": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "off": [
+   null,
+   "telemetry.host must be an https:// address."
+  ],
+  "on": [
+   null,
+   "telemetry.host must be an https:// address."
+  ]
+ },
+ "telemetry.posthog_key": {
+  "": [
+   "",
+   null
+  ],
+  "-1": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "0": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "08:30": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "1.5": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "5": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "99999999": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "high": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "low": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "nonsense": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "off": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ],
+  "on": [
+   null,
+   "telemetry.posthog_key must be a PostHog project key (phc_...)."
+  ]
+ },
  "updates.check_daily": {
   "": [
    null,
@@ -13213,6 +13463,56 @@
   "on": [
    null,
    "voice.engine must be one of: auto, openrouter, openai, local."
+  ]
+ },
+ "voice.feelings": {
+  "": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "-1": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "0": [
+   false,
+   null
+  ],
+  "08:30": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "1.5": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "5": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "99999999": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "high": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "low": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "nonsense": [
+   null,
+   "voice.feelings must be on or off."
+  ],
+  "off": [
+   false,
+   null
+  ],
+  "on": [
+   true,
+   null
   ]
  },
  "voice.name": {

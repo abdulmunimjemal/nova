@@ -104,11 +104,6 @@ def _table() -> dict[str, tuple[int, int]]:
         return _state["table"]
 
 
-def reset():
-    with _lock:
-        _state["fp"], _state["table"] = None, {}
-
-
 def stroke(key: str) -> tuple[int, int] | None:
     """(key code, layer flags) for a canonical key name (keynames.normalize_key).
     Single characters go through the active layout; named keys keep their codes."""

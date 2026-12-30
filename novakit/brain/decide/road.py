@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Protocol
 
 from novakit.brain.decide import intent
 from novakit.settings import registry
@@ -56,10 +55,6 @@ class Ask:
         if not self._done.wait(max(0.0, timeout)):
             return None
         return self.result if (self.result or {}).get("road") in ROADS else None
-
-
-class RoadDecider(Protocol):
-    def ask_road(self, text: str, app: str = "") -> Ask | None: ...
 
 
 DECIDERS = {"local": lambda nova: getattr(nova, "decider", None)}

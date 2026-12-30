@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
 import sys
 from pathlib import Path
 
@@ -124,10 +125,8 @@ class NovaAdapter:
             pass
         g = getattr(self.brain, "guide", None)
         if g is not None:
-            try:
+            with contextlib.suppress(Exception):
                 g.stop()
-            except Exception:
-                pass
 
 
 SERVICE: Service | None = None
@@ -168,7 +167,7 @@ def handle_event(nova, ev) -> bool:
     nova.brain.turn = Turn(Origin.AGENT)
     outcome = "done"
     try:
-        out = nova.converse([{"type": "text", "text": text}])
+        out = nova.own_turn([{"type": "text", "text": text}])
         if out == "interrupted":
             outcome = "stopped"
     except Exception as e:

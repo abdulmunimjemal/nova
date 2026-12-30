@@ -229,7 +229,6 @@ nonisolated struct MeetingNow: Decodable, Equatable, Sendable {
     /// What others share on their screen is being read now.
     var readingScreen: Bool?
     var problem: String?
-    var problemCode: String?
     /// False while Nova cannot tell whether this is a call at all.
     var sure: Bool?
     /// Nobody has talked for long: the meeting ends then, unless somebody does or the user says to keep going.
@@ -262,7 +261,7 @@ nonisolated struct MeetingAnswer: Decodable, Equatable, Sendable {
     var error: String?
 }
 
-nonisolated struct HelpReply: Decodable, Sendable { var cardId: Ref?; var run: Int?; var ok: Bool?; var error: String? }
+nonisolated struct HelpReply: Decodable, Sendable { var run: Int?; var ok: Bool?; var error: String? }
 nonisolated struct AnswerReply: Decodable, Sendable { var answerId: Ref?; var ok: Bool?; var error: String? }
 nonisolated struct MeetingsReply: Decodable, Sendable {
     struct Size: Decodable, Equatable, Sendable { var meetings: Int; var bytes: Double }

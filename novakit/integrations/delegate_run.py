@@ -27,6 +27,7 @@ The full answer (for a build job also the review and the file list) is saved und
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import signal
@@ -103,10 +104,16 @@ class Started(str):
 
 
 def should_stop_for(nova) -> Callable[[], bool]:
-    """True once the user said stop (or pressed the stop key or the menu bar's Stop): every stop path sets
-    stop_note "stop" and then the interrupt (novakit/app/loop.py, conversation.py, transcribe.py, runtime.py)."""
+    """True once the user said stop (or pressed the stop key or the menu bar's Stop) after this call: halt() notes
+    when (stop_at), also while Nova is quiet; the interrupt with stop_note "stop" counts too (the live session)."""
+    started = time.time()
+
     def check() -> bool:
-        return bool(nova is not None and getattr(nova, "interrupt", None) is not None and nova.interrupt.is_set()
+        if nova is None:
+            return False
+        if getattr(nova, "stop_at", 0.0) > started:
+            return True
+        return bool(getattr(nova, "interrupt", None) is not None and nova.interrupt.is_set()
                     and getattr(nova, "stop_note", None) == "stop")
     return check
 
@@ -117,10 +124,8 @@ def kill(p) -> None:
         try:
             os.killpg(p.pid, sig)
         except (OSError, AttributeError):
-            try:
+            with contextlib.suppress(Exception):
                 p.kill()
-            except Exception:
-                pass
         try:
             p.wait(timeout=wait)
             return
@@ -141,10 +146,8 @@ def talk(p, prompt: str, timeout: float, stop, poll: float = 0.25, tick=None) ->
         stopped = stop()
         if stopped or time.monotonic() > deadline:
             kill(p)
-            try:
+            with contextlib.suppress(Exception):
                 p.communicate(timeout=3)
-            except Exception:
-                pass
             return "", "", "cancelled" if stopped else "timeout"
         if tick is not None:
             tick()
@@ -382,10 +385,8 @@ class RunMixin:
             return "failed", "", f"it could not start ({type(e).__name__})"
         finally:
             if out_file:
-                try:
+                with contextlib.suppress(OSError):
                     os.unlink(out_file)
-                except OSError:
-                    pass
 
     def _communicate(self, job: Job, cmd: list[str], agent_id: str, prompt: str, timeout: int, on_progress,
                      should_stop):
@@ -403,10 +404,8 @@ class RunMixin:
         """Says that it is still working, when that is due."""
         job.next_note = job.next_note or time.monotonic() + PROGRESS_FIRST
         if on_progress is not None and time.monotonic() >= job.next_note:
-            try:
+            with contextlib.suppress(Exception):
                 on_progress(job, time.monotonic() - job.t0)
-            except Exception:
-                pass
             job.next_note = time.monotonic() + PROGRESS_EVERY
 
     # ---- the end --------------------------------------------------------------------------------------------

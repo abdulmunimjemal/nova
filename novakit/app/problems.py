@@ -45,8 +45,8 @@ class ProblemsMixin:
         (vendor, keydoctor code) for a problem runtime_errors diagnosed, so it can clear on its own."""
         problems, causes, lock = self._problem_state()
         with lock:
-            was, first, probe = self._set_problem(problems, causes, key, message, cause)
-        self._announce(message, was, first, speak, probe)
+            was, probe = self._set_problem(problems, causes, key, message, cause)
+        self._announce(message, was, speak, probe)
 
     def model_failed(self, why, cause=None, asked=False):
         """The model could not answer a turn. `why` is the problem in plain words (a key, credit or connection
@@ -60,7 +60,7 @@ class ProblemsMixin:
             self.events.put(("offer", Say(message + ".", SayKind.PROBLEM)))
 
     def _set_problem(self, problems, causes, key, message, cause):
-        """Under the lock: set or clear `key`; True as the third value when the probe thread must start."""
+        """Under the lock: set or clear `key`; True as the second value when the probe thread must start."""
         was = problems.get(key)
         if message:
             problems[key] = message
@@ -71,18 +71,23 @@ class ProblemsMixin:
         else:
             problems.pop(key, None)
             causes.pop(key, None)
-        first = next(iter(problems.values()), "")
         probe = False
         if any(c[1] == kd.OFFLINE for c in causes.values()) and not self.__dict__.get("_probing"):
             self.__dict__["_probing"] = probe = True
-        return was, first, probe
+        return was, probe
 
-    def _announce(self, message, was, first, speak, probe):
-        if message != was:
+    def _show_alarm(self):
+        """Send what is wrong now, read and sent in one go, so a slower thread never brings back a cleared alarm."""
+        problems, _, lock = self._problem_state()
+        with lock:
             try:
-                self.overlay.alarm(first)
+                self.overlay.alarm(next(iter(problems.values()), ""))
             except Exception:
                 pass
+
+    def _announce(self, message, was, speak, probe):
+        if message != was:
+            self._show_alarm()
             if message:
                 log(f"  [problem] {message}")
                 notify("Nova has a problem", message)
@@ -99,8 +104,8 @@ class ProblemsMixin:
         with lock:
             if causes.get(key) != cause:
                 return False
-            was, first, probe = self._set_problem(problems, causes, key, None, None)
-        self._announce(None, was, first, False, probe)
+            was, probe = self._set_problem(problems, causes, key, None, None)
+        self._announce(None, was, False, probe)
         return True
 
     def model_ok(self, vendor, kind=None):
@@ -113,6 +118,8 @@ class ProblemsMixin:
                     if c[0] == v and (c[1] in runtime_errors.CONNECTION_CODES or k == kind)]
         for k, c in hits:
             self._clear_problem_if(k, c)
+        if kind == "brain" and "setup" in self._problem_state()[0]:
+            self.problem("setup", None)          # the model answers: what setup complained about is behind us
 
     def _probe_target(self, vendor):
         base = ""

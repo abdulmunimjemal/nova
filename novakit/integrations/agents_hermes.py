@@ -1,6 +1,7 @@
 """Hermes: reading and writing its memory file, its config and its skills."""
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import re
@@ -45,10 +46,8 @@ class Hermes(Agent):
             for k in out:
                 if k in mem:
                     v = mem[k]
-                    try:
+                    with contextlib.suppress(TypeError, ValueError):
                         out[k] = int(v) if k.endswith("limit") else str(v).strip().lower() not in ("false", "0", "no", "off")
-                    except (TypeError, ValueError):
-                        pass
         self._cfg_cache = (stamp, dict(out))
         return out
 
@@ -78,10 +77,8 @@ class Hermes(Agent):
         lock_path = path.with_suffix(path.suffix + ".lock")
         flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(lock_path, flags, 0o600)
-        try:
+        with contextlib.suppress(OSError):
             os.fchmod(fd, 0o600)
-        except OSError:
-            pass
         fcntl.flock(fd, fcntl.LOCK_EX)
         return fd
 

@@ -42,6 +42,8 @@ final class AppModel {
     var listening: Listening { !listens ? .paused : hearsEverything ? .everything : .on }
     /// A page has shown its data at least once (development pictures wait for it).
     @ObservationIgnored var hasLoadedPage = false
+    /// A closed window keeps its pages, and their polling loops look here.
+    @ObservationIgnored var isWindowClosed = false
 
     var isOnline: Bool { link == .online }
 

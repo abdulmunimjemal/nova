@@ -154,6 +154,14 @@ def loads_json(text: str):
     raise ValueError("no JSON object in the answer")
 
 
+def ask_json(client, out: dict, schema: dict, **kw) -> dict:
+    """One low-effort request answered as JSON in `schema`; its usage line goes into out["usage"]."""
+    resp = client.messages.create(output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}}, **kw)
+    out["usage"] = usage_line(getattr(resp, "usage", None))
+    text = next((b.text for b in getattr(resp, "content", []) if getattr(b, "type", "") == "text"), "")
+    return loads_json(text) or {}
+
+
 def prefix_key(model: str, req: dict) -> str:
     """A short id for requests that share a cached prefix: the model, the tools and the first system block (the
     part every conversation shares). OpenAI routes by it (prompt_cache_key), OpenRouter keeps such requests on one
@@ -257,6 +265,15 @@ def tool_names(messages: list[dict]) -> dict[str, str]:
 
 def result_text(parts: list[dict]) -> str:
     return "\n".join(p["text"] for p in parts if p["type"] == "text") or ("(see image)" if parts else "(no output)")
+
+
+def tool_args(raw: str) -> dict:
+    """A streamed tool call's arguments; {} when there are none or they are not a JSON object."""
+    try:
+        args = json.loads(raw) if raw.strip() else {}
+    except json.JSONDecodeError:
+        return {}
+    return args if isinstance(args, dict) else {}
 
 
 def data_url(p: dict) -> str:

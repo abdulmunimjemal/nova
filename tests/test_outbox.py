@@ -1,4 +1,5 @@
 """The Outbox: what saying or showing a line Nova says on its own does, the same for every path that offers one."""
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -109,3 +110,36 @@ def test_the_bookkeeping_of_an_own_line_lives_only_in_the_outbox():
             continue
         src = f.read_text()
         assert "(you said this on your own" not in src and "pending_notices.append" not in src, f
+
+
+def test_a_line_that_is_not_noted_ends_the_face_it_started():
+    """Asleep, a spoken mode or guide line left the mascot talking until the next conversation."""
+    n = Nova()
+    n.outbox.offer(Say("Click Settings.", SayKind.GUIDE))
+    assert n.moods == ["speaking", "sleeping"]
+    n.moods.clear()
+    n.awake_until = time.time() + 60
+    n.outbox.offer(Say("Listening to everything.", SayKind.MODE))
+    assert n.moods == ["speaking", "listening"]
+    n.moods.clear()
+    n.busy, n.ui_state = True, "acting"                    # a line during a task gives the task its face back
+    n.outbox.offer(Say("Click Save.", SayKind.GUIDE))
+    assert n.moods == ["speaking", "acting"]
+
+
+def test_a_voice_that_fails_still_ends_the_face():
+    n = Nova()
+
+    def broken(_text):
+        raise OSError("no speaker")
+    n._say = broken
+    with pytest.raises(OSError):
+        n.outbox.offer(Say("Stretch.", SayKind.REMINDER, asked=True))
+    assert n.moods == ["speaking", "sleeping"]
+
+
+def test_paused_never_ends_on_a_listening_face():
+    n = Nova()
+    n.paused, n.awake_until = True, time.time() + 60
+    n.outbox.offer(Say("Stretch.", SayKind.REMINDER, asked=True))
+    assert n.moods[-1] == "sleeping" and n.after == 0

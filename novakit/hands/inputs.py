@@ -253,24 +253,9 @@ def plan_release_all(held: Held) -> list[dict]:
     return evs
 
 
-def describe(e: dict) -> str:
-    k = e["kind"]
-    if k in ("move", "down", "up", "drag"):
-        at = "pointer" if e.get("x") is None else f"{e['x']:.0f},{e['y']:.0f}"
-        return f"{k}({at}{' ' + e.get('button', '') if k != 'move' else ''})"
-    if k in ("key_down", "key_up"):
-        return f"{k}({e.get('key')})"
-    if k == "unicode":
-        return f"type({len(e.get('text', ''))} chars)"
-    if k == "scroll":
-        return f"scroll({e.get('dx')},{e.get('dy')})"
-    return f"sleep({e.get('ms')}ms)"
-
-
 # ------------------------------------------------------------------ posters
 class RecordingPoster:
     """Dry run and tests: records events, posts nothing."""
-    name = "dry-run"
 
     def __init__(self):
         self.posted: list[dict] = []
@@ -379,19 +364,14 @@ class _QuartzPoster:
 
 class HIDPoster(_QuartzPoster):
     """Drive: the HID stream, like the user's own hardware."""
-    name = "hid-events"
 
     def _send(self, ev, e: dict):
         self.Q.CGEventPost(self.Q.kCGHIDEventTap, ev)
-        try:
-            computer._note(ev)          # the takeover watch: this event was Nova's own
-        except Exception:
-            pass
+        computer._note(ev)          # the takeover watch: this event was Nova's own
 
 
 class PidPoster(_QuartzPoster):
     """Background: CGEventPostToPid to one app; the real pointer and the front app stay as they are."""
-    name = "pid-events"
 
     def __init__(self, pid: int):
         super().__init__()
@@ -460,17 +440,10 @@ class Input:
             self.poster = HIDPoster()
         self.held = Held()
         self.last_point: tuple[float, float] | None = None
-        self.posted = 0
-        self.planned: list[dict] = []
-
-    @property
-    def via(self) -> str:
-        return getattr(self.poster, "name", "events")
 
     def run(self, events: list[dict]):
         if self.mode == "guide":
             raise Stopped(GUIDE_REFUSAL)
-        self.planned.extend(e for e in events if e["kind"] != "sleep")
         try:
             for e in events:
                 if self.check is not None and e["kind"] != "sleep":
@@ -484,9 +457,6 @@ class Input:
     def _track(self, e: dict):
         k = e["kind"]
         at = (e["x"], e["y"]) if e.get("x") is not None else None
-        if k == "sleep":
-            return
-        self.posted += 1
         if k == "key_down" and e.get("key") and e["key"] not in self.held.keys:
             self.held.keys.append(e["key"])
         elif k == "key_up":

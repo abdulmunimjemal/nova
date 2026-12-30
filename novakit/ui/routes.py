@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from novakit.brain.memory import history as history_mod
-from novakit.settings import avatar
+from novakit.settings import avatar, drawing
 from novakit.setup import doctor
 from novakit.ui import connections, meetings_api
 from novakit.ui.api_errors import BadRequest, NotFound
@@ -101,7 +101,7 @@ def _events_and_control(b, method, parts, q, body):
     return NOT_FOUND
 
 
-def _app(b, method, parts, _q, body):
+def _app(b, method, parts, q, body):
     """The menu bar box, the Settings panel, permissions, the doctor and updates."""
     match (method, parts):
         case ("GET", ["live"]):
@@ -138,6 +138,11 @@ def _app(b, method, parts, _q, body):
             return b.models()
         case ("GET", ["avatar"]):
             return {**avatar.catalogue(), "surprise": avatar.surprise()}
+        case ("GET", ["shades"]):
+            colour, why = drawing.mascot_colour("colour", q.get("colour", ""))
+            if why:
+                raise BadRequest(why)
+            return drawing.shades(colour)
         case ("GET", ["microphones"]):
             return {"microphones": doctor.microphones()}
         case ("GET", ["update"]):

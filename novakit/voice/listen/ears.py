@@ -19,8 +19,6 @@ def busy_between(t0: float, t1: float) -> float:
     return sum(max(0.0, min(b, t1) - max(a, t0)) for a, b in list(_RUNS))
 
 
-
-
 class Ears:
     """Speech to text through the chosen engine (novakit/voice/listen/engines.py): Fluid Speech Pro by default
     when it is installed (measured: fewer errors than Parakeet v2, far fewer on short commands), else

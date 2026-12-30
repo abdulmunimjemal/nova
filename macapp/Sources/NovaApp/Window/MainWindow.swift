@@ -19,6 +19,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if let page { router.page = page }
         let window = window ?? build()
         self.window = window
+        model.isWindowClosed = false
         if options.isShot {
             window.orderBack(nil)                // for pictures: never in the user's way, never active
             return
@@ -57,6 +58,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        model.isWindowClosed = true
         NSApp.setActivationPolicy(.accessory)
     }
 }

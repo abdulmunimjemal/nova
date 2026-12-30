@@ -67,6 +67,22 @@ class ToolsRun:
         nova.listen_mode.set(want, "by voice", source="voice")
         return f"Done. Say only: {listen_mode.LINES[want]}"
 
+    def _gate(self, kind: str, step: dict, ctx: dict, why: str, how_to_ask: str) -> str | None:
+        """The safety check and spoken yes for a shell command or a document write: what to tell the model instead of
+        doing it, or None to go ahead."""
+        key = safety.approvals.action_key(kind, step)
+        self._yes_once = bool(self._take_yes([key]))
+        try:
+            v = self._safety(kind, step, {"task": self.task_words(), "from_user": True, **ctx})
+        finally:
+            self._yes_once = False
+        if v.get("verdict") == "block":
+            return f"Refused: {v.get('reason') or 'blocked by the safety rules'}."
+        if v.get("verdict") != "ask":
+            return None
+        self._ask_yes(key, v.get("reason") or why)
+        return f"Needs a spoken yes from {user_profile.name()}: {v.get('reason')}. {how_to_ask}"
+
     def run_shell_tool(self, inp):
         """A terminal command, through the same safety check and spoken yes as a step on the screen."""
         cmd = str(inp.get("command") or "").strip()
@@ -77,21 +93,12 @@ class ToolsRun:
             return f"Dry run: would run {cmd}"
         if safety.ok:
             step = {"text": cmd}                          # the gate and the yes read the command as the step's words
-            key = safety.approvals.action_key("shell", step)
-            self._yes_once = bool(self._take_yes([key]))
-            try:
-                v = self._safety("shell", step, {"task": self.task_words(), "from_user": True,
-                                                   "cwd": str(inp.get("folder") or "")})
-            finally:
-                self._yes_once = False
-            if v.get("verdict") == "block":
-                return f"Refused: {v.get('reason') or 'blocked by the safety rules'}."
-            if v.get("verdict") == "ask":
-                self._ask_yes(key, v.get("reason") or "it changes something")
-                return (f"Needs a spoken yes from {user_profile.name()}: {v.get('reason')}. Ask out loud in one short "
-                        "question that says what the command will do. A clear yes in their next words, within a "
-                        "minute, approves this one command once: then run exactly the same command again. Anything "
-                        "else, silence or a stop means no.")
+            refusal = self._gate("shell", step, {"cwd": str(inp.get("folder") or "")}, "it changes something",
+                                 "Ask out loud in one short question that says what the command will do. A clear yes in their next words, within a "
+                                 "minute, approves this one command once: then run exactly the same command again. Anything "
+                                 "else, silence or a stop means no.")
+            if refusal:
+                return refusal
         log(f"  [shell] {redact.input_line('shell', inp)}")
         return shell_mod.run(cmd, str(inp.get("folder") or ""), inp.get("timeout_s"))
 
@@ -106,19 +113,11 @@ class ToolsRun:
         if mode == "dry_run":
             return f"Dry run: would {inp.get('do')} {inp.get('path')}"
         step = {"do": str(inp.get("do") or ""), "path": str(inp.get("path") or "")}
-        key = safety.approvals.action_key("document", step)
-        self._yes_once = bool(self._take_yes([key]))
-        try:
-            v = self._safety("document", step, {"task": self.task_words(), "from_user": True})
-        finally:
-            self._yes_once = False
-        if v.get("verdict") == "block":
-            return f"Refused: {v.get('reason') or 'blocked by the safety rules'}."
-        if v.get("verdict") == "ask":
-            self._ask_yes(key, v.get("reason") or "it changes a file")
-            return (f"Needs a spoken yes from {user_profile.name()}: {v.get('reason')}. Ask out loud in one short question "
-                    "that names the file. A clear yes in their next words, within a minute, approves this one change: then "
-                    "make exactly the same call again. Anything else, silence or a stop means no.")
+        refusal = self._gate("document", step, {}, "it changes a file",
+                             "Ask out loud in one short question that names the file. A clear yes in their next words, within a minute, approves this one change: then "
+                             "make exactly the same call again. Anything else, silence or a stop means no.")
+        if refusal:
+            return refusal
         log(f"  [document] {step['do']} {step['path']}")
         return docs_mod.run(inp)
 

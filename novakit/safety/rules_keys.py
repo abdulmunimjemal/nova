@@ -7,8 +7,6 @@ from novakit.safety import appkind
 
 
 LINE_BREAKS = frozenset("\n\r\x03\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
-# The same set inside a regex character class.
-_BREAKS = "".join(re.escape(ch) for ch in sorted(LINE_BREAKS))
 
 
 # Quitting an app and closing a window or tab can lose unsaved work and

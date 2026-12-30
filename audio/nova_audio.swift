@@ -82,10 +82,10 @@ func deviceUInt32(_ id: AudioDeviceID, _ selector: AudioObjectPropertySelector, 
 }
 
 // Headphones, earbuds or a headset: Nova's voice cannot reach the microphone through the air, so it needs no
-// echo cancellation and can play untouched. Built-in speakers and anything unknown count as speakers.
+// echo cancellation and can play untouched. Only when that is sure, from the data source or the name: Bluetooth alone
+// says nothing (a Bluetooth speaker is heard by the microphone). Anything unknown counts as speakers.
 func outputIsPrivate(_ id: AudioDeviceID) -> Bool {
     let transport = deviceUInt32(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal) ?? 0
-    if transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE { return true }
     if transport == kAudioDeviceTransportTypeBuiltIn,
        deviceUInt32(id, kAudioDevicePropertyDataSource, kAudioObjectPropertyScopeOutput) == 0x6864706E { return true }  // 'hdpn'
     let name = deviceString(id, kAudioObjectPropertyName).lowercased()

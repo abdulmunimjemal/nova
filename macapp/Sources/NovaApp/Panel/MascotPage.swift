@@ -170,7 +170,8 @@ final class MascotPage: NSView {
         let old = state
         stateTask?.cancel()
         stateTask = nil
-        if new == .sleeping || new == .listening { talk.clear() }      // Nova stopped talking, or was stopped
+        // Nova stopped talking, or was stopped. From waking, the talk is the greeting just queued: it stays.
+        if new == .sleeping || (new == .listening && old != .waking) { talk.clear() }
         state = new
         stateSince = t
         if new == .sleeping {
@@ -699,16 +700,16 @@ final class MascotPage: NSView {
 
     private var isAlarmed: Bool { !alarmText.isEmpty }
     /// Every violet part goes through here. A problem looks the same in every colour: the red is made from violet.
-    private func tint(_ rgb: RGB) -> RGB { isAlarmed ? rgb.alarmed : look.recolour(rgb) }
+    private func tint(_ violet: Int) -> RGB { isAlarmed ? RGB(violet).alarmed : look.shade(violet) }
     /// The parts that keep their own colour in every look: cheeks, tongue, hearts, the light on the antenna.
     private func kept(_ rgb: RGB) -> RGB { isAlarmed ? rgb.alarmed : rgb }
-    private func colour(_ rgb: RGB, _ alpha: Double = 1) -> CGColor { tint(rgb).cg(alpha) }
+    private func colour(_ violet: Int, _ alpha: Double = 1) -> CGColor { tint(violet).cg(alpha) }
 
     private func haloPicture() -> CGImage? {
-        let purple = RGB(159 / 255, 134 / 255, 1), cyan = RGB(110 / 255, 220 / 255, 1)
+        let purple = 0x9f86ff, cyan = RGB(110 / 255, 220 / 255, 1)
         let pink = RGB(1, 120 / 255, 150 / 255)
         // What Nova does keeps its own colour; only the resting violet follows the look.
-        let resting = avatarArt == nil ? look.recolour(purple) : purple
+        let resting = avatarArt == nil ? look.shade(purple) : RGB(purple)
         let color = kept(resting.mix(cyan, target(.act) * 0.6).mix(pink, clamp(target(.err))))
         // An avatar is larger than the mascot's body, and its light reaches as far past it.
         let avatar = avatarArt != nil
@@ -743,19 +744,19 @@ final class MascotPage: NSView {
             $0.setLineWidth(2.2)
             $0.strokePath()
         }
-        for line in waveLines { line.strokeColor = colour(RGB(0xc9bbff)) }
-        cursor.fillColor = colour(RGB(0xffffff))
-        cursor.strokeColor = colour(RGB(0x1b1540))
+        for line in waveLines { line.strokeColor = colour(0xc9bbff) }
+        cursor.fillColor = colour(0xffffff)
+        cursor.strokeColor = colour(0x1b1540)
         for dot in dotShapes {
-            dot.fillColor = colour(RGB(0xf3efff))
-            dot.strokeColor = colour(RGB(0x6a57e6))
+            dot.fillColor = colour(0xf3efff)
+            dot.strokeColor = colour(0x6a57e6)
         }
-        zLetter.fillColor = colour(RGB(avatarArt == nil ? 0xd9d0ff : 0x8b74f0))
+        zLetter.fillColor = colour(avatarArt == nil ? 0xd9d0ff : 0x8b74f0)
         if avatarArt == nil { paintMascot() }
     }
 
     private func paintMascot() {
-        stalk.strokeColor = colour(RGB(0x8a77f2))
+        stalk.strokeColor = colour(0x8a77f2)
         tipStar.strokeColor = kept(RGB(0xfff6cf)).cg()
         tipStar.path = switch look.tip {
         case .star: MascotArt.star
@@ -770,33 +771,33 @@ final class MascotPage: NSView {
             MascotArt.radial(c, in: MascotArt.ellipse(0, 0, 11, 11), box: Self.tipBox, at: CGPoint(x: 0.5, y: 0.5),
                              radius: 0.5, tipGlow)
         }
-        armL.fillColor = colour(RGB(0x8f7df5))
+        armL.fillColor = colour(0x8f7df5)
         armR.fillColor = armL.fillColor
 
-        func body(_ stops: [(Double, Int)], _ shade: (RGB) -> RGB) -> CGImage? {
-            let gradient = MascotArt.gradient(stops.map { ($0.0, shade(RGB($0.1)), 1) })
+        func body(_ stops: [(Double, Int)], _ shade: (Int) -> RGB) -> CGImage? {
+            let gradient = MascotArt.gradient(stops.map { ($0.0, shade($0.1), 1) })
             return MascotArt.picture(Self.bodyFrame) {
                 MascotArt.radial($0, in: MascotArt.body, box: MascotArt.bodyBox, at: CGPoint(x: 0.36, y: 0.28),
                                  radius: 0.8, gradient)
             }
         }
         bodyImage.contents = body([(0, 0xfbf8ff), (0.28, 0xd4c8ff), (0.62, 0x9d8cfb), (1, 0x6a57e6)], tint)
-        errBody.contents = body([(0, 0xfff6f6), (0.3, 0xffc9d2), (0.65, 0xff8fa6), (1, 0xe2557a)], kept)
-        shimmer.colors = [colour(RGB(0xffffff), 0), colour(RGB(0xffffff), 0.65), colour(RGB(0xffffff), 0)]
+        errBody.contents = body([(0, 0xfff6f6), (0.3, 0xffc9d2), (0.65, 0xff8fa6), (1, 0xe2557a)]) { self.kept(RGB($0)) }
+        shimmer.colors = [colour(0xffffff, 0), colour(0xffffff, 0.65), colour(0xffffff, 0)]
         under.contents = MascotArt.picture(Self.bodyFrame) { c in
             c.saveGState()
             c.addPath(MascotArt.body)
             c.clip()
             c.addPath(MascotArt.ellipse(70, 112, 40, 14))
-            c.setFillColor(colour(RGB(0x5a46d6), 0.22))
+            c.setFillColor(colour(0x5a46d6, 0.22))
             c.fillPath()
             c.restoreGState()
             c.addPath(MascotArt.body)
-            c.setStrokeColor(colour(RGB(0xffffff), 0.38))
+            c.setStrokeColor(colour(0xffffff, 0.38))
             c.setLineWidth(1)
             c.strokePath()
         }
-        shine.contents = MascotArt.blurred(Self.shineBox, color: tint(RGB(0xffffff)), sigma: 1.2, scale: 4) {
+        shine.contents = MascotArt.blurred(Self.shineBox, color: tint(0xffffff), sigma: 1.2, scale: 4) {
             $0.setAlpha(0.55)
             $0.addPath(MascotArt.ellipse(55, 49, 9, 5, turned: -24))
             $0.fillPath()
@@ -806,19 +807,19 @@ final class MascotPage: NSView {
             cheek.fillColor = kept(RGB(0xff8cb6)).cg()
             cheek.isHidden = !look.cheeks
         }
-        for brow in brows { brow.strokeColor = colour(RGB(0x3a2c86)) }
-        let eyeShade = MascotArt.gradient([(0, tint(RGB(0x1b1540)), 1), (1, tint(RGB(0x4a3ab4)), 1)])
+        for brow in brows { brow.strokeColor = colour(0x3a2c86) }
+        let eyeShade = MascotArt.gradient([(0, tint(0x1b1540), 1), (1, tint(0x4a3ab4), 1)])
         let eye = MascotArt.picture(Self.eyeBox, scale: 6) {
             MascotArt.linear($0, in: MascotArt.ellipse(0, 0, 6.4, 8.4), from: CGPoint(x: 0, y: -8.4),
                              to: CGPoint(x: 0, y: 8.4), eyeShade)
         }
         for parts in eyes {
             parts.dark.contents = eye
-            for light in parts.lights { light.fillColor = colour(RGB(0xffffff)) }
-            parts.closed.strokeColor = colour(RGB(0x2b2163))
+            for light in parts.lights { light.fillColor = colour(0xffffff) }
+            parts.closed.strokeColor = colour(0x2b2163)
         }
-        for line in arcs + lids { line.strokeColor = colour(RGB(0x2b2163)) }
-        mouth.fillColor = colour(RGB(0x2a1f66))
+        for line in arcs + lids { line.strokeColor = colour(0x2b2163) }
+        mouth.fillColor = colour(0x2a1f66)
         mouth.strokeColor = mouth.fillColor
         tongue.fillColor = kept(RGB(0xff7fa8)).cg()
         tongueOut.fillColor = tongue.fillColor

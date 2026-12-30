@@ -1,12 +1,14 @@
 """The avatar in the mascot's place: its settings, the colours worked out for it, and what the windows get."""
+import json
 import random
 import re
+import time
 
 import pytest
 
 from novakit import settings as S
 from novakit.app import act
-from novakit.settings import avatar, drawing
+from novakit.settings import avatar, drawing, speech
 from novakit.ui import avatar_shots, panels
 
 HEX = re.compile(r"#[0-9a-f]{6}([0-9a-f]{2})?")
@@ -103,13 +105,67 @@ def test_settings_shows_each_character_its_own_choices():
     assert view["look"]["style"] == "mascot" and view["surprise"]["mascot.style"] == "avatar"
 
 
+def until(check):
+    end = time.monotonic() + 5
+    while time.monotonic() < end and not check():
+        time.sleep(0.02)
+    return check()
+
+
+def _parts(settings):
+    return drawing.mascot_look(settings.get())["avatar"]["parts"]
+
+
+def test_an_avatar_nobody_dressed_goes_with_the_voice(tmp_path):
+    settings, sent = S.Settings(tmp_path / "settings.json"), []
+
+    class Pipe:
+        look = staticmethod(sent.append)
+
+    settings.update({"mascot.style": "avatar", "voice.name": "alba"})
+    act.follow_look(Pipe(), settings)
+    assert _parts(settings) == avatar.default_look("javert") and _parts(settings)["hair"] == "curls"
+    settings.update({"voice.name": "fantine"})
+    assert _parts(settings) == avatar.default_look("cosette") and _parts(settings)["hair"] == "long"
+    assert until(lambda: sent[-1]["avatar"]["parts"]["hair"] == "long")          # the screen changes too
+
+
+def test_a_picked_part_stays_whatever_the_voice(tmp_path):
+    settings = S.Settings(tmp_path / "settings.json")
+    settings.update({"mascot.style": "avatar", "voice.name": "fantine"})
+    settings.update({"mascot.avatar.glasses": "round"})                  # the rest is kept as they saw it
+    settings.update({"voice.name": "javert"})
+    assert _parts(settings) == {**avatar.default_look("fantine"), "glasses": "round"}
+    assert _parts(S.Settings(tmp_path / "settings.json"))["hair"] == "long"
+    settings.update({"mascot.avatar_follows_voice": True})
+    assert _parts(settings) == avatar.default_look("javert")
+    settings.update({"mascot.avatar.hair": "curls"})                     # picking what is shown is a pick too
+    settings.update({"voice.name": "fantine"})
+    assert _parts(settings) == avatar.default_look("javert")
+
+
+def test_parts_picked_before_the_avatar_followed_the_voice_stay(tmp_path):
+    for saved, hair in (({"hair": "bun"}, "bun"), ({"hair": "curls", "skin": "tan"}, "long")):
+        path = tmp_path / f"{hair}.json"
+        path.write_text(json.dumps({"mascot": {"style": "avatar", "avatar": saved}, "voice": {"name": "fantine"}}))
+        assert _parts(S.Settings(path))["hair"] == hair
+
+
+def test_every_voice_has_a_measured_pitch_a_default_look_and_a_sample():
+    web = avatar.PARTS_FILE.parents[1] / "web" / "voices"
+    for voice in speech.VOICES:
+        assert 60 < speech.VOICE_HZ[voice] < 400 and (web / f"{voice}.m4a").stat().st_size > 1000
+        assert all(pick in avatar.options(slot) for slot, pick in avatar.default_look(voice).items())
+
+
 def test_setup_saves_the_avatar(tmp_path):
     from novakit.ui import backend, setup_api
     settings = S.Settings(tmp_path / "settings.json")
     b = backend.Backend(None, None, None, settings, data_dir_path=tmp_path)
     su = setup_api.Setup(b, keystore=(lambda v, k: True, lambda v: False), nova=lambda cmd: {"ok": False}, items=[])
     su.store().update(step="look", consent=True, choices={"provider": "anthropic"})
-    assert su.view()["look"]["avatar"]["hair"] == "curls"
-    out = su.act({"action": "next", "look": {"style": "avatar", "avatar": {"hair": "bun", "skin": "brown", "x": "y"}}})
+    assert su.view()["look"]["avatar"] == avatar.default_look(speech.DEFAULT_VOICE)
+    assert [v["range"] for v in su.view()["look"]["voices"]] == ["low", "low", "high", "high"]
+    out = su.act({"action": "next", "look": {"style": "avatar", "voice": "fantine", "avatar": {"hair": "bun", "skin": "brown", "x": "y"}}})
     assert out["step"] == "ready" and not out["look"]["is_default"]
     assert drawing.mascot_look(settings.get())["avatar"]["parts"]["hair"] == "bun"

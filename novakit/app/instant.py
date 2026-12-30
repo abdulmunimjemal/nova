@@ -156,4 +156,3 @@ class Timers:
                 self.items = [t for t in self.items if t not in out]
                 self._save()
         return out
-

@@ -7,6 +7,7 @@ Nova already runs for its owner, so the disclosure never blocks it: it is shown,
 """
 from __future__ import annotations
 
+import contextlib
 import time
 from urllib.parse import urlsplit
 
@@ -28,10 +29,8 @@ def company_for(base_url: str) -> str:
 def destination(client=None) -> str:
     """Where screen text and screenshots go: the model provider's company (never a model name)."""
     url = ""
-    try:
+    with contextlib.suppress(Exception):
         url = str(getattr(client, "base_url", "") or "")
-    except Exception:
-        pass
     return company_for(url or "https://api.anthropic.com") or "nowhere (a model on this Mac)"
 
 
@@ -87,6 +86,9 @@ def text(client=None, settings: dict | None = None) -> str:
             lines.append("- When you ask for something to be made (a deck, a document, a script), the agent works "
                          "in a new folder of its own under Documents/Nova Work, where it may create files and run "
                          "commands, then a second pass reviews the result (agents.build_jobs).")
+    if (s.get("telemetry") or {}).get("enabled"):
+        lines.append("- Anonymous reports of what breaks (what failed and how long it took, never words, screen or names) "
+                     "go to Nova's makers when Nova has a project key to send them with (telemetry.enabled).")
     return "\n".join(lines)
 
 

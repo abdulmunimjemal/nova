@@ -1,5 +1,7 @@
 """The mascot's look: the settings mascot.colour, mascot.tip and mascot.cheeks, and the {"look": ...} the app gets."""
+import re
 import time
+from pathlib import Path
 
 import pytest
 
@@ -50,7 +52,8 @@ def test_the_app_gets_the_look_at_the_start_and_at_each_change(tmp_path):
     assert pipe.sent == [{"look": {"colour": "#9d8cfb", "tip": "star", "cheeks": True, "style": "mascot"}}]
     settings.update({"mascot.colour": "green", "mascot.cheeks": "off"})
     assert until(lambda: len(pipe.sent) == 2)
-    assert pipe.sent[-1] == {"look": {"colour": "#72d288", "tip": "star", "cheeks": False, "style": "mascot"}}
+    assert pipe.sent[-1] == {"look": {"colour": "#72d288", "tip": "star", "cheeks": False, "style": "mascot",
+                                      "shades": drawing.shades("green")}}
     S.Settings(tmp_path / "settings.json").update({"mascot.tip": "dot"})       # saved by the window's process
     assert until(lambda: len(pipe.sent) == 3) and pipe.sent[-1]["look"]["tip"] == "dot"
 
@@ -94,4 +97,39 @@ def test_setup_saves_the_look_and_skipping_changes_nothing(tmp_path, monkeypatch
     out = su.act({"action": "next", "look": {"colour": "#123ABC", "tip": "heart", "cheeks": False, "other": 1}})
     assert out["step"] == "ready" and not out["look"]["is_default"]
     assert drawing.mascot_look(settings.get()) == {"colour": "#123abc", "tip": "heart", "cheeks": False,
-                                                  "style": "mascot"}
+                                                  "style": "mascot", "shades": drawing.shades("#123abc")}
+
+
+def test_violet_is_the_look_it_was_drawn_in():
+    assert drawing.shades("violet") == drawing.shades("#9d8cfb") == {}
+
+
+def test_every_part_follows_the_chosen_colour_the_same_way():
+    teal = drawing.shades("teal")
+    hls = drawing._hls
+    # The body's main colour becomes the chosen one; white stays.
+    assert teal["#9d8cfb"] == drawing.COLOURS["teal"] and teal["#ffffff"] == "#ffffff"
+    turn = hls(drawing.COLOURS["teal"])[0] - hls(drawing.COLOURS["violet"])[0]
+    for violet in ("#6a57e6", "#8f7df5", "#3a2c86", "#2a1f66", "#d9d0ff"):
+        off = (hls(violet)[0] + turn - hls(teal[violet])[0] + 0.5) % 1 - 0.5
+        assert abs(off) * 360 < 1.5                                       # rounded to whole 8-bit steps
+    lights = [hls(teal[v])[1] for v in ("#6a57e6", "#9d8cfb", "#d4c8ff", "#fbf8ff")]     # lighter stays lighter
+    assert lights == sorted(lights)
+
+
+def test_a_very_dark_colour_still_leaves_a_face_to_see():
+    assert drawing._hls(drawing.shades("#14213d")["#9d8cfb"])[1] > 0.5
+
+
+def test_every_violet_the_app_and_the_setup_page_look_up_has_a_shade():
+    root = Path(__file__).resolve().parents[1]
+    asked = set()
+    for name in ("Panel/MascotPage.swift", "Look/Mascot.swift"):
+        text = (root / "macapp/Sources/NovaApp" / name).read_text()
+        asked |= {"#" + c for c in re.findall(r"(?:\bshade|\btint|\bcolour)\(0x([0-9a-f]{6})", text)}
+        asked |= {"#" + c for stops in re.findall(r"(?:body\(\[|\[\()(.*?)\], tint\)", text) for c in re.findall(r"0x([0-9a-f]{6})", stops)}
+    page = (root / "novakit/ui/web/setup.html").read_text()
+    mascot = page[page.index('id="mascot"'):page.index('class="m-q"')]
+    asked |= set(re.findall(r'(?:stop-color|class="m-(?:antenna|hand|eyes|happy|worry|mouth|grin|frown)"[^>]*?(?:fill|stroke))="(#[0-9a-f]{6})"', mascot))
+    asked -= {"#fff3b0", "#ffd76a", "#none"}                              # the antenna's light keeps its own colour
+    assert len(asked) > 12 and asked <= set(drawing.VIOLETS), sorted(asked - set(drawing.VIOLETS))

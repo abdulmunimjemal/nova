@@ -143,8 +143,8 @@ def bench_live(audio, runs):
             try:
                 be.connect("You are a voice assistant. Answer in one short sentence.", [])
             except Exception as e:                       # no billing, bad model, offline: recorded, not raised
-                from novakit.brain.providers import keydoctor
-                d = keydoctor.from_exception("gemini", e)
+                from novakit.brain.providers import keydoctor, runtime_errors
+                d = runtime_errors.diagnose("gemini", e)
                 rows.append({"error": keydoctor.scrub(str(e))[:240], "problem": d.code if d else ""})
                 break
             connect_ms = (time.perf_counter() - t0) * 1000

@@ -17,6 +17,8 @@ from novakit.app import runtime as nova_runtime
 from novakit.brain import brain as nova_brain
 from novakit.brain.decide import decide
 from novakit.brain.providers import keydoctor as kd, runtime_errors as rt
+from novakit.ui import control
+from novakit.ui.setup_keys import SetupKeys
 
 OFFLINE = "I'm offline. Ask me again when the internet is back"
 
@@ -204,3 +206,36 @@ def test_background_work_failing_offline_says_it_once(nova):
     for _ in range(3):
         nova.model_failed(OFFLINE, ("anthropic", kd.OFFLINE), asked=False)
     assert len(spoken(nova)) <= 1
+
+
+def test_a_slow_thread_never_brings_back_a_cleared_alarm(nova):
+    sent, gate, real = [], threading.Event(), nova._announce
+    nova.overlay = SimpleNamespace(alarm=sent.append)
+
+    def slow(message, *rest):
+        if message:
+            gate.wait(2)                        # preempted between setting the problem and telling the mascot
+        real(message, *rest)
+    nova._announce = slow
+    t = threading.Thread(target=nova.problem, args=("mic", "My microphone stopped working"))
+    t.start()
+    assert wait_for(lambda: nova._problems)
+    nova.problem("mic", None)
+    gate.set()
+    t.join()
+    assert nova._problems == {} and sent[-1] == ""
+
+
+def test_a_working_brain_clears_what_setup_complained_about(nova):
+    nova.problem("setup", "Key not accepted: paste it again")
+    rt.TRACKER.succeeded("anthropic", "brain")
+    assert nova._problems == {}
+
+
+@pytest.mark.parametrize("mood,message", [("warn", ""), ("ok", ""), ("red", "No credit: add some")])
+def test_setup_turns_nova_red_only_for_what_is_broken(monkeypatch, mood, message):
+    sent = []
+    monkeypatch.setattr(control, "send", lambda cmd, **kw: sent.append(cmd) or {"ok": True})
+    page = SimpleNamespace(fake=False, _prefs=lambda: {"setup": {"speak_problems": True}})
+    SetupKeys._problem(page, SimpleNamespace(mood=mood, title="No credit", fix="add some"))
+    assert sent[0]["message"] == message

@@ -32,7 +32,7 @@ MOVED_DEFAULTS = (
     ("speech.early_pause_ms.190", "speech.early_pause_ms", 250, 190),     # in time for the turn check
     ("speech.early_pause_ms.120", "speech.early_pause_ms", 190, 120),     # a sure end comes sooner (sure_silence_ms)
     ("capture.display.pointer", "capture.display", "front", "pointer"),  # with several monitors, where the mouse is
-    ("chat.style.personality", "chat.style", chat_settings.OLD_STYLE, chat_settings.DEFAULT_STYLE),  # her own personality
+    ("chat.style.personality", "chat.style", chat_settings.OLD_STYLE, chat_settings.DEFAULT_STYLE),  # a personality of Nova's own
 )
 
 

@@ -21,7 +21,7 @@ import re
 import shutil
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from novakit.brain.memory.writer import Provenance
@@ -191,10 +191,8 @@ class SyncMixin:
             return res
 
     def _save_quietly(self):
-        try:
+        with suppress(OSError):
             self._save()
-        except OSError:
-            pass
 
     def _nova_entries(self) -> dict[str, list[str]]:
         return {s: self.memory.entries(s) for s in memory_mod.SECTIONS}

@@ -192,7 +192,7 @@ class Links:
     Google accounts (places); google_run runs one tool in one of them."""
 
     def __init__(self, home: Path | None = None, codex: Callable[[dict], dict | None] = lambda account: None,
-                 log: Callable[[str], None] = lambda s: None, clock=time.monotonic, google_places: Callable[[], list[dict]] = lambda: [],
+                 log: Callable[[str], None] = lambda s: None, clock=time.monotonic, google_places: Callable[[], list[dict]] = list,
                  google_run=google.call_tool, google_email: Callable[[str], str] = lambda name: ""):
         self.home, self.codex, self.log, self.clock = home, codex, log, clock
         self.google, self._google_run, self._google_email = google_places, google_run, google_email

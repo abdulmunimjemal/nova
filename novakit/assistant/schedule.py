@@ -29,6 +29,7 @@ from novakit.brain.providers import runtime_errors
 KEY = "schedules"
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 MAX_ITEMS, MAX_DATES = 200, 400
+DEFER_FOR = timedelta(hours=2)          # a request that could not run for this long is dropped, not run out of its time
 LOOK_AHEAD = timedelta(days=800)        # how far the next time is searched for (a yearly one is found)
 AHEAD = timedelta(hours=24)             # looked-up times are looked up again when none is left beyond this
 TRY_AGAIN = timedelta(minutes=30)       # after a look-up that gave nothing further; twice as long each time, at most:
@@ -210,6 +211,8 @@ def words(i: dict, now: datetime) -> str:
         out.append("due earlier today: " + "; ".join(f"{t:%H:%M}" + (f" ({s})" if s else "")
                                                      + (" done" if t.isoformat()[:16] in got else " not done")
                                                      for t, s in passed))
+    if i.get("deferred"):
+        out.append(f"due at {i['deferred']['at'][11:16]}, not carried out yet: waiting for a free moment")
     if i.get("waiting"):
         out.append(f"waiting for them to say it is done, since {i['waiting']['at'][11:16]}")
     if i.get("done"):
@@ -303,6 +306,34 @@ class Schedules:
         self.changed()
         return len(left) < len(rows)
 
+    # ---- a request whose time came while it could not run (a call, asleep): kept here, also across restarts
+    def defer(self, item: dict, at: datetime) -> dict:
+        """The request waits. A one-off that fired is put back, so it can still be listed and removed."""
+        now = self.clock().isoformat(timespec="seconds")
+        with self._lock:
+            i = self.get(item["id"]) or {**item, "last": now}
+            i["deferred"] = i.get("deferred") or {"at": at.isoformat(timespec="seconds"), "since": now}
+            self._put(i)
+            return i
+
+    def settle(self, n: int) -> None:
+        """A deferred request is over, run or dropped; an item with nothing left to come goes."""
+        with self._lock:
+            i, now = self.get(n), self.clock()
+            if i is None or not i.pop("deferred", None):
+                return
+            if not i.get("waiting") and not i.get("find_times") and not times(i, now, now + LOOK_AHEAD, 1):
+                self.remove(n)
+            else:
+                self._put(i)
+
+    def too_late(self, item: dict) -> bool:
+        return self.clock() - datetime.fromisoformat(item["deferred"]["since"]) > DEFER_FOR
+
+    def deferred(self) -> list[tuple[dict, datetime, str, str]]:
+        """What waits to run, as on_due gets it."""
+        return [(i, datetime.fromisoformat(i["deferred"]["at"]), "", "due") for i in self.items() if i.get("deferred")]
+
     def waiting_line(self) -> str:
         """For the model: what was said and not answered yet."""
         rows = [f"{i['id']}. {i['title']} (said {i['waiting']['at'][11:16]}" + (f": {i['waiting']['say']}" if i["waiting"].get("say") else "") + ")"
@@ -360,7 +391,7 @@ class Schedules:
         if why and action == "update":
             return f"Not changed: {why}"
         # A change of plan starts from now: what passed meanwhile is not made up for.
-        self._change(n, **fields, last=now.isoformat(timespec="seconds"), waiting=None)
+        self._change(n, **fields, last=now.isoformat(timespec="seconds"), waiting=None, deferred=None)
         if fields.get("find_times"):
             self._change(n, dates=[])
             self.look_up(n)
@@ -446,6 +477,7 @@ class Schedules:
             if not i.get("do") and self.held is not None and self.held(at):
                 return                                      # the catch-up tells it; a request is simply done late
             self._fired(i, at, own, now)
+            i.pop("deferred", None)                         # this time takes the place of one still waiting
             self.on_due(i, at, own or i.get("say") or "", "due")
             return
         w = i.get("waiting")
@@ -467,7 +499,7 @@ class Schedules:
         if not wait and not i.get("find_times") and not times(i, now, now + LOOK_AHEAD, 1):
             self.remove(i["id"])
         else:
-            self._change(i["id"], last=now.isoformat(timespec="seconds"), waiting=wait)
+            self._change(i["id"], last=now.isoformat(timespec="seconds"), waiting=wait, deferred=None)
 
     def missed(self, in_gap: Callable[[datetime], bool]) -> list[tuple[dict, datetime, str]]:
         """(item, when, words) of the latest time of each item that fell in a gap; they count as given from now on."""

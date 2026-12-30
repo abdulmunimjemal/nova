@@ -357,6 +357,13 @@ _JS_RECTS = r"""(() => { const out = {};
     sx: screenX, sy: screenY, dpr: devicePixelRatio}); })()"""
 
 
+def window_in_front() -> dict | None:
+    """The Accessibility frame of Chrome's front window (the one chrome_js runs in), or None."""
+    pid = apps.app_pid(CHROME)
+    w = ax.attr(ax.app_element(pid), "AXFocusedWindow") if pid else None
+    return ax.frame_of(ax.attrs(w)) if w is not None else None
+
+
 def web_frames(ids) -> dict:
     """Screen frames (global points) of page elements by web id, in one page call, for Nova's cursor."""
     ids = [i for i in dict.fromkeys(ids) if i]
@@ -364,11 +371,7 @@ def web_frames(ids) -> dict:
         return {}
     try:
         m = json.loads(chrome_js(_JS_RECTS.replace("%IDS%", json.dumps(ids))))
-        win = None
-        pid = apps.app_pid(CHROME)
-        w = ax.attr(ax.app_element(pid), "AXFocusedWindow") if pid else None
-        if w is not None:
-            win = ax.frame_of(ax.attrs(w))
+        win = window_in_front()
         out = {}
         for i, r in (m.get("rects") or {}).items():
             if r["t"] + r["h"] <= 0 or r["t"] >= m["ih"] or r["l"] + r["w"] <= 0 or r["l"] >= m["iw"]:

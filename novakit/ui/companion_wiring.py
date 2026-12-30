@@ -46,6 +46,7 @@ class Wiring:
             self.companion.on_event = self.drawer.on_event
         self._pill = None            # (pill id, approvals pending identity)
         self._seq = 0
+        self._answered = None        # the pending identity whose pill was clicked or ran out
         self._stop = threading.Event()
         self.drawer.sync_settings()
         if start_threads:
@@ -120,7 +121,7 @@ class Wiring:
             pill = self._pill
             if pill is None or ev.get("id") != pill[0]:
                 return
-            self._pill = None
+            self._pill, self._answered = None, pill[1]     # it stays gone while that question is still open
             if ev.get("approved"):
                 self.nova._key_answer(True)             # Now: a yes, the same path as Return or a spoken yes
             elif not ev.get("timeout"):
@@ -144,7 +145,7 @@ class Wiring:
         if self._pill is not None and (ident is None or self._pill[1] != ident):
             self._pill = None
             c.confirm_done()
-        if ident is None or self._pill is not None:
+        if ident is None or self._pill is not None or ident == self._answered:
             return
         settings = self.brain.settings.get()["companion"]
         if not settings["confirm_pill"]:

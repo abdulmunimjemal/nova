@@ -38,7 +38,7 @@ A setup window asks for the model, your services and three permissions: Micropho
 
 ## Private by default
 
-Your voice stays on the Mac. Your words, and the screen when a task needs it, go only to the model provider you chose, with your own key. Nova has no server, no account of its own and no telemetry. [Everything that leaves, and when](docs/privacy.md).
+Your voice stays on the Mac. Your words, and the screen when a task needs it, go only to the model provider you chose, with your own key. Nova has no server and no account of its own, and sends [anonymous reports](docs/anonymous-reports.md) of what breaks only if you turn them on. [Everything that leaves, and when](docs/privacy.md).
 
 ## More
 

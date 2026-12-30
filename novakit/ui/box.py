@@ -69,6 +69,8 @@ def listen(nova, on: bool) -> dict:
         nova.go_to_sleep()
         nova.overlay.state("sleeping")
         return {"ok": True, "awake": False}
+    nova.called()                     # the button ends a sleep or a silence, or it would look listening and drop all
+    nova.quiet_until = 0.0
     nova.overlay.state("waking")
     if getattr(nova, "ack", None) is not None:
         nova.audio.play(nova.ack)

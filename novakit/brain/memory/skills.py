@@ -24,6 +24,7 @@ import yaml
 from novakit.brain.memory.memory import scan_text
 from novakit.core import atomic, paths
 from novakit.core.filelock import locked
+from novakit.core.store import now_iso
 
 
 MAX_NAME_LENGTH = 64
@@ -31,10 +32,6 @@ MAX_DESCRIPTION_LENGTH = 300
 MAX_BODY_CHARS = 20_000
 VALID_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _FRONT_RE = re.compile(r"^﻿?---\s*\n(.*?)\n---\s*\n?", re.S)
-
-
-def _now() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def normalize_name(name: str) -> str:
@@ -148,7 +145,7 @@ class Skills:
             usage = self._usage()
             rec = usage.setdefault(n, {})
             rec["uses"] = int(rec.get("uses", 0)) + 1
-            rec["last_used"] = _now()
+            rec["last_used"] = now_iso()
             self._save_usage(usage)
         return text
 
@@ -176,14 +173,14 @@ class Skills:
         with self._locked():
             path = self._skill_file(n)
             existed = path.exists()
-            meta = {"created": _now(), "created_by": source, "version": 1}
+            meta = {"created": now_iso(), "created_by": source, "version": 1}
             if existed:
                 old_fm, _ = split_front_matter(path.read_text(encoding="utf-8-sig"))
                 old_meta = (old_fm.get("metadata") or {}).get("nova") if isinstance(old_fm.get("metadata"), dict) else None
                 if isinstance(old_meta, dict):
                     meta.update({k: old_meta[k] for k in ("created", "created_by") if k in old_meta})
                     meta["version"] = int(old_meta.get("version", 1)) + 1
-            meta["updated"] = _now()
+            meta["updated"] = now_iso()
             self._write_skill(n, self._render(n, description, body, meta))
             usage = self._usage()
             usage.setdefault(n, {"uses": 0})["updated"] = meta["updated"]
@@ -214,9 +211,9 @@ class Skills:
             if why := scan_text(new_text or ""):
                 return why
             meta = (fm.get("metadata") or {}).get("nova") if isinstance(fm.get("metadata"), dict) else None
-            meta = dict(meta) if isinstance(meta, dict) else {"created": _now(), "created_by": source}
+            meta = dict(meta) if isinstance(meta, dict) else {"created": now_iso(), "created_by": source}
             meta["version"] = int(meta.get("version", 1)) + 1
-            meta["updated"] = _now()
+            meta["updated"] = now_iso()
             description = str(fm.get("description") or "").strip() or f"Use when doing {n.replace('-', ' ')}."
             self._write_skill(n, self._render(n, description, new_body, meta))
             usage = self._usage()
